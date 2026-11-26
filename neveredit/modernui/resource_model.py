@@ -17,6 +17,7 @@ from neveredit.game import ResourceManager as ResourceManagerModule
 from neveredit.util import neverglobals
 
 from .archive import is_supported_archive
+from .resource_kinds import ResourceKind, kind_for_extension
 
 
 logger = logging.getLogger('neveredit.modernui')
@@ -33,6 +34,7 @@ class ResourceEntry:
     name: str
     resref: str
     ext: str
+    kind: ResourceKind
     type_id: int
     size: int
     source: str
@@ -109,7 +111,9 @@ class ResourceLibrary:
         for entry in self._entries:
             if wanted_ext and entry.ext.upper() != wanted_ext:
                 continue
-            haystack = '{} {} {}'.format(entry.name, entry.ext, entry.source).lower()
+            haystack = '{} {} {} {} {}'.format(
+                entry.name, entry.ext, entry.kind.label, entry.kind.name, entry.source,
+            ).lower()
             if all(term in haystack for term in terms):
                 result.append(entry)
         return result
@@ -157,6 +161,7 @@ class ResourceLibrary:
                     name='{}.{}'.format(resref, ext),
                     resref=resref,
                     ext=ext,
+                    kind=kind_for_extension(ext),
                     type_id=type_id,
                     size=erf_key.size,
                     source='module',
@@ -181,6 +186,7 @@ class ResourceLibrary:
                         name='{}.{}'.format(resref, ext),
                         resref=resref,
                         ext=ext,
+                        kind=kind_for_extension(ext),
                         type_id=type_id,
                         size=0,
                         source=source,

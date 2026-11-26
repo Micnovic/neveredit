@@ -77,10 +77,11 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_SEARCHCTRL_CANCEL_BTN, self.on_search_cancel, self.search)
 
         self.resource_list = wx.ListCtrl(left, -1, style=wx.LC_REPORT)
-        self.resource_list.InsertColumn(0, 'Name', width=240)
-        self.resource_list.InsertColumn(1, 'Type', width=70)
-        self.resource_list.InsertColumn(2, 'Size', width=90)
-        self.resource_list.InsertColumn(3, 'Source', width=90)
+        self.resource_list.InsertColumn(0, 'Name', width=210)
+        self.resource_list.InsertColumn(1, 'Kind', width=105)
+        self.resource_list.InsertColumn(2, 'Type', width=60)
+        self.resource_list.InsertColumn(3, 'Size', width=80)
+        self.resource_list.InsertColumn(4, 'Source', width=80)
         self.resource_list.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_entry_selected)
         self.resource_list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self.on_entry_activated)
 
@@ -221,9 +222,10 @@ class MainFrame(wx.Frame):
         self._visible_entries = self.library.list_entries(self.filter_text)
         for index, entry in enumerate(self._visible_entries):
             row = self.resource_list.InsertItem(index, entry.name)
-            self.resource_list.SetItem(row, 1, entry.ext)
-            self.resource_list.SetItem(row, 2, _format_size(entry.size))
-            self.resource_list.SetItem(row, 3, entry.source)
+            self.resource_list.SetItem(row, 1, entry.kind.label)
+            self.resource_list.SetItem(row, 2, entry.ext)
+            self.resource_list.SetItem(row, 3, _format_size(entry.size))
+            self.resource_list.SetItem(row, 4, entry.source)
         self._set_status('{} resources'.format(len(self._visible_entries)), 1)
 
     def _select_entry_row(self, row):

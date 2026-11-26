@@ -6,6 +6,7 @@ import os
 from neveredit.file.ERFFile import ERFFile
 from neveredit.file.GFFFile import GFFFile, GFFStruct
 from neveredit.modernui.extraction import extract_entries
+from neveredit.modernui.resource_kinds import ResourceKind
 from neveredit.modernui.resource_model import ResourceLibrary
 
 
@@ -38,6 +39,7 @@ def test_library_lists_and_reads_resources(tmp_path):
     assert all(entry.source == 'module' for entry in entries)
 
     nss = next(entry for entry in entries if entry.ext == 'NSS')
+    assert nss.kind is ResourceKind.SCRIPT
     assert library.read_bytes(nss) == b'// demo script\n'
 
     filtered = library.list_entries('demo', extension='2DA')
@@ -50,10 +52,14 @@ def test_library_parses_2da_and_gff(tmp_path):
     library = ResourceLibrary()
     entries = library.open_archive(module)
 
-    twoda = library.parse_entry(next(e for e in entries if e.ext == '2DA'))
+    table_entry = next(e for e in entries if e.ext == '2DA')
+    assert table_entry.kind is ResourceKind.TABLE_2DA
+    twoda = library.parse_entry(table_entry)
     assert twoda.getEntry(1, 'COL2') == 'd'
 
-    gff = library.parse_entry(next(e for e in entries if e.name == 'module.IFO'))
+    module_entry = next(e for e in entries if e.name == 'module.IFO')
+    assert module_entry.kind is ResourceKind.MODULE
+    gff = library.parse_entry(module_entry)
     assert gff['Name'] == 'Hello'
     assert gff['Count'] == 7
     library.close()
