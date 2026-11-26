@@ -77,12 +77,13 @@ def _as_int(value, default=-1):
 
 
 def _indexed(structs):
-    result = {}
-    for struct in structs:
-        index = _as_int(_field(struct, 'Index'), -1)
-        if index >= 0 and index not in result:
-            result[index] = struct
-    return result
+    """Index DLG nodes by their position in ``EntryList``/``ReplyList``.
+
+    Real DLG node structs do not carry an ``Index`` field: links and
+    ``StartingList`` entries point at a position in the containing list. This
+    matches the legacy game code, which indexes those lists directly.
+    """
+    return {position: struct for position, struct in enumerate(structs)}
 
 
 def _plain_text(value):
@@ -152,8 +153,10 @@ def _build_node(index, role, npc_entries, pc_entries, resolver, path, depth=0):
 
     for child in _entries(struct, child_field):
         target = _as_int(_field(child, 'Index'), -1)
-        is_child = _as_int(_field(child, 'IsChild'), 0) == 0
-        if is_child:
+        # In the DLG format IsChild == 0 means an embedded real node; 1 marks
+        # a terminal link whose Index points at a node in the opposite list.
+        real_node = _as_int(_field(child, 'IsChild'), 0) == 0
+        if real_node:
             child_node = _build_node(
                 target, child_role, npc_entries, pc_entries,
                 resolver, next_path, depth + 1,
