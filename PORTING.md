@@ -56,6 +56,8 @@ Features in this stage:
 - searchable resource list with Name / Type / Size / Source columns;
 - semantic resource kinds shown in a Kind column, with viewer dispatch driven
   by a registry so specialized viewers can be added one at a time;
+- localized strings resolved from `dialog.tlk` and a module's custom TLK, with
+  an explicit wx-free resolver instead of the legacy global manager;
 - read-only viewers for text scripts, 2DA grids, GFF trees, images and raw hex;
 - extract one or several selected resources, or all visible resources, to a
   chosen folder;

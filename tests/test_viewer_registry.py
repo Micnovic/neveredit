@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 from neveredit.modernui.resource_kinds import ResourceKind
+from neveredit.modernui.strrefs import StrRefResolver
 from neveredit.modernui.viewer_registry import ViewerPage, ViewerRegistry
 
 
@@ -14,6 +15,11 @@ def test_default_hints_are_registered():
     hints = ViewerRegistry().supported_hints()
     for hint in ('gff', 'grid', 'image', 'strings', 'text', 'script', 'hex'):
         assert hint in hints
+
+
+def test_registry_keeps_the_strref_resolver():
+    resolver = StrRefResolver()
+    assert ViewerRegistry(strrefs=resolver).strrefs is resolver
 
 
 def test_registered_factory_overrides_default():

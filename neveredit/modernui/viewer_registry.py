@@ -15,6 +15,8 @@ from PIL import Image
 from neveredit.file.GFFFile import GFFFile
 from neveredit.file.TwoDAFile import TwoDAFile
 
+from .strrefs import StrRefResolver
+
 
 PageFactory = Callable[[Any, Any, Any], Optional['ViewerPage']]
 """Callable signature: ``(parent, entry, parsed) -> ViewerPage | None``."""
@@ -28,9 +30,9 @@ class ViewerPage:
     window: Any
 
 
-def _make_gff(parent, parsed):
+def _make_gff(parent, parsed, resolver=None):
     from .viewers import GFFViewer
-    return ViewerPage('GFF', GFFViewer(parent, parsed))
+    return ViewerPage('GFF', GFFViewer(parent, parsed, resolver))
 
 
 def _make_grid(parent, parsed):
@@ -93,10 +95,10 @@ def _hex_factory(parent, entry, parsed):
     return _make_hex(parent, parsed)
 
 
-def _fallback_page(parent, entry, parsed):
+def _fallback_page(parent, entry, parsed, resolver=None):
     """Preserve the previous format-based viewer selection."""
     if isinstance(parsed, GFFFile):
-        return _make_gff(parent, parsed)
+        return _make_gff(parent, parsed, resolver)
     if isinstance(parsed, TwoDAFile):
         return _make_grid(parent, parsed)
     if isinstance(parsed, Image.Image):
@@ -111,9 +113,12 @@ def _fallback_page(parent, entry, parsed):
 class ViewerRegistry:
     """Registry of viewer factories keyed by ``ResourceKind.viewer_hint``."""
 
-    def __init__(self):
+    def __init__(self, strrefs=None):
+        self.strrefs = strrefs or StrRefResolver()
         self._factories = {}
-        self._fallback = _fallback_page
+        self._fallback = lambda parent, entry, parsed: _fallback_page(
+            parent, entry, parsed, self.strrefs,
+        )
         self._register_defaults()
 
     def register(self, hint, title, factory):
@@ -138,7 +143,10 @@ class ViewerRegistry:
 
     def _register_defaults(self):
         # These hints already have a matching view of the parsed data.
-        self.register('gff', 'GFF', _gff_factory)
+        self.register(
+            'gff', 'GFF',
+            lambda parent, entry, parsed: _make_gff(parent, parsed, self.strrefs),
+        )
         self.register('grid', '2DA', _grid_factory)
         self.register('image', 'Image', _image_factory)
         self.register('strings', 'Strings', _strings_factory)

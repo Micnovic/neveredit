@@ -6,6 +6,7 @@ import wx.grid
 import wx.stc
 
 from .gff_tree import populate_gff_tree
+from .strrefs import StrRefResolver
 from .viewer_registry import ViewerRegistry
 
 
@@ -96,10 +97,10 @@ class GridViewer(wx.Panel):
 
 
 class GFFViewer(wx.Panel):
-    def __init__(self, parent, parsed):
+    def __init__(self, parent, parsed, resolver=None):
         super().__init__(parent)
         self.tree = wx.dataview.TreeListCtrl(self, -1)
-        populate_gff_tree(self.tree, parsed)
+        populate_gff_tree(self.tree, parsed, resolver)
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(self.tree, 1, wx.EXPAND)
         self.SetSizer(sizer)
@@ -146,12 +147,24 @@ class ImageViewer(wx.ScrolledWindow):
 
 
 class ViewerNotebook(wx.Notebook):
-    def __init__(self, parent, registry=None):
+    def __init__(self, parent, registry=None, strrefs=None):
         super().__init__(parent, -1)
+        self.strrefs = strrefs or StrRefResolver()
         # Injectable so tests and future specialized viewers can customize
         # dispatch without touching this widget.
-        self.registry = registry or ViewerRegistry()
+        self.registry = registry or ViewerRegistry(self.strrefs)
+        if registry is not None:
+            if strrefs is not None:
+                self.strrefs = strrefs
+                self.registry.strrefs = strrefs
+            else:
+                self.strrefs = getattr(self.registry, 'strrefs', self.strrefs)
         self.current_entry = None
+
+    def set_strrefs(self, resolver):
+        """Update the resolver used by current and future viewer pages."""
+        self.strrefs = resolver or StrRefResolver()
+        self.registry.strrefs = self.strrefs
 
     def clear(self):
         while self.GetPageCount():

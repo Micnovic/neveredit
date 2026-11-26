@@ -18,6 +18,7 @@ from neveredit.util import neverglobals
 
 from .archive import is_supported_archive
 from .resource_kinds import ResourceKind, kind_for_extension
+from .strrefs import StrRefResolver
 
 
 logger = logging.getLogger('neveredit.modernui')
@@ -61,6 +62,7 @@ class ResourceLibrary:
         self.game_dir = None
         self.erf = None
         self.manager = None
+        self.strrefs = StrRefResolver()
         self._entries = []
 
     @property
@@ -87,6 +89,7 @@ class ResourceLibrary:
             self.erf.close()
         self.erf = None
         self.archive_path = None
+        self.strrefs = StrRefResolver()
         self._entries = []
 
     def attach_game(self, nwn_dir):
@@ -99,6 +102,7 @@ class ResourceLibrary:
         neverglobals.setResourceManager(manager)
         if self.archive_path:
             manager.addMODFile(self.archive_path)
+        self.strrefs = StrRefResolver.from_manager(manager)
         self.manager = manager
         self.game_dir = nwn_dir
         self._rebuild_entries()

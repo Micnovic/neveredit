@@ -91,7 +91,7 @@ class MainFrame(wx.Frame):
         left.SetSizer(left_sizer)
 
         right = wx.Panel(splitter)
-        self.viewers = ViewerNotebook(right)
+        self.viewers = ViewerNotebook(right, strrefs=self.library.strrefs)
         right_sizer = wx.BoxSizer(wx.VERTICAL)
         right_sizer.Add(self.viewers, 1, wx.EXPAND)
         right.SetSizer(right_sizer)
@@ -403,6 +403,7 @@ class MainFrame(wx.Frame):
             self.prefs.save()
             self._rebuild_recent_menu()
             self._update_title(path)
+            self.viewers.set_strrefs(self.library.strrefs)
             self._populate_list()
             self._set_status(
                 'Opened {} ({} resources)'.format(os.path.basename(path), result['count']),
@@ -411,10 +412,12 @@ class MainFrame(wx.Frame):
                 self._select_entry_row(0)
 
         elif kind == 'parse':
+            self.viewers.set_strrefs(self.library.strrefs)
             self.viewers.show_entry(result['entry'], result['parsed'])
             self._set_status('Viewing ' + result['entry'].name)
 
         elif kind == 'game':
+            self.viewers.set_strrefs(self.library.strrefs)
             self._populate_list()
             self._set_status('NWN data attached ({} resources)'.format(result['count']))
 

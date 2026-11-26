@@ -11,12 +11,15 @@ def _type_name(type_id):
     return TYPE_NAMES.get(type_id, str(type_id))
 
 
-def _format_value(value, type_name):
+def _format_value(value, type_name, resolver=None):
     if type_name == 'VOID' or isinstance(value, (bytes, bytearray)):
         raw = bytes(value)
         preview = raw[:64].hex()
         return preview + ('...' if len(raw) > 64 else '')
-    if type_name == 'CExoLocString' and hasattr(value, 'getString'):
+    if type_name == 'CExoLocString' and (
+            hasattr(value, 'locStrings') or hasattr(value, 'getString')):
+        if resolver is not None:
+            return resolver.format_loc_string(value)
         try:
             return value.getString()
         except Exception:
@@ -26,7 +29,7 @@ def _format_value(value, type_name):
     return repr(value)
 
 
-def _add_struct(tree, parent, struct, depth=0):
+def _add_struct(tree, parent, struct, depth=0, resolver=None):
     if struct is None or depth > MAX_DEPTH:
         return
     try:
@@ -44,7 +47,7 @@ def _add_struct(tree, parent, struct, depth=0):
         if type_name == 'Struct':
             item = tree.AppendItem(parent, label)
             tree.SetItemText(item, 1, 'Struct')
-            _add_struct(tree, item, value, depth + 1)
+            _add_struct(tree, item, value, depth + 1, resolver)
         elif type_name == 'List':
             children = value or []
             item = tree.AppendItem(parent, label)
@@ -53,15 +56,15 @@ def _add_struct(tree, parent, struct, depth=0):
                 child_item = tree.AppendItem(item, '[{}]'.format(index))
                 if hasattr(child, 'entries'):
                     tree.SetItemText(child_item, 1, 'Struct')
-                    _add_struct(tree, child_item, child, depth + 1)
+                    _add_struct(tree, child_item, child, depth + 1, resolver)
                 else:
-                    tree.SetItemText(child_item, 1, _format_value(child, ''))
+                    tree.SetItemText(child_item, 1, _format_value(child, '', resolver))
         else:
             item = tree.AppendItem(parent, label)
-            tree.SetItemText(item, 1, _format_value(value, type_name))
+            tree.SetItemText(item, 1, _format_value(value, type_name, resolver))
 
 
-def populate_gff_tree(tree, gff):
+def populate_gff_tree(tree, gff, resolver=None):
     """Replace *tree* contents with the parsed GFF file *gff*."""
     tree.DeleteAllItems()
     if tree.GetColumnCount() == 0:
@@ -69,5 +72,5 @@ def populate_gff_tree(tree, gff):
         tree.AppendColumn('Value')
     root = tree.AppendItem(tree.GetRootItem(), 'GFF root')
     tree.SetItemText(root, 1, '{} {}'.format(gff.type, gff.version))
-    _add_struct(tree, root, gff.getRoot())
+    _add_struct(tree, root, gff.getRoot(), resolver=resolver)
     tree.Expand(root)
