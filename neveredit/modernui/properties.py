@@ -109,13 +109,19 @@ def _property_sections(entry):
         ))]
 
     if hint == 'dialog':
-        from neveredit.game.Conversation import Conversation
+        from neveredit.game.Conversation import (
+            Conversation,
+            ConvNode,
+            LinkNode,
+            NPCConvNode,
+            RealConvNode,
+        )
         return [('Conversation', _combine(
             Conversation.dlgPropList,
-            Conversation.nodePropList,
-            Conversation.linkNodePropList,
-            Conversation.realNodePropList,
-            Conversation.npcNodePropList,
+            ConvNode.nodePropList,
+            LinkNode.linkNodePropList,
+            RealConvNode.realNodePropList,
+            NPCConvNode.npcNodePropList,
         ))]
 
     if hint == 'faction':

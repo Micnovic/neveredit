@@ -107,6 +107,42 @@ class GFFViewer(wx.Panel):
         self.SetSizer(sizer)
 
 
+class ConversationViewer(wx.Panel):
+    """Read-only tree of NPCs, player replies and link nodes in a DLG file."""
+
+    def __init__(self, parent, model):
+        super().__init__(parent)
+        self.model = model
+        self.tree = wx.dataview.TreeListCtrl(self, -1)
+        self.tree.AppendColumn('Node', width=170)
+        self.tree.AppendColumn('Text', width=420)
+        self.tree.AppendColumn('Speaker', width=140)
+        self.tree.AppendColumn('Script', width=140)
+        self.tree.AppendColumn('Comment', width=180)
+
+        root = self.tree.AppendItem(
+            self.tree.GetRootItem(), model.name or 'Conversation',
+        )
+        self.tree.SetItemText(root, 1, model.summary)
+        for node in model.roots:
+            self._add_node(root, node)
+        self.tree.Expand(root)
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(self.tree, 1, wx.EXPAND)
+        self.SetSizer(sizer)
+
+    def _add_node(self, parent, node):
+        item = self.tree.AppendItem(parent, node.label)
+        self.tree.SetItemText(item, 1, node.text)
+        self.tree.SetItemText(item, 2, node.speaker)
+        self.tree.SetItemText(item, 3, node.script)
+        self.tree.SetItemText(item, 4, node.comment)
+        for child in node.children:
+            self._add_node(item, child)
+        self.tree.Expand(item)
+
+
 class PropertyViewer(wx.Panel):
     """Read-only, domain-specific view of a resource's GFF fields."""
 

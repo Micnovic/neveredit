@@ -61,6 +61,8 @@ Features in this stage:
 - read-only semantic property pages for modules, areas, creatures and placed
   objects, built from the legacy property dictionaries; context viewers open
   before the Info tab, with hex dumps last;
+- read-only conversation trees for DLG resources, including NPC/PC nodes,
+  link nodes and strref-resolved text;
 - read-only viewers for text scripts, 2DA grids, GFF trees, images and raw hex;
 - extract one or several selected resources, or all visible resources, to a
   chosen folder;

@@ -24,6 +24,12 @@ def test_default_hints_are_registered():
         assert hint in hints
 
 
+def test_dialog_hint_uses_the_conversation_factory():
+    factory = ViewerRegistry()._factories['dialog']
+    assert factory[0] == 'Conversation'
+    assert factory[1].__name__ == '<lambda>'
+
+
 def test_arrange_pages_puts_context_first_and_hex_last():
     properties = ViewerPage('Properties', object(), role='properties')
     gff = ViewerPage('GFF', object())

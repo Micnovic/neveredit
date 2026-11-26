@@ -120,6 +120,23 @@ def _property_factory(parent, entry, parsed, resolver=None):
     ]
 
 
+def _make_conversation(parent, entry, parsed, resolver=None):
+    from .conversation_model import build_conversation_model
+    from .viewers import ConversationViewer
+    name = getattr(entry, 'resref', '') or getattr(entry, 'name', '')
+    model = build_conversation_model(parsed, resolver, name)
+    return ViewerPage('Conversation', ConversationViewer(parent, model))
+
+
+def _conversation_factory(parent, entry, parsed, resolver=None):
+    """Open the dialogue tree first, then its properties and raw GFF."""
+    if not isinstance(parsed, GFFFile):
+        return None
+    return [
+        _make_conversation(parent, entry, parsed, resolver),
+    ] + _property_factory(parent, entry, parsed, resolver)
+
+
 def _as_pages(result):
     if result is None:
         return []
@@ -213,7 +230,7 @@ class ViewerRegistry:
         property_hints = (
             'module', 'area', 'creature', 'item', 'door', 'placeable',
             'waypoint', 'trigger', 'sound_object', 'encounter', 'merchant',
-            'dialog', 'faction', 'journal', 'gui', 'palette',
+            'faction', 'journal', 'gui', 'palette',
         )
         for hint in property_hints:
             self.register(
@@ -222,3 +239,12 @@ class ViewerRegistry:
                     parent, entry, parsed, self.strrefs,
                 ),
             )
+
+        # DLG resources get a dedicated dialogue tree in addition to the
+        # generic property and GFF pages.
+        self.register(
+            'dialog', 'Conversation',
+            lambda parent, entry, parsed: _conversation_factory(
+                parent, entry, parsed, self.strrefs,
+            ),
+        )

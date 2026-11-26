@@ -68,6 +68,21 @@ def test_nested_field_with_dotted_spec_is_resolved():
     assert field.spec.startswith('Integer')
 
 
+def test_dialog_properties_use_node_property_lists():
+    gff = GFFFile()
+    gff.type = 'DLG '
+    gff.version = 'V1.0'
+    gff.rootStructure = GFFStruct()
+    gff.add('DelayEntry', 0, 'INT')
+    gff.add('Active', 'cond', 'ResRef')
+    kind = SimpleNamespace(viewer_hint='dialog')
+
+    rows = build_property_rows(make_entry(kind, 'DLG'), gff)
+
+    assert _row(rows, 'DelayEntry').section == 'Conversation'
+    assert _row(rows, 'Active').spec == 'ResRef,NSS'
+
+
 def test_unknown_semantic_kind_falls_back_to_all_root_fields():
     rows = build_property_rows(
         make_entry(ResourceKind.GENERIC_GFF, 'GFF'), make_gff(),
