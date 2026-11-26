@@ -1,7 +1,7 @@
 '''Some common (non-wx related) util functions'''
 import sys
 
-import Image,ImageEnhance
+from PIL import Image, ImageEnhance
 
 use_numeric = True
 
@@ -15,23 +15,15 @@ def iAmOnLinux():
 #if you're building mac bundles
 
 def getNumPy():
-    if use_numeric:
-        import Numeric
-        return Numeric
-    else:
-        import numarray
-        return numarray
+    from neveredit.util import numeric_compat
+    return numeric_compat
 
 def getLinAlg():
-    if use_numeric:
-        import LinearAlgebra
-        return LinearAlgebra
-    else:
-        import numarray.linear_algebra
-        return numarray.linear_algebra
+    import numpy.linalg
+    return numpy.linalg
 
 def resizeSquareImage(image,size):
-    image = image.resize((size,size),Image.ANTIALIAS)
+    image = image.resize((size,size),Image.Resampling.LANCZOS)
     e = ImageEnhance.Sharpness(image)
     image = e.enhance(13)
     return image

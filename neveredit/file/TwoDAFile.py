@@ -1,11 +1,17 @@
 """Class for reading 2DA files"""
 
+import io
+
 class TwoDAFile:
     __doc__ = globals()['__doc__']
     def __init__(self):
         pass
     
     def fromFile(self,f):
+        if isinstance(f, (bytes, bytearray)):
+            f = io.BytesIO(f)
+        if isinstance(f, io.IOBase) and not isinstance(f, io.TextIOBase):
+            f = io.TextIOWrapper(f, encoding="latin1")
         f.seek(0)
         line = ''
         while not line:
@@ -35,7 +41,7 @@ class TwoDAFile:
         for i,row in enumerate(self.rows):
             if row[colIndex] == entry:
                 return i
-        print 'warning: no entry',entry,'column',colName
+        print('warning: no entry',entry,'column',colName)
         return None
     
     def getRow(self,index):
@@ -67,4 +73,4 @@ if __name__ == '__main__':
     import sys
     f = TwoDAFile()
     f.fromFile(open(sys.argv[1]))
-    print f
+    print(f)

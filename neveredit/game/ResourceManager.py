@@ -4,16 +4,12 @@ mechanisms and various resource name/key conversion functions."""
 
 #standard lib
 import os,os.path,sys
-import cStringIO
-from sets import Set
+import io
 import logging
 logger = logging.getLogger("neveredit.game")
 
 #external lib
-import Image
-import TgaImagePlugin
-import JpegImagePlugin
-import BmpImagePlugin
+from PIL import Image, TgaImagePlugin, JpegImagePlugin, BmpImagePlugin
 
 #neveredit
 from neveredit.util.Progressor import Progressor
@@ -78,7 +74,7 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
         'PTM'     : 2065,
         'PTT'     : 2066}
 
-    RESOURCEEXTENSIONS = dict(zip(RESOURCETYPES.values(),RESOURCETYPES.keys()))
+    RESOURCEEXTENSIONS = dict(list(zip(list(RESOURCETYPES.values()),list(RESOURCETYPES.keys()))))
 
     GFFFILETYPES = ['ARE','IFO','BIC','GIT','UTI','UTC','DLG','ITP','UTT',
                     'UTS','GFF','FAC','UTE','UTD','UTP','GIC','GUI','UTM',
@@ -130,7 +126,7 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
         try:
             return cls.RESOURCEEXTENSIONS[type]
         except KeyError:
-            logger.error('type ' + `type` + 'unknown resource type')
+            logger.error('type ' + repr(type) + 'unknown resource type')
             return 'UNK'
     extensionFromResType = classmethod(extensionFromResType)
     
@@ -153,7 +149,7 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
             k2 = cls.resTypeFromExtension(parts[1])
         except KeyError:
             #logger.error('unknown extension "' + parts[1].upper() + '"')
-            raise ValueError,'unknown nwn extension .' + parts[1]
+            raise ValueError('unknown nwn extension .' + parts[1])
         return (k1,k2)
     keyFromName = classmethod(keyFromName)
 
@@ -193,22 +189,22 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
         resource = None
         if extension in ResourceManager.GFFFILETYPES:
             resource = neveredit.file.GFFFile.GFFFile()
-            resource.fromFile(cStringIO.StringIO(data),0)
+            resource.fromFile(io.BytesIO(data),0)
         elif extension == 'NSS':
             resource = neveredit.game.Script\
                        .Script(ResourceManager.nameFromKey(key),data)
         elif extension == '2DA':
             resource = neveredit.file.TwoDAFile.TwoDAFile()
-            resource.fromFile(cStringIO.StringIO(data))
+            resource.fromFile(io.BytesIO(data))
         elif extension == 'TGA':
-            resource = Image.open(cStringIO.StringIO(data))
+            resource = Image.open(io.BytesIO(data))
         elif extension == 'MDL':
             f = neveredit.file.MDLFile.MDLFile()
-            f.fromFile(cStringIO.StringIO(data))
+            f.fromFile(io.BytesIO(data))
             resource = f.getModel()
         elif extension == 'SET':
             resource = neveredit.file.TileSetFile.TileSetFile()
-            resource.fromFile(cStringIO.StringIO(data))
+            resource.fromFile(io.BytesIO(data))
         else:
             return data
         self.addResourceToCache(key,resource)
@@ -218,7 +214,7 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
         '''Scan an NWN install dir and store all the resource keys and
         hak files in it.
         @param dirname: the name of the directory to be scanned '''
-        print >>sys.stderr,'initializing resource manager from "',dirname,'"',
+        print('initializing resource manager from "',dirname,'"', end=' ', file=sys.stderr)
         sys.stderr.flush()
         self.clear()
         self.setAppDir(dirname)
@@ -228,7 +224,7 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
         c = 0.0
         for f in ResourceManager.KEYFILES:
             if os.path.exists(os.path.join(self.getAppDir(),f)):
-                print >>sys.stderr,'.',
+                print('.', end=' ', file=sys.stderr)
                 sys.stderr.flush()
                 self.addKeyFile(os.path.join(self.getAppDir(),f))
                 c += 1
@@ -260,7 +256,7 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
                     if ambsound[-4:] == '.wav':
                         self.ambientSoundFileNames.append(ambsound)
         self.setProgress(0)
-        print >>sys.stderr
+        print(file=sys.stderr)
         if not self.mainDialogFile:
             logger.warning('"' + self.getAppDir() +
                            '"' + " does not look like a valid NWN dir")
@@ -268,7 +264,7 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
     def getDialogString(self,strref):
         '''look up a strref in dialog.tlk and return as a python string'''
         if not self.mainDialogFile:
-            print >>sys.stderr,'not initialized, cannot return dialog string'
+            print('not initialized, cannot return dialog string', file=sys.stderr)
             return None
         else:
             special = (strref & 0xFF000000) >> 24
@@ -361,16 +357,16 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
                 ctlkFile.fromFile(tlk)
                 self.customTlkFile = ctlkFile
             except IOError:
-                logger.error(_("specified tlk file %s not found - I will ignore it"),tlk)
+                logger.error('specified tlk file %s not found - I will ignore it', tlk)
                 self.customTlkFile = None
         else:
             self.customTlkFile = None
 
     def buildResourceTable(self):
-        for key in self.hakResourceKeys.keys() +\
-            self.dirResourceKeys.keys() +\
-            self.keyResourceKeys.keys():
-            self.resourcesByType.setdefault(key[1],Set()).add(key)
+        for key in list(self.hakResourceKeys.keys()) +\
+            list(self.dirResourceKeys.keys()) +\
+            list(self.keyResourceKeys.keys()):
+            self.resourcesByType.setdefault(key[1],set()).add(key)
             
     def cleanMODandHAKKeys(self):
         self.dirResources = {}
@@ -386,7 +382,7 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
         elif key in self.keyResourceKeys:
             return self.keyResourceKeys[key].getRawResource(key)
         else:
-            logger.error('cannot find resource for ' + `key` +
+            logger.error('cannot find resource for ' + repr(key) +
                          'in any added lists')
             return None
 
@@ -407,7 +403,7 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
         elif key in self.keyResourceKeys:
             resource = self.keyResourceKeys[key].getResource(key)
         else:
-            logger.error('cannot find resource for ' + `key` +
+            logger.error('cannot find resource for ' + repr(key) +
                          'in any added lists')
         if resource and deleteCache:
             del self.cache[key]
@@ -421,7 +417,7 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
 
     def getKeysWithName(self,name):
         keys = []
-        for keySet in self.resourcesByType.values():
+        for keySet in list(self.resourcesByType.values()):
             keys.extend([key for key in keySet
                          if key[0].strip('\0').lower() == name.lower()])
         return keys
@@ -451,14 +447,14 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
         twoda = self.getResourceByName('portraits.2da')
         entry = twoda.getEntry(index,'BaseResRef').lower()
         if not entry or entry == '****':
-            logger.warning('empty portrait entry for ' + `index` + ' ' +
-                           `size`)
+            logger.warning('empty portrait entry for ' + repr(index) + ' ' +
+                           repr(size))
             return None
         name = 'po_' + entry + size + '.tga'
         return self.getResourceByName(name)
 
     def getPortraitNameList(self):
-        portraits = Set()
+        portraits = set()
         for key in self.getKeysWithExtensions('TGA'):
             if key[0][:3] == 'po_':
                 portraits.add(key[0].strip('\0')[:-1])

@@ -1,6 +1,5 @@
 """Classes to deal with change notification."""
 
-from sets import Set
 
 class VisualChangeListener:
     def visualChanged(self,visual):
@@ -8,7 +7,7 @@ class VisualChangeListener:
 
 class VisualChangeNotifier:
     def __init__(self):
-        self.visualChangeListeners = Set()
+        self.visualChangeListeners = set()
 
     def addVisualChangeListener(self,l):
         self.visualChangeListeners.add(l)
@@ -33,7 +32,7 @@ class ResourceListChangeListener:
 
 class ResourceListChangeNotifier:
     def __init__(self):
-        self.resourceListChangeListeners = Set()
+        self.resourceListChangeListeners = set()
 
     def addResourceListChangeListener(self,l):
         self.resourceListChangeListeners.add(l)
@@ -57,7 +56,7 @@ class PropertyChangeListener:
 
 class PropertyChangeNotifier:
     def __init__(self):
-        self.propertyChangeListeners = Set()
+        self.propertyChangeListeners = set()
 
     def addPropertyChangeListener(self,l):
         self.propertyChangeListeners.add(l)

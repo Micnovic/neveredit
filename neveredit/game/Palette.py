@@ -1,4 +1,4 @@
-import string
+from neveredit.util import compat as string
 
 from neveredit.util import neverglobals
 from neveredit.game.NeverData import NeverData
@@ -106,12 +106,12 @@ class TreeNode:
         return extension
     
     def printTree(self,indent):
-        print indent + `self`
+        print(indent + repr(self))
         for c in self.children:
             c.printTree(indent + '  ')
             
     def __str__(self):
-        return string.join([self.name,`self.resref`,self.bptype])
+        return string.join([self.name,repr(self.resref),self.bptype])
 
     def __repr__(self):
         return self.__str__()

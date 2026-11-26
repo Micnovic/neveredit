@@ -1,4 +1,5 @@
-import sys,string,math
+import sys, math
+from neveredit.util import compat as string
 import copy
 
 from neveredit.util import Utils
@@ -23,7 +24,7 @@ class GeometryHeader:
 
     def fromFile(self,f):
         f.seek(8,1)
-        self.name = f.read(64)
+        self.name = f.read(64).decode('latin1')
         self.name = self.name[:self.name.find('\0')]
         #print 'name:',self.name
         rootPointer = dataHandler.readUIntFile(f)
@@ -85,7 +86,7 @@ class Controller:
              'selfillumcolor':100,
              'alpha':128
              }
-    numTypes = dict(zip(types.values(),types.keys()))
+    numTypes = dict(list(zip(list(types.values()),list(types.keys()))))
      
     def __init__(self):
         self.data = []
@@ -111,7 +112,7 @@ class Controller:
         try:
             self.type = Controller.numTypes[t]
         except KeyError:
-            print 'warning, unknown node controller type',t            
+            print('warning, unknown node controller type',t)            
         self.numRows = dataHandler.readUWordFile(f)
         self.firstTimeIndex = dataHandler.readUWordFile(f)
         self.firstDataIndex = dataHandler.readUWordFile(f)
@@ -139,7 +140,7 @@ class Node:
         self.texture1 = None
         self.texture2 = None
         self.texture3 = None
-        self.flags = 0L
+        self.flags = 0
         self.name = ''
         self.children = []
         self.controllers = {}
@@ -215,7 +216,7 @@ class Node:
                                                     self.controllerVArray.size)
         f.seek(self.controllerKeysArray.offset)
         self.controllers = {}
-        for i in xrange(self.controllerKeysArray.size):
+        for i in range(self.controllerKeysArray.size):
             c = Controller()
             c.fromFile(f,controllerData)
             self.addController(c)
@@ -247,13 +248,13 @@ class Node:
     
     def controllersAsString(self):
         strings = []
-        for cl in self.controllers.values():
+        for cl in list(self.controllers.values()):
             for c in cl:
                 strings.append(c.typeAsString())
         return string.join(strings,'-')
     
     def printNodeStructure(self):
-        print self.nodeStructureAsString()
+        print(self.nodeStructureAsString())
 
     def nodeStructureAsString(self):
         strings = []        
@@ -328,32 +329,32 @@ class Node:
 
     def processMeshData(self,mdlFile):
         f = mdlFile.file
-        if self.vertexDataRawPointer != 0xFFFFFFFFL:
+        if self.vertexDataRawPointer != 0xFFFFFFFF:
             f.seek(mdlFile.rawDataOffset + self.vertexDataRawPointer + 0xC)
             b = f.read(self.vertexCount*12)
             self.vertices = Numeric.array([dataHandler.readFloatsBuf(b[i*12:(i+1)*12],3)
-                             for i in xrange(self.vertexCount)],'f')
+                             for i in range(self.vertexCount)],'f')
         else:
             self.vertices = []
-        if self.vertexNormalDataPointer != 0xFFFFFFFFL:
+        if self.vertexNormalDataPointer != 0xFFFFFFFF:
             f.seek(mdlFile.rawDataOffset + self.vertexNormalDataPointer + 0xC)
             self.normals = Numeric.array([dataHandler.readFloatsFile(f,3)
-                            for i in xrange(self.vertexCount)],'f')
+                            for i in range(self.vertexCount)],'f')
         else:
             self.normals = []
-        if self.texture0VertexDataPointer != 0xFFFFFFFFL:
+        if self.texture0VertexDataPointer != 0xFFFFFFFF:
             f.seek(mdlFile.rawDataOffset + self.texture0VertexDataPointer + 0xC)
             self.texture0Vertices = Numeric.array([dataHandler.readFloatsFile(f,2)
-                                     for i in xrange(self.vertexCount)],'f')
+                                     for i in range(self.vertexCount)],'f')
         else:
             self.texture0Vertices = []
         self.vertexIndexLists = []
         f.seek(self.rawVertexOffsetArray.offset)
         pointers = [dataHandler.readUIntFile(f) for i
-                    in xrange(self.rawVertexOffsetArray.size)]
+                    in range(self.rawVertexOffsetArray.size)]
         f.seek(self.vertexIndexCountArray.offset)        
         lengths = [dataHandler.readUIntFile(f) for i
-                   in xrange(self.vertexIndexCountArray.size)]
+                   in range(self.vertexIndexCountArray.size)]
         for p,l in zip(pointers,lengths):
             offset = mdlFile.rawDataOffset + p + 0xC
             f.seek(offset)
@@ -361,7 +362,7 @@ class Node:
         #print 'vertexIndexList for node',self.name,self.vertexIndexLists
 
     def maxBoundingBox(self,nodelist):
-        self.boundingBox = Numeric.array([3*[float(sys.maxint)],3*[-float(sys.maxint)]])
+        self.boundingBox = Numeric.array([3*[float(sys.maxsize)],3*[-float(sys.maxsize)]])
         for n in nodelist:
             for i in range(3):
                 if n.boundingBox[0][i] < self.boundingBox[0][i]:
@@ -373,7 +374,7 @@ class Node:
         if not self.isTriMesh():
             self.maxBoundingBox(self.children)
         else:
-            self.boundingBox = Numeric.array([3*[float(sys.maxint)],3*[-float(sys.maxint)]])
+            self.boundingBox = Numeric.array([3*[float(sys.maxsize)],3*[-float(sys.maxsize)]])
             for v in self.vertices:
                 for i in range(3):
                     if v[i] < self.boundingBox[0][i]:
@@ -482,8 +483,8 @@ class Model:
     def __str__(self):
         strings = []
         strings.append("class: " + self.classification)
-        strings.append('bbox: ' + `self.boundingBox`)
-        strings.append('animScale: ' + `self.animScale`)
+        strings.append('bbox: ' + repr(self.boundingBox))
+        strings.append('animScale: ' + repr(self.animScale))
         if self.rootNode:
             strings.append(self.rootNode.nodeStructureAsString())
         return string.join(strings,'\n')
@@ -627,7 +628,7 @@ class MDLFile(NeverFile):
         elif type == 'aabb':
             n.flags |= 0x221
         else:
-            print 'Unknown node type:',type
+            print('Unknown node type:',type)
         n.cacheTrimeshType()
         
         n.name = name
@@ -639,7 +640,7 @@ class MDLFile(NeverFile):
                 if parts[1] in nodes:
                     nodes[parts[1]].children.append(n)
                 elif parts[1] != 'NULL':
-                    print 'cannot find parent node for',n.name,':',parts[1]
+                    print('cannot find parent node for',n.name,':',parts[1])
             elif parts[0] == 'ambient':
                 n.ambientColour = [float(parts[1]),float(parts[2]),
                                    float(parts[3])]
@@ -686,26 +687,26 @@ class MDLFile(NeverFile):
             elif parts[0] == 'verts':
                 num = int(parts[1])
                 n.vertices = []
-                for i in xrange(num):
+                for i in range(num):
                     n.vertices.append(Numeric.array([float(val)
                                                      for val
                                                      in f.readline().split()]))
-		n.vertices = Numeric.array(n.vertices,'d')
+                n.vertices = Numeric.array(n.vertices,'d')
             elif parts[0] == 'faces':
                 num = int(parts[1])
                 n.faces = []
-                for i in xrange(num):
+                for i in range(num):
                     face = [int(val)
                          for val in f.readline().split()]
                     n.faces.append([face[:3],face[3],face[4:7],face[7]])
             elif parts[0] == 'tverts':
                 num = int(parts[1])
                 n.texture0Vertices = []
-                for i in xrange(num):
+                for i in range(num):
                     n.texture0Vertices.append([float(val)
                                                for val
                                                in f.readline().split()][:2])
-		n.texture0Vertices = Numeric.array(n.texture0Vertices,'f')
+                n.texture0Vertices = Numeric.array(n.texture0Vertices,'f')
             parts = f.readline().split()
         if n.faces:
             n.vertexIndexLists = [[]]

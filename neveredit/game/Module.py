@@ -11,7 +11,7 @@ import neveredit.game.Factions
 from neveredit.util import neverglobals
 from neveredit.util.Progressor import Progressor
 
-from cStringIO import StringIO
+from io import StringIO
 from os.path import basename
 
 class Module(Progressor,NeverData):    
@@ -104,7 +104,7 @@ class Module(Progressor,NeverData):
     def removeProperty(self,label):
         if label in self.ifoPropList:
             (s,t) = self.gffstructDict['ifo'].getTargetStruct(label)
-            print 'removing',t
+            print('removing',t)
             s.removeEntry(t)
 
     def getHAKNames(self):
@@ -174,7 +174,7 @@ class Module(Progressor,NeverData):
         tags = {}
         tags['module'] = self['Mod_Tag']
         tags['areas'] = {}
-        for a in self.getAreas().values():
+        for a in list(self.getAreas().values()):
             tags['areas'][a['Tag']] = a.getTags()
         return tags
     
@@ -215,7 +215,7 @@ class Module(Progressor,NeverData):
         
     def commit(self):
         if self.scripts:
-            for s in self.scripts.values():
+            for s in list(self.scripts.values()):
                 self.erfFile.addResourceByName(s.getName(),s)
                 if s.getCompiledScript():
                     self.erfFile.addResourceByName(s.getName()[:-4] + '.ncs',s.getCompiledScript())
@@ -295,7 +295,7 @@ class Module(Progressor,NeverData):
         self.needSave = True
         # check if Mod_Entry_Area is a present area
         try:
-            map(lambda x: x.strip('\0'),areaNames).index(self['Mod_Entry_Area'])
+            list(map(lambda x: x.strip('\0'),areaNames).index(self['Mod_Entry_Area']))
         except KeyError:
             logger.warning('''Module starting point set in non-existant area : "%s" - please
                     change Mod_Entry_Area value''' % self['Mod_Entry_Area'])

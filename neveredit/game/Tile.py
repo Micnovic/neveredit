@@ -1,7 +1,7 @@
 import logging
 logger = logging.getLogger('neveredit.game')
 
-from ConfigParser import NoSectionError
+from configparser import NoSectionError
 
 from neveredit.file.GFFFile import GFFStruct
 from neveredit.game.NeverData import LocatedNeverData
@@ -56,8 +56,8 @@ class Tile(LocatedNeverData):
         self.doors = []
         for i in range(int(self['Doors'])):
             try:
-                doorsection = 'TILE' + `self['Tile_ID']` +\
-                              'DOOR' + `i`
+                doorsection = 'TILE' + repr(self['Tile_ID']) +\
+                              'DOOR' + repr(i)
                 self.doors.append(dict(tileset.items(doorsection)))
             except NoSectionError:
                 logger.info('no door section found: ' + doorsection)
@@ -70,7 +70,7 @@ class Tile(LocatedNeverData):
         return self['Tile_ID']
     
     def getName(self):
-        return `self.getId()` + '/' + self.modelName
+        return repr(self.getId()) + '/' + self.modelName
 
     def getPortrait(self):
         return self.get2DTile()
@@ -112,9 +112,9 @@ class Tile(LocatedNeverData):
                      possible values are L{CORNERS}
         @return: a string representation of that terrain"""
         orientation = self['Tile_Orientation']
-        cornerSpecs = dict(zip(Tile.CORNERS,
+        cornerSpecs = dict(list(zip(Tile.CORNERS,
                                Tile.CORNERS[orientation:]
-                               + Tile.CORNERS[:orientation]))
+                               + Tile.CORNERS[:orientation])))
         return self[cornerSpecs[corner]]
 
     def getSideType(self,side):
@@ -124,9 +124,9 @@ class Tile(LocatedNeverData):
                      are L{SIDES}
         @return: a string representation of that crosser (empty string if no crosser)"""
         orientation = self['Tile_Orientation']
-        sideSpecs = dict(zip(Tile.SIDES,
+        sideSpecs = dict(list(zip(Tile.SIDES,
                              Tile.SIDES[orientation:]
-                             + Tile.SIDES[:orientation]))
+                             + Tile.SIDES[:orientation])))
         return self[sideSpecs[side]]
 
     def getType(self,direction):
@@ -200,9 +200,8 @@ class Tile(LocatedNeverData):
         elif o == 3:
             return 270.0
         else:
-            logger.warn('warning, unknown tile orientation: ' + `o`)
+            logger.warn('warning, unknown tile orientation: ' + repr(o))
             return 0.0
 
     def getTileHeight(self):
-	return self['Tile_Height']
-	
+        return self['Tile_Height']

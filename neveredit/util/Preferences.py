@@ -3,7 +3,6 @@ import logging
 logger = logging.getLogger("neveredit")
 
 import os,os.path,sys
-import encodings, codecs
 
 from neveredit.util import Utils
 from neveredit.util import plistlib
@@ -31,8 +30,8 @@ class Preferences:
             
         if Utils.iAmOnMac():
             self.prefPath = os.path.join(self.prefPath,
-                                         'Library','Preferences',
-                                         'org.openknights.neveredit.plist')
+                                         'Library','Application Support',
+                                         'Neveredit','preferences.plist')
         elif sys.platform.find('linux') >= 0:
             self.prefPath = os.path.join(self.prefPath,'.neveredit')
         else:
@@ -68,7 +67,6 @@ class Preferences:
             else:
                 self['NWNAppDir'] = '/Program Files/NWN/'                
 
-        codecs.register(encodings.search_function)
         if os.path.exists(self.prefPath):
             try:
                 pl = plistlib.Plist.fromFile(self.prefPath)
@@ -81,8 +79,8 @@ class Preferences:
                 
                 
     def save(self):
-        '''Save the current preferences settings.'''        
-        codecs.register(encodings.search_function)
+        '''Save the current preferences settings.'''
+        os.makedirs(os.path.dirname(self.prefPath), exist_ok=True)
         pl = plistlib.Plist()
         pl.update(self.values)
         pl.write(self.prefPath)

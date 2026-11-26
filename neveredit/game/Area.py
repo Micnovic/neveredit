@@ -157,10 +157,10 @@ class Area (NeverData.NeverData):
         return self.waypointList
 
     def addThing(self,thing):
-        logger.info('trying to add thing ' + `thing.getNevereditId()` + ' (class ' + `thing.__class__` + ') to area')
+        logger.info('trying to add thing ' + repr(thing.getNevereditId()) + ' (class ' + repr(thing.__class__) + ') to area')
         gff = thing.getMainGFFStruct()
         if not gff:
-            logger.error("could'nt get a main GFF struct for " + `thing` + ' - not added.')
+            logger.error("could'nt get a main GFF struct for " + repr(thing) + ' - not added.')
             return        
         if thing.__class__ == CreatureInstance:
             self['Creature List'].append(gff)

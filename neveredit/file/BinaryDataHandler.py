@@ -1,4 +1,5 @@
-import struct,string
+import struct
+from neveredit.util import compat as string
 
 class BinaryDataHandler:
     def readFromBuf(self,format,b):
@@ -27,7 +28,7 @@ class BinaryDataHandler:
         return self.readUIntsBuf(b,count)
 
     def readUIntsBuf(self,b,count):
-        format = string.join(['<',`int(count)`,'I'],'')
+        format = string.join(['<',repr(int(count)),'I'],'')
         return struct.unpack(format,b)
         
     def readInt64Buf(self,d):
@@ -50,7 +51,7 @@ class BinaryDataHandler:
         return self.readFloatsBuf(b,count)
     
     def readFloatsBuf(self,b,count):
-        format = '<' + `int(count)` + 'f'
+        format = '<' + repr(int(count)) + 'f'
         return struct.unpack(format,b)
 
     def readDoubleBuf(self,b):
@@ -75,7 +76,7 @@ class BinaryDataHandler:
         return struct.unpack('<H',f.read(2))[0]
 
     def readUWordsFile(self,f,count):
-        format = '<' + `int(count)` + 'H'
+        format = '<' + repr(int(count)) + 'H'
         result = struct.unpack(format,f.read(2*count))
         return result
 
@@ -92,10 +93,10 @@ class BinaryDataHandler:
         return struct.unpack('B',f.read(1))[0]
 
     def readCharBuf(self,b):
-        return struct.unpack('c',b)[0]
+        return struct.unpack('c',b)[0].decode('latin1')
 
     def readCharFile(self,f):
-        return struct.unpack('c',f.read(1))[0]
+        return struct.unpack('c',f.read(1))[0].decode('latin1')
 
     def readLocalizedString(self,f):
         langID = self.readIntFile(f)
@@ -104,11 +105,11 @@ class BinaryDataHandler:
         return (langID,s)
 
     def readResRef(self,f):
-        return f.read(16).lower()
+        return f.read(16).lower().decode('latin1')
 
     def readSizedResRef(self,f):
         size = self.readUByteFile(f)
-        return f.read(size).lower()
+        return f.read(size).lower().decode('latin1')
 
     def readCExoString(self,f):
         size = self.readUIntFile(f)
@@ -185,6 +186,8 @@ class BinaryDataHandler:
         f.write(self.writeDoubleBuf(n))
 
     def writeCharBuf(self,n):
+        if isinstance(n, str):
+            n = n.encode('latin1')
         return struct.pack('<c',n)
 
     def writeCharFile(self,n,f):
@@ -202,7 +205,7 @@ class BinaryDataHandler:
 
     def writeResRef(self,rr,f):
         rr = rr.encode('ascii')
-        rr += '\0'*(16-len(rr))
+        rr += b'\0' * (16 - len(rr))
         f.write(struct.pack('<16s',rr))
 
     def writeSizedResRefBuf(self,rr):
@@ -224,7 +227,7 @@ class BinaryDataHandler:
 
     def writeSizedStringFile(self,str,size,f):
         str += (size-len(str))*'\0'
-        f.write(str[:16])
+        f.write(str[:16].encode('latin1'))
 
     def writeCExoLocStringsBuf(self,resref,strings):
         totSize = 8

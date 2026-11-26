@@ -18,6 +18,8 @@ class TalkTableFile(NeverFile):
     def headerFromFile(self,f):        
         f.seek(0)
         NeverFile.headerFromFile(self,f)
+        self.type = self.type.decode('latin1')
+        self.version = self.version.decode('latin1')
         if self.version != 'V3.0':
             self.stringSpecSize = 36
         else:
@@ -67,11 +69,11 @@ class TalkTableFile(NeverFile):
         special = (strref & 0xFF000000) >> 24
         alternate = special & 0x01
         if alternate:
-            print 'not handling alternate dialog.tlk files yet'
+            print('not handling alternate dialog.tlk files yet')
             return None
         strref &= 0x00FFFFFF
         if strref >= len(self.stringSpecs):
-            print 'invalid index into talk table:',strref
+            print('invalid index into talk table:',strref)
             return None
         else:
             return self.retrieveStringSpec(strref)
@@ -85,7 +87,7 @@ class TalkTableFile(NeverFile):
         
     def __str__(self):
         s = ''
-        s += 'file has' + `self.stringCount` + 'strings\n'
+        s += 'file has' + repr(self.stringCount) + 'strings\n'
         s += 'here are a few:\n'
         for i in range(min(self.stringCount,50)):
             s += self.getString(i) + '\n'
@@ -97,8 +99,8 @@ class TalkTableFile(NeverFile):
 if __name__ == "__main__":
     if(len(sys.argv) == 3):
         f = TalkTableFile()
-        print 'reading tlk file',sys.argv[1]
+        print('reading tlk file',sys.argv[1])
         f.fromFile(sys.argv[1])
-        print f.getString(int(sys.argv[2]))
+        print(f.getString(int(sys.argv[2])))
         
         

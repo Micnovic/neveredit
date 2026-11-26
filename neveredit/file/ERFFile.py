@@ -24,14 +24,14 @@ class ERFKey:
     def __str__(self):
         stringtype = neveredit.game.ResourceManager.ResourceManager\
                      .extensionFromResType(self.type)
-        s = 'name: ' + self.name + ' id: ' + `self.id` + ' type: '\
-            + stringtype + ' offset: ' + `self.offset` + ' size: '\
-            + `self.size`
+        s = 'name: ' + self.name + ' id: ' + repr(self.id) + ' type: '\
+            + stringtype + ' offset: ' + repr(self.offset) + ' size: '\
+            + repr(self.size)
         return s
 
     def __repr__(self):
-        return 'ERFKey(' + `self.name` + ',' + `self.id` + ',' + `self.type`\
-               + ',' + `self.offset` + ',' + `self.size` + ')'
+        return 'ERFKey(' + repr(self.name) + ',' + repr(self.id) + ',' + repr(self.type)\
+               + ',' + repr(self.offset) + ',' + repr(self.size) + ')'
 
 class ERFFile(NeverFile):
     """A class encapsulating a Bioware ERF file.
@@ -85,7 +85,7 @@ class ERFFile(NeverFile):
         self.version = 'V1.0'
         typ = typ.upper()
         if typ not in ["ERF","MOD","SAV","HAK"]:
-            raise ValueError,'invalid erf type ' + typ
+            raise ValueError('invalid erf type ' + typ)
         self.type = typ + ' '
             
     def headerFromFile(self,f):
@@ -104,7 +104,7 @@ class ERFFile(NeverFile):
     def recalculateParams(self):
         """recalculate the offsets and sizes to be written to a file"""
         self.localizedStringSize = self.calcLocalizedStringsSize()
-        self.languageCount = len(self.localizedStrings.keys())
+        self.languageCount = len(list(self.localizedStrings.keys()))
         self.entryCount = len(self.entriesByNameAndType)
         offset = ERFFile.HEADERSIZE
         offset += self.localizedStringSize
@@ -114,8 +114,10 @@ class ERFFile(NeverFile):
 
     def headerToFile(self):
         """output the header info of the ERF file"""
-        self.writeFileHandle.write(self.type)
-        self.writeFileHandle.write(self.version)
+        typeBytes = self.type if isinstance(self.type, bytes) else self.type.encode('latin1')
+        versionBytes = self.version if isinstance(self.version, bytes) else self.version.encode('latin1')
+        self.writeFileHandle.write(typeBytes)
+        self.writeFileHandle.write(versionBytes)
         self.dataHandler.writeIntFile(self.languageCount,self.writeFileHandle)
         self.dataHandler.writeIntFile(self.localizedStringSize,self.writeFileHandle)
         self.dataHandler.writeIntFile(self.entryCount,self.writeFileHandle)
@@ -124,8 +126,9 @@ class ERFFile(NeverFile):
         self.dataHandler.writeIntFile(self.offsetToResourceList,self.writeFileHandle)
         self.dataHandler.writeIntFile(self.buildYear,self.writeFileHandle)
         self.dataHandler.writeIntFile(self.buildDay,self.writeFileHandle)
-        self.writeFileHandle.write(self.descriptionRef)
-        self.writeFileHandle.write(116*'\0')
+        descriptionRef = self.descriptionRef if isinstance(self.descriptionRef, bytes) else self.descriptionRef.encode('latin1')
+        self.writeFileHandle.write(descriptionRef)
+        self.writeFileHandle.write(116 * b'\0')
             
     def readLocalizedStrings(self):
         """read the ERF localized string file section"""
@@ -164,32 +167,32 @@ class ERFFile(NeverFile):
             k.offset = self.dataHandler.readIntFile(self.readFileHandle)
             k.size = self.dataHandler.readIntFile(self.readFileHandle)
             #print 'found entry of type',self.typeToText(k.type)
-            if k.type in self.entriesByType.keys():
+            if k.type in list(self.entriesByType.keys()):
                 self.entriesByType[k.type].append(k)
             else:
                 self.entriesByType[k.type] = [k]
-            if (k.name,k.type) in self.entriesByType.keys():
-                print 'error, ',(k.name,k.type),'already present as key'
+            if (k.name,k.type) in list(self.entriesByType.keys()):
+                print('error, ',(k.name,k.type),'already present as key')
             self.entriesByNameAndType[(k.name,k.type)] = k
 
     def writeKeys(self):
         """write the key section of an ERF file"""
         self.writeFileHandle.seek(self.offsetToKeyList)
-        entryList = [(int(x.id),x) for x in self.entriesByNameAndType.values()]
+        entryList = [(int(x.id),x) for x in list(self.entriesByNameAndType.values())]
         entryList.sort()
         for e in entryList:
             k = e[1]
             self.dataHandler.writeResRef(k.name,self.writeFileHandle)
             self.dataHandler.writeIntFile(k.id,self.writeFileHandle)
             self.dataHandler.writeWordFile(k.type,self.writeFileHandle)
-            self.writeFileHandle.write(2*'\0')
+            self.writeFileHandle.write(2 * b'\0')
 
     def writeResourceList(self):
         """write the resource list section of an ERF file.
         Note that this should only be done AFTER the resources have been written,
         because we do not know their sizes and locations beforehand."""        
         self.writeFileHandle.seek(self.offsetToResourceList)
-        entryList = [(int(x.id),x) for x in self.entriesByNameAndType.values()]
+        entryList = [(int(x.id),x) for x in list(self.entriesByNameAndType.values())]
         entryList.sort()
         for e in entryList:
             k = e[1]
@@ -234,14 +237,14 @@ class ERFFile(NeverFile):
         '''extract all entries to be files in the current working directory.
         The files will have names of the form resref.ext.'''
         self.recalculateParams()
-        for key,entry in self.entriesByNameAndType.iteritems():
+        for key,entry in self.entriesByNameAndType.items():
             fname = neveredit.game.ResourceManager\
                     .ResourceManager.nameFromKey(key)
             f = open(fname.lower(),'wb')
             f.write(self.getRawEntryContents(entry))
             f.close()
             if verbose:
-                print fname.lower()
+                print(fname.lower())
 
     def writeEntries(self):
         """write the actual file entries of this ERF file. This method
@@ -253,7 +256,7 @@ class ERFFile(NeverFile):
         (which is a good thing)."""
         offset = self.offsetToResourceList + self.calcResourceListSize()
         self.writeFileHandle.seek(offset)
-        entryList = [(int(x.id),x) for x in self.entriesByNameAndType.values()]
+        entryList = [(int(x.id),x) for x in list(self.entriesByNameAndType.values())]
         entryList.sort()
         for e in entryList:
             entry = e[1]
@@ -277,13 +280,13 @@ class ERFFile(NeverFile):
         tmp = os.tmpnam()
         self.toFile(tmp)
         self.close()
-        print 'renaming',self.writeFileHandle.name,self.readFileHandle.name
+        print('renaming',self.writeFileHandle.name,self.readFileHandle.name)
         if os.name == 'nt' and os.path.exists(self.readFileHandle.name):
             os.remove(self.readFileHandle.name)
         try:
             os.rename(self.writeFileHandle.name,self.readFileHandle.name)
         except OSError: #may be on different file systems
-            print 'failed rename (different filesystems?), trying copy instead'
+            print('failed rename (different filesystems?), trying copy instead')
             ftmp = open(tmp,'rb')
             f = open(self.readFileHandle.name,'wb')
             f.write(ftmp.read())
@@ -296,11 +299,11 @@ class ERFFile(NeverFile):
         """write this ERF to a file"""
         if len(fname) > 0:
             if self.readFileHandle and fname == self.readFileHandle.name:
-                print 'error, ERFFile cannot write to file it is reading from'
+                print('error, ERFFile cannot write to file it is reading from')
                 return
             self.writeFileHandle = open(fname,'wb')
         self.recalculateParams()
-        print self.infoStr()
+        print(self.infoStr())
         self.headerToFile()
         self.writeLocalizedStrings()
         self.writeKeys()
@@ -327,12 +330,12 @@ class ERFFile(NeverFile):
 
         #update the entry list by adding entries from the other
         #file if they don't yet exist
-        for (name,type),entry in other.entriesByNameAndType.iteritems():
-            if (name,type) not in self.entriesByNameAndType.keys():
+        for (name,type),entry in other.entriesByNameAndType.items():
+            if (name,type) not in list(self.entriesByNameAndType.keys()):
                 entry.contents = ERFFile.RawContentWrapper(other.getRawEntryContents(entry))
                 entry.id = len(self.entriesByNameAndType)
                 self.entriesByNameAndType[(name,type)] = entry
-                if type in self.entriesByType.keys():
+                if type in list(self.entriesByType.keys()):
                     self.entriesByType[type].append(entry)
                 else:
                     self.entriesByType[type] = [entry]
@@ -341,7 +344,7 @@ class ERFFile(NeverFile):
         self.saveToReadFile()
         other.close()
         #force all entry contents to be re-interpreted
-        for entry in self.entriesByNameAndType.values():
+        for entry in list(self.entriesByNameAndType.values()):
             entry.contents = None
 
     def addRawResourceByName(self,name,r):
@@ -428,7 +431,7 @@ class ERFFile(NeverFile):
         
     def getKeyList(self):
         """Get a list of all keys stored in this ERF file."""
-        return self.entriesByNameAndType.keys()
+        return list(self.entriesByNameAndType.keys())
 
     def __iter__(self):
         """iterator through keys"""
@@ -468,12 +471,12 @@ class ERFFile(NeverFile):
         return self.getRawEntryContents(self.getEntryByNameAndExtension(key[0],
                                                                      extension))
     def infoStr(self):
-        s = 'erf type/version: ' + `self.type` + '/' + self.version + '\n'
-        s += 'build year/day: ' + `self.buildYear + 1900` + '/' + `self.buildDay` + '\n'
-        s += 'header size: ' + `self.offsetToLocalizedString` + '\n'
-        s += 'erf description in ' + `self.languageCount` + ' languages, using '\
-             + `self.localizedStringSize` + ' bytes' + '\n'
-        s += 'erf has ' + `self.entryCount` + ' entries' + '\n'
+        s = 'erf type/version: ' + repr(self.type) + '/' + self.version + '\n'
+        s += 'build year/day: ' + repr(self.buildYear + 1900) + '/' + repr(self.buildDay) + '\n'
+        s += 'header size: ' + repr(self.offsetToLocalizedString) + '\n'
+        s += 'erf description in ' + repr(self.languageCount) + ' languages, using '\
+             + repr(self.localizedStringSize) + ' bytes' + '\n'
+        s += 'erf has ' + repr(self.entryCount) + ' entries' + '\n'
         return s
     
     def __str__(self):
@@ -488,11 +491,11 @@ if __name__ == "__main__":
     if(len(sys.argv) >= 2):
         f = ERFFile()
         f.fromFile(sys.argv[1])
-        print f
+        print(f)
         if len(sys.argv) >= 3:
             f.toFile(sys.argv[2])
     else:
-        print 'usage:',sys.argv[0],'<filename>'
+        print('usage:',sys.argv[0],'<filename>')
 
 
 

@@ -1,4 +1,4 @@
-import string
+from neveredit.util import compat as string
 
 from neveredit.util import Loggers
 import logging
@@ -59,8 +59,8 @@ class CExoLocString:
         
     def toGFFEntry(self):
         return (self.strref,
-                zip(self.locStrings.keys(),
-                    self.locStrings.values()))
+                list(zip(list(self.locStrings.keys()),
+                    list(self.locStrings.values()))))
 
     def __str__(self):
         return self.getString()

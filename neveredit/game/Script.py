@@ -1,7 +1,7 @@
 import logging
 logger = logging.getLogger("neveredit")
 
-import string
+from neveredit.util import compat as string
 
 from neveredit.game.NeverData import NeverData
 from neveredit.util import neverglobals
@@ -11,8 +11,7 @@ try:
     from nwntools import nsscompiler
     compilerAvailable = True
 except ImportError:
-    logger.exception('could not import nsscompiler - install from nwntools package\n'
-                     '      ignore this exception if you do not want to compile scripts')
+    logger.info('nsscompiler is not installed; script compilation is unavailable')
 
 class CompiledScript:
     def __init__(self,data):
@@ -113,7 +112,7 @@ class Script(NeverData):
         if not compilerAvailable:
             raise RuntimeError("nwnnsscompiler not available")
         if not self.nwndir:
-            print 'cannot compile script without location of NWN dir'
+            print('cannot compile script without location of NWN dir')
         nsscompiler.init(self.nwndir)
         if self.module:
             nsscompiler.set_module(self.module)
@@ -132,11 +131,11 @@ class Script(NeverData):
 if __name__ == '__main__':
     import sys
     Script.init_nwscript_keywords()
-    print string.join(Script.nwscript_keywords.keys())
+    print(string.join(list(Script.nwscript_keywords.keys())))
     s = Script('test',open(sys.argv[1]).read())
-    print s
-    print
-    print 'trying to compile',sys.argv[1]
+    print(s)
+    print()
+    print('trying to compile',sys.argv[1])
     s.setNWNDir('/Applications/Neverwinter Nights')    
-    print `s.compile()`
+    print(repr(s.compile()))
     
