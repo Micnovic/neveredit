@@ -19,6 +19,12 @@ from .viewers import ViewerNotebook
 
 
 LOG_LOGGERS = ('neveredit', 'neveredit.file', 'neveredit.game', 'neveredit.modernui')
+SOURCE_FILTERS = (
+    ('Module', 'module'),
+    ('HAK', 'hak'),
+    ('Game', 'game'),
+    ('All', ''),
+)
 MODULE_WILDCARD = (
     'NWN archives (*.mod;*.erf;*.hak;*.sav)|*.mod;*.erf;*.hak;*.sav|All files|*.*'
 )
@@ -39,6 +45,9 @@ class MainFrame(wx.Frame):
         self.library = ResourceLibrary()
         self.prefs = Preferences.getPreferences()
         self.filter_text = self.prefs.values.get('LastResourceFilter', '') or ''
+        self.source_filter = (
+            self.prefs.values.get('LastSourceFilter') or 'module'
+        ).casefold()
         self._visible_entries = []
         self._log_handler = None
         self._closing = False
@@ -86,8 +95,20 @@ class MainFrame(wx.Frame):
         self.resource_list.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_entry_selected)
         self.resource_list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self.on_entry_activated)
 
+        filter_sizer = wx.BoxSizer(wx.HORIZONTAL)
+        filter_sizer.Add(self.search, 1, wx.EXPAND | wx.ALL, 4)
+        self.source_choice = wx.Choice(
+            left, -1, choices=[label for label, _ in SOURCE_FILTERS],
+        )
+        labels = [value for _, value in SOURCE_FILTERS]
+        self.source_choice.SetSelection(
+            labels.index(self.source_filter) if self.source_filter in labels else 3,
+        )
+        self.source_choice.Bind(wx.EVT_CHOICE, self.on_source_filter)
+        filter_sizer.Add(self.source_choice, 0, wx.ALL, 4)
+
         left_sizer = wx.BoxSizer(wx.VERTICAL)
-        left_sizer.Add(self.search, 0, wx.EXPAND | wx.ALL, 4)
+        left_sizer.Add(filter_sizer, 0, wx.EXPAND)
         left_sizer.Add(self.resource_list, 1, wx.EXPAND)
         left.SetSizer(left_sizer)
 
@@ -234,7 +255,9 @@ class MainFrame(wx.Frame):
 
     def _populate_list(self):
         self.resource_list.DeleteAllItems()
-        self._visible_entries = self.library.list_entries(self.filter_text)
+        self._visible_entries = self.library.list_entries(
+            self.filter_text, source=self.source_filter,
+        )
         for index, entry in enumerate(self._visible_entries):
             row = self.resource_list.InsertItem(index, entry.name)
             self.resource_list.SetItem(row, 1, entry.kind.label)
@@ -326,6 +349,14 @@ class MainFrame(wx.Frame):
     def on_search_cancel(self, event):
         self.search.SetValue('')
         self.on_search(event)
+
+    def on_source_filter(self, event):
+        index = self.source_choice.GetSelection()
+        labels = [value for _, value in SOURCE_FILTERS]
+        self.source_filter = labels[index] if 0 <= index < len(labels) else ''
+        self.prefs['LastSourceFilter'] = self.source_filter
+        self.prefs.save()
+        self._populate_list()
 
     def on_entry_selected(self, event):
         self._select_entry_row(event.GetIndex())

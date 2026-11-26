@@ -55,7 +55,8 @@ class Preferences:
                        'LastModuleDir':'',
                        'ExtractDir':'',
                        'RecentModules':[],
-                       'LastResourceFilter':''}
+                       'LastResourceFilter':'',
+                        'LastSourceFilter':'module'}
 
 
     def __getitem__(self,key):

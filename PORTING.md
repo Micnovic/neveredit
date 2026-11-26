@@ -53,7 +53,9 @@ Features in this stage:
 
 - native wxPython Phoenix UI (menus, toolbar, status bar, log panel);
 - open `.mod` / `.erf` / `.hak` / `.sav` via File > Open or drag-and-drop;
-- searchable resource list with Name / Type / Size / Source columns;
+- searchable resource list with Name / Kind / Type / Size / Source columns and
+  a source filter that defaults to module resources, so attaching game data
+  does not flood the list with the full installation;
 - semantic resource kinds shown in a Kind column, with viewer dispatch driven
   by a registry so specialized viewers can be added one at a time;
 - localized strings resolved from `dialog.tlk` and a module's custom TLK, with

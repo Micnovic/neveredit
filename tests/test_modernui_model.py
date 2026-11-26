@@ -8,8 +8,12 @@ from PIL import Image
 from neveredit.file.ERFFile import ERFFile
 from neveredit.file.GFFFile import GFFFile, GFFStruct
 from neveredit.modernui.extraction import extract_entries
-from neveredit.modernui.resource_kinds import ResourceKind
-from neveredit.modernui.resource_model import ResourceLibrary, is_blank_image
+from neveredit.modernui.resource_kinds import ResourceKind, kind_for_extension
+from neveredit.modernui.resource_model import (
+    ResourceEntry,
+    ResourceLibrary,
+    is_blank_image,
+)
 
 
 def build_module(path):
@@ -93,6 +97,24 @@ def test_library_finds_sibling_resources_and_tilesets(tmp_path):
     assert not is_blank_image(image)
     assert is_blank_image(Image.new('RGB', (2, 2), (0, 0, 0)))
     assert not is_blank_image(b'not an image')
+    library.close()
+
+
+def test_list_entries_filters_by_source(tmp_path):
+    module = build_module(tmp_path / 'demo.mod')
+    library = ResourceLibrary()
+    library.open_archive(module)
+    game = ResourceEntry(
+        key=('game', 1), name='game.TGA', resref='game', ext='TGA',
+        kind=kind_for_extension('TGA'), type_id=1, size=0,
+        source='game', reader=lambda: b'',
+    )
+    library._entries.append(game)
+
+    module_entries = library.list_entries(source='module')
+    assert module_entries and all(e.source == 'module' for e in module_entries)
+    assert all(e.source == 'game' for e in library.list_entries(source='game'))
+    assert game in library.list_entries()
     library.close()
 
 

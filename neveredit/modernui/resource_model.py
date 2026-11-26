@@ -122,12 +122,16 @@ class ResourceLibrary:
         self._rebuild_entries()
         return self.entries
 
-    def list_entries(self, filter_text='', extension=None):
+    def list_entries(self, filter_text='', extension=None, source=None):
+        """List resources, optionally limited to one source (module/HAK/game)."""
         terms = filter_text.lower().split()
         wanted_ext = extension.upper() if extension else None
+        wanted_source = str(source).casefold() if source else None
         result = []
         for entry in self._entries:
             if wanted_ext and entry.ext.upper() != wanted_ext:
+                continue
+            if wanted_source and str(entry.source).casefold() != wanted_source:
                 continue
             haystack = '{} {} {} {} {}'.format(
                 entry.name, entry.ext, entry.kind.label, entry.kind.name, entry.source,
