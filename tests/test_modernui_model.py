@@ -9,7 +9,7 @@ from neveredit.file.ERFFile import ERFFile
 from neveredit.file.GFFFile import GFFFile, GFFStruct
 from neveredit.modernui.extraction import extract_entries
 from neveredit.modernui.resource_kinds import ResourceKind
-from neveredit.modernui.resource_model import ResourceLibrary
+from neveredit.modernui.resource_model import ResourceLibrary, is_blank_image
 
 
 def build_module(path):
@@ -90,6 +90,9 @@ def test_library_finds_sibling_resources_and_tilesets(tmp_path):
     image = library.get_parsed_resource('ttr01_5', 'TGA')
     assert isinstance(image, Image.Image)
     assert image.size == (2, 2)
+    assert not is_blank_image(image)
+    assert is_blank_image(Image.new('RGB', (2, 2), (0, 0, 0)))
+    assert not is_blank_image(b'not an image')
     library.close()
 
 

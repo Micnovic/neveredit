@@ -1,10 +1,8 @@
 """Preferences dialog for the modern browser."""
 
-import os
-
 import wx
 
-from neveredit.util.nwn_paths import find_nwn_dir
+from neveredit.util.nwn_paths import find_nwn_dir, find_nwn_key
 
 
 class PreferencesDialog(wx.Dialog):
@@ -53,11 +51,12 @@ class PreferencesDialog(wx.Dialog):
 
     def on_auto_detect(self, event):
         path = find_nwn_dir(self.nwn_picker.GetPath() or None)
-        if path and os.path.isfile(os.path.join(path, 'chitin.key')):
+        if find_nwn_key(path):
             self.nwn_picker.SetPath(path)
         else:
             wx.MessageBox(
-                'Could not find chitin.key automatically. Choose the folder manually.',
+                'Could not find NWN key files automatically. '
+                'Choose the folder manually.',
                 'NWN directory not found', wx.OK | wx.ICON_INFORMATION, self,
             )
 

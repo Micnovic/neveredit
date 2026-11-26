@@ -62,7 +62,8 @@ Features in this stage:
   objects, built from the legacy property dictionaries; context viewers open
   before the Info tab, with hex dumps last;
 - read-only 2D area maps for ARE/GIT resources: grid tiles coloured by tile ID,
-  rotated tile textures when the matching `.set`/`.tga` data is available, and
+  rotated tile textures when the matching `.set`/`.tga` data is available
+  (all-black textures fall back to the tile colour), and
   coloured markers for placed creatures, doors, placeables, waypoints,
   encounters and triggers; clicking a tile or object opens a detail pane with
   strref-resolved object names;
@@ -72,10 +73,13 @@ Features in this stage:
 - read-only viewers for text scripts, 2DA grids, GFF trees, images and raw hex;
 - extract one or several selected resources, or all visible resources, to a
   chosen folder;
-- optional NWN data attachment for game/HAK/TLK resources via the NWN menu,
-  including Enhanced Edition layouts (key files in `data/`, TLK in `lang/`);
-  attaching data rebuilds the current viewer so tilesets, textures and strrefs
-  appear without reselecting a resource;
+- NWN data for game/HAK/TLK resources is attached automatically on module open
+  when the Preferences path contains key files (default on macOS: Enhanced
+  Edition), and can also be attached manually via the NWN menu; both classic
+  and Enhanced Edition layouts are supported (key files in `data/`, TLK in
+  `lang/`). Attaching data rebuilds the current viewer so tilesets, textures
+  and strrefs appear without reselecting a resource; with no valid path the
+  map keeps its base tile colours;
 - preferences for NWN directory, default extraction folder and recent modules.
 
 Slow work (opening, scanning, extracting, parsing) runs in a background worker

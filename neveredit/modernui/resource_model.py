@@ -32,6 +32,17 @@ TEXT_EXTENSIONS = {'NSS', 'TXT', 'INI', 'MDL', 'TXI', 'SET', 'PLT'}
 TLK_LIMIT = 1000
 
 
+def is_blank_image(image):
+    """Return True for an all-black texture, which is a common empty tile."""
+    if not isinstance(image, Image.Image):
+        return False
+    try:
+        extrema = image.convert('RGB').getextrema()
+    except Exception:
+        return False
+    return all(low == high == 0 for low, high in extrema)
+
+
 @dataclass(frozen=True)
 class ResourceEntry:
     key: tuple

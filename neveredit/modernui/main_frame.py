@@ -6,6 +6,7 @@ import os
 import wx
 
 from neveredit.util import Preferences
+from neveredit.util.nwn_paths import configured_nwn_dir, find_nwn_key
 
 from .archive import supported_extensions_label
 from .drop_target import ModuleDropTarget
@@ -219,6 +220,18 @@ class MainFrame(wx.Frame):
 
         self.runner.submit(work)
 
+    def _auto_attach_game(self):
+        """Load the configured install so maps get textures and strrefs."""
+        nwn_dir = configured_nwn_dir()
+        if not nwn_dir:
+            self._set_status(
+                'NWN data not found; showing base tile colours '
+                '(set the path in Preferences)',
+            )
+            return False
+        self._attach_game(nwn_dir)
+        return True
+
     def _populate_list(self):
         self.resource_list.DeleteAllItems()
         self._visible_entries = self.library.list_entries(self.filter_text)
@@ -355,7 +368,7 @@ class MainFrame(wx.Frame):
         dialog = PreferencesDialog(self, self.prefs)
         if dialog.ShowModal() == wx.ID_OK:
             nwn_dir = self.prefs.values.get('NWNAppDir')
-            if nwn_dir and os.path.isfile(os.path.join(nwn_dir, 'chitin.key')):
+            if find_nwn_key(nwn_dir):
                 self._attach_game(nwn_dir)
         dialog.Destroy()
 
@@ -424,6 +437,10 @@ class MainFrame(wx.Frame):
             )
             if self._visible_entries:
                 self._select_entry_row(0)
+            # Parse is queued above so the map can appear immediately with
+            # base colours; attaching game data then rebuilds it with textures.
+            if self.library.manager is None:
+                self._auto_attach_game()
 
         elif kind == 'parse':
             self.viewers.set_strrefs(self.library.strrefs)

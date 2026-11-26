@@ -56,3 +56,16 @@ def find_nwn_dir(explicit=None, candidates=None):
         if find_nwn_key(path):
             return path
     return paths[0] if paths else ''
+
+
+def configured_nwn_dir():
+    """Return the configured NWN path when its key files are present.
+
+    An absent or unusable path yields an empty string so callers can fall back
+    to a colour-only map instead of attaching a broken installation.
+    """
+    try:
+        configured = Preferences.getPreferences()['NWNAppDir']
+    except Exception:
+        configured = None
+    return configured if find_nwn_key(configured) else ''

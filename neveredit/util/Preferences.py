@@ -9,6 +9,10 @@ from neveredit.util import plistlib
 
 globalPrefs = None
 
+# The Enhanced Edition ships its key files in data/, not at the install root.
+MAC_DEFAULT_NWN_DIR = '/Applications/Neverwinter Nights Enhanced Edition'
+
+
 def getPreferences():
     """Get the gloal prefs object. Load it if non-existent.
     @return: the global preferences object.
@@ -65,7 +69,7 @@ class Preferences:
         #defaults
         if not self.values['NWNAppDir']:
             if sys.platform == 'darwin':
-                self['NWNAppDir'] = '/Applications/Neverwinter Nights/'
+                self['NWNAppDir'] = MAC_DEFAULT_NWN_DIR
             elif sys.platform.find('linux') >= 0:
                 self['NWNAppDir'] = '/usr/local/games/nwn/'
             else:

@@ -85,6 +85,23 @@ def test_tile_images_are_rotated_and_scaled():
         frame.Destroy()
 
 
+def test_blank_tile_texture_falls_back_to_base_colour():
+    app = wx.App(False)
+    frame = wx.Frame(None)
+    try:
+        blank = Image.new('RGB', (16, 16), (0, 0, 0))
+        model = AreaMapModel(
+            name='demo', width=1, height=1,
+            tiles=[TileCell(5, image_resref='ttr01_5')],
+        )
+        viewer = AreaMapViewer(frame, model, StubResources(blank))
+
+        assert viewer._bitmap('ttr01_5', 0, 48) is None
+        assert app.IsMainLoopRunning() is False
+    finally:
+        frame.Destroy()
+
+
 def test_empty_area_shows_placeholder():
     app = wx.App(False)
     frame = wx.Frame(None, size=(320, 240))

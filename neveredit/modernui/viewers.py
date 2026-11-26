@@ -11,6 +11,7 @@ from wx.lib.wordwrap import wordwrap
 
 from .area_map_model import TILE_SIZE
 from .gff_tree import populate_gff_tree
+from .resource_model import is_blank_image
 from .strrefs import StrRefResolver
 from .viewer_registry import ViewerRegistry, arrange_viewer_pages
 
@@ -369,8 +370,12 @@ class AreaMapViewer(wx.Panel):
             try:
                 entry = self.resources.find_entry(resref, 'TGA')
                 parsed = self.resources.parse_entry(entry) if entry else None
-                if isinstance(parsed, Image.Image):
+                if isinstance(parsed, Image.Image) and not is_blank_image(parsed):
                     image = _pil_to_wx_image(parsed)
+                elif parsed is not None:
+                    # Empty/undecodable TGA: keep the deterministic base colour
+                    # instead of painting a large black square.
+                    logger.debug('empty tile texture %s, using base colour', resref)
             except Exception:
                 logger.warning('could not load tile image %s', resref, exc_info=True)
         self._sources[resref] = image
