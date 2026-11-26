@@ -341,6 +341,7 @@ class AreaMapViewer(wx.Panel):
         self._scaled = {}
         self._selection = None
         self.zoom = 1.0
+        self._base_cell = None
         self._pan_start = None
 
         self.canvas = wx.ScrolledWindow(
@@ -453,7 +454,12 @@ class AreaMapViewer(wx.Panel):
             width, height = self.canvas.GetClientSize()
         if self.model.is_empty or width <= 0 or height <= 0:
             return 1.0, 0, 0
-        cell = self._fit_cell(width, height) * self.zoom
+        # Keep the fitted tile size stable across canvas resizes (e.g. when
+        # the detail pane opens), otherwise a zoomed map would silently
+        # rescale and lose the panned position.
+        if self._base_cell is None:
+            self._base_cell = self._fit_cell(width, height)
+        cell = self._base_cell * self.zoom
         map_width = int(math.ceil(cell * self.model.width))
         map_height = int(math.ceil(cell * self.model.height))
         # A small map is centred; a zoomed map starts at the virtual origin
@@ -467,6 +473,10 @@ class AreaMapViewer(wx.Panel):
         if self.model.is_empty or width <= 0 or height <= 0:
             self.canvas.SetScrollbars(1, 1, 0, 0)
             return
+        # SetScrollbars resets the view start. This is called whenever the
+        # detail pane changes the canvas size, so restore the current position
+        # (clamped to the new range) instead of jumping to the top left.
+        start_x, start_y = self._view_start()
         cell, offset_x, offset_y = self._metrics(width, height)
         virtual_width = max(
             width, offset_x + int(math.ceil(cell * self.model.width)),
@@ -474,7 +484,21 @@ class AreaMapViewer(wx.Panel):
         virtual_height = max(
             height, offset_y + int(math.ceil(cell * self.model.height)),
         )
+        size = self.canvas.GetVirtualSize()
+        current = (
+            (size[0], size[1]) if isinstance(size, tuple)
+            else (size.GetWidth(), size.GetHeight())
+        )
+        # Re-applying identical scrollbars resets the view start. Showing the
+        # detail pane changes the canvas size but usually not the virtual map
+        # size, so leave the scrollbars alone in that case.
+        if current == (virtual_width, virtual_height):
+            return
         self.canvas.SetScrollbars(1, 1, virtual_width, virtual_height)
+        self.canvas.Scroll(
+            min(start_x, max(0, virtual_width - width)),
+            min(start_y, max(0, virtual_height - height)),
+        )
 
     def _update_zoom_ui(self):
         ready = not self.model.is_empty
@@ -505,6 +529,8 @@ class AreaMapViewer(wx.Panel):
         if zoom == self.zoom:
             return
         center_x, center_y = self._view_center_model()
+        width, height = self.canvas.GetClientSize()
+        self._base_cell = self._fit_cell(width, height)
         self.zoom = zoom
         self._update_scrollbars()
         if center_x is not None:
@@ -526,6 +552,7 @@ class AreaMapViewer(wx.Panel):
 
     def on_zoom_fit(self, event):
         self.zoom = 1.0
+        self._base_cell = self._fit_cell(*self.canvas.GetClientSize())
         self._update_scrollbars()
         self.canvas.Scroll(0, 0)
         self._update_zoom_ui()
@@ -629,6 +656,11 @@ class AreaMapViewer(wx.Panel):
         self._draw_selection(dc, cell, offset_x, offset_y)
 
     def on_size(self, event):
+        width, height = self.canvas.GetClientSize()
+        # While fitted, adapt to a resized window; while zoomed, keep the
+        # scale so panning survives layout changes such as the detail pane.
+        if self._base_cell is None or self.zoom == 1.0:
+            self._base_cell = self._fit_cell(width, height)
         self._update_scrollbars()
         self.canvas.Refresh()
         event.Skip()

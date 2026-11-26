@@ -188,8 +188,10 @@ def test_zoomed_map_pans_with_middle_button_and_clicks_use_scrolled_coords():
         screen = viewer.canvas.CalcScrolledPosition(virtual)
         click = wx.MouseEvent(wx.wxEVT_LEFT_DOWN)
         click.SetPosition(screen)
+        before_click = viewer._view_start()
         viewer.on_click(click)
         assert 'Tile (2, 1)' in viewer.detail.GetValue()
+        assert viewer._view_start() == before_click
         assert app.IsMainLoopRunning() is False
     finally:
         frame.Destroy()
