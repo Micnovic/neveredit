@@ -204,13 +204,13 @@ class ViewerNotebook(wx.Notebook):
         self.clear()
         self.current_entry = entry
 
-        before_info, after_info = arrange_viewer_pages(
+        context_pages, hex_pages = arrange_viewer_pages(
             self.registry.create_pages(self, entry, parsed),
         )
-        for page in before_info:
+        for page in context_pages:
             self.AddPage(page.window, page.title)
         self.AddPage(InfoPanel(self, entry), 'Info')
-        for page in after_info:
+        for page in hex_pages:
             self.AddPage(page.window, page.title)
 
         self.Layout()

@@ -24,15 +24,18 @@ def test_default_hints_are_registered():
         assert hint in hints
 
 
-def test_arrange_pages_puts_properties_first_and_hex_last():
+def test_arrange_pages_puts_context_first_and_hex_last():
     properties = ViewerPage('Properties', object(), role='properties')
     gff = ViewerPage('GFF', object())
+    text = ViewerPage('Text', object())
     hex_page = ViewerPage('Hex', object(), role='hex')
 
-    before, after = arrange_viewer_pages([gff, hex_page, properties])
+    context, hex_pages = arrange_viewer_pages(
+        [gff, hex_page, properties, text],
+    )
 
-    assert before == [properties]
-    assert after == [gff, hex_page]
+    assert context == [gff, properties, text]
+    assert hex_pages == [hex_page]
 
 
 def test_registry_keeps_the_strref_resolver():

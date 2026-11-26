@@ -129,28 +129,20 @@ def _as_pages(result):
 
 
 def arrange_viewer_pages(pages):
-    """Split pages into ``(before_info, after_info)``.
+    """Return ``(context_pages, hex_pages)`` in display order.
 
-    Property pages come first so the user sees resource content immediately.
-    Hex dumps come last; other viewer pages keep their registry order between
-    those two groups.
+    Every context viewer (text, grid, image, properties, GFF tree, ...) opens
+    before the Info tab so the user immediately sees the resource content.
+    Hex dumps are kept separate so the notebook can place them last.
     """
-    leading = []
-    rest = []
-    for page in pages:
-        if getattr(page, 'role', 'viewer') == 'properties':
-            leading.append(page)
-        else:
-            rest.append(page)
-
-    trailing = []
+    context_pages = []
     hex_pages = []
-    for page in rest:
+    for page in pages:
         if getattr(page, 'role', 'viewer') == 'hex':
             hex_pages.append(page)
         else:
-            trailing.append(page)
-    return leading, trailing + hex_pages
+            context_pages.append(page)
+    return context_pages, hex_pages
 
 
 def _fallback_page(parent, entry, parsed, resolver=None):
