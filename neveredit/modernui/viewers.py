@@ -5,6 +5,7 @@ import wx.dataview
 import wx.grid
 import wx.propgrid
 import wx.stc
+from wx.lib.wordwrap import wordwrap
 
 from .gff_tree import populate_gff_tree
 from .strrefs import StrRefResolver
@@ -108,7 +109,15 @@ class GFFViewer(wx.Panel):
 
 
 class ConversationViewer(wx.Panel):
-    """Read-only tree of NPCs, player replies and link nodes in a DLG file."""
+    """Read-only tree of NPCs, player replies and link nodes in a DLG file.
+
+    Selecting a row opens a read-only detail pane below the tree with the full
+    word-wrapped text of that node. The tree cell stays a one-line preview so
+    the whole dialogue remains scannable.
+    """
+
+    MIN_DETAIL_HEIGHT = 72
+    MAX_DETAIL_HEIGHT = 260
 
     def __init__(self, parent, model):
         super().__init__(parent)
@@ -123,17 +132,37 @@ class ConversationViewer(wx.Panel):
         root = self.tree.AppendItem(
             self.tree.GetRootItem(), model.name or 'Conversation',
         )
+        self.tree.SetItemData(root, None)
         self.tree.SetItemText(root, 1, model.summary)
         for node in model.roots:
             self._add_node(root, node)
         self.tree.Expand(root)
 
+        self.detail = wx.TextCtrl(
+            self, -1,
+            style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_WORDWRAP,
+        )
+        self.detail.SetMinSize((-1, self.MIN_DETAIL_HEIGHT))
+        self.detail.SetBackgroundColour(self.GetBackgroundColour())
+        self.detail.Hide()
+
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(self.tree, 1, wx.EXPAND)
+        self._detail_sizer_item = sizer.Add(
+            self.detail, 0, wx.EXPAND | wx.TOP, 4,
+        )
         self.SetSizer(sizer)
+
+        self.tree.Bind(
+            wx.dataview.EVT_TREELIST_SELECTION_CHANGED, self.on_select,
+        )
+        self.tree.Bind(
+            wx.dataview.EVT_TREELIST_ITEM_ACTIVATED, self.on_select,
+        )
 
     def _add_node(self, parent, node):
         item = self.tree.AppendItem(parent, node.label)
+        self.tree.SetItemData(item, node)
         self.tree.SetItemText(item, 1, node.text)
         self.tree.SetItemText(item, 2, node.speaker)
         self.tree.SetItemText(item, 3, node.script)
@@ -141,6 +170,58 @@ class ConversationViewer(wx.Panel):
         for child in node.children:
             self._add_node(item, child)
         self.tree.Expand(item)
+
+    def on_select(self, event):
+        item = event.GetItem()
+        node = None
+        if item is not None and item.IsOk():
+            node = self.tree.GetItemData(item)
+
+        if not hasattr(node, 'text'):
+            self._hide_detail()
+            event.Skip()
+            return
+
+        lines = [node.label, '', node.text or '(no text)']
+        metadata = []
+        if node.speaker:
+            metadata.append('Speaker: {}'.format(node.speaker))
+        if node.script:
+            metadata.append('Script: {}'.format(node.script))
+        if node.comment:
+            metadata.append('Comment: {}'.format(node.comment))
+        if metadata:
+            lines.append('')
+            lines.extend(metadata)
+        text = '\n'.join(lines)
+
+        self.detail.SetValue(text)
+        self.detail.SetInsertionPoint(0)
+        self._set_detail_height(text)
+        if not self.detail.IsShown():
+            self.detail.Show()
+            self._detail_sizer_item.Show(True)
+        self.Layout()
+        event.Skip()
+
+    def _set_detail_height(self, text):
+        width = self.detail.GetClientSize().GetWidth()
+        if width <= 0:
+            width = max(self.GetClientSize().GetWidth() - 20, 300)
+        dc = wx.ClientDC(self.detail)
+        dc.SetFont(self.detail.GetFont())
+        wrapped = wordwrap(text, max(width - 12, 120), dc)
+        height = dc.GetMultiLineTextExtent(wrapped).GetHeight() + 20
+        height = min(
+            max(height, self.MIN_DETAIL_HEIGHT), self.MAX_DETAIL_HEIGHT,
+        )
+        self.detail.SetMinSize((-1, height))
+
+    def _hide_detail(self):
+        if self.detail.IsShown():
+            self.detail.Hide()
+            self._detail_sizer_item.Show(False)
+            self.Layout()
 
 
 class PropertyViewer(wx.Panel):
