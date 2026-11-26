@@ -4,12 +4,9 @@ import wx
 import wx.dataview
 import wx.grid
 import wx.stc
-from PIL import Image
-
-from neveredit.file.GFFFile import GFFFile
-from neveredit.file.TwoDAFile import TwoDAFile
 
 from .gff_tree import populate_gff_tree
+from .viewer_registry import ViewerRegistry
 
 
 def _mono_font():
@@ -149,8 +146,11 @@ class ImageViewer(wx.ScrolledWindow):
 
 
 class ViewerNotebook(wx.Notebook):
-    def __init__(self, parent):
+    def __init__(self, parent, registry=None):
         super().__init__(parent, -1)
+        # Injectable so tests and future specialized viewers can customize
+        # dispatch without touching this widget.
+        self.registry = registry or ViewerRegistry()
         self.current_entry = None
 
     def clear(self):
@@ -163,17 +163,8 @@ class ViewerNotebook(wx.Notebook):
         self.current_entry = entry
         self.AddPage(InfoPanel(self, entry), 'Info')
 
-        if isinstance(parsed, GFFFile):
-            self.AddPage(GFFViewer(self, parsed), 'GFF')
-        elif isinstance(parsed, TwoDAFile):
-            self.AddPage(GridViewer(self, parsed), '2DA')
-        elif isinstance(parsed, Image.Image):
-            self.AddPage(ImageViewer(self, parsed), 'Image')
-        elif isinstance(parsed, list) and entry.ext.upper() == 'TLK':
-            self.AddPage(TextViewer(self, '\n'.join(str(line) for line in parsed)), 'Strings')
-        elif isinstance(parsed, str):
-            self.AddPage(TextViewer(self, parsed), 'Text')
-        else:
-            self.AddPage(HexViewer(self, parsed if parsed is not None else b''), 'Hex')
+        page = self.registry.create_page(self, entry, parsed)
+        if page is not None:
+            self.AddPage(page.window, page.title)
 
         self.Layout()

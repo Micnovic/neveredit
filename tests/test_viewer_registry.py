@@ -1,0 +1,60 @@
+"""Tests for semantic viewer dispatch (without constructing wx widgets)."""
+
+from types import SimpleNamespace
+
+from neveredit.modernui.resource_kinds import ResourceKind
+from neveredit.modernui.viewer_registry import ViewerPage, ViewerRegistry
+
+
+def _entry(kind, ext='XYZ'):
+    return SimpleNamespace(kind=kind, ext=ext)
+
+
+def test_default_hints_are_registered():
+    hints = ViewerRegistry().supported_hints()
+    for hint in ('gff', 'grid', 'image', 'strings', 'text', 'script', 'hex'):
+        assert hint in hints
+
+
+def test_registered_factory_overrides_default():
+    registry = ViewerRegistry()
+    marker = object()
+    registry.register(
+        'script', 'NWScript',
+        lambda parent, entry, parsed: ViewerPage('NWScript', marker),
+    )
+
+    page = registry.create_page(None, _entry(ResourceKind.SCRIPT), None)
+
+    assert page.title == 'NWScript'
+    assert page.window is marker
+
+
+def test_factory_returning_none_uses_fallback():
+    registry = ViewerRegistry()
+    fallback = ViewerPage('Fallback', object())
+    registry._fallback = lambda parent, entry, parsed: fallback
+    registry.register('dialog', 'Dialog', lambda parent, entry, parsed: None)
+
+    assert registry.create_page(None, _entry(ResourceKind.DIALOG), None) is fallback
+
+
+def test_unregistered_hint_uses_fallback():
+    registry = ViewerRegistry()
+    fallback = ViewerPage('Fallback', object())
+    registry._fallback = lambda parent, entry, parsed: fallback
+
+    page = registry.create_page(None, _entry(ResourceKind.CREATURE), None)
+
+    assert page is fallback
+
+
+def test_custom_hint_registration_is_case_insensitive():
+    registry = ViewerRegistry()
+    marker = object()
+    registry.register('MyHint', 'Custom', lambda *args: ViewerPage('Custom', marker))
+
+    kind = SimpleNamespace(viewer_hint='myhint')
+    page = registry.create_page(None, SimpleNamespace(kind=kind), None)
+    assert page.title == 'Custom'
+    assert page.window is marker

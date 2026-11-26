@@ -1,0 +1,150 @@
+"""Registry that maps semantic resource hints to read-only viewer pages.
+
+The registry is wx-free at import time: viewer widgets are imported lazily by
+the factories. Specialized viewers (module, area, dialog, creature, ...) can be
+registered later without changing :class:`ViewerNotebook` or the resource
+model. Until a hint has a specialized factory, the registry falls back to the
+existing format-based viewers.
+"""
+
+from dataclasses import dataclass
+from typing import Any, Callable, Optional
+
+from PIL import Image
+
+from neveredit.file.GFFFile import GFFFile
+from neveredit.file.TwoDAFile import TwoDAFile
+
+
+PageFactory = Callable[[Any, Any, Any], Optional['ViewerPage']]
+"""Callable signature: ``(parent, entry, parsed) -> ViewerPage | None``."""
+
+
+@dataclass(frozen=True)
+class ViewerPage:
+    """A titled wx window to add to the viewer notebook."""
+
+    title: str
+    window: Any
+
+
+def _make_gff(parent, parsed):
+    from .viewers import GFFViewer
+    return ViewerPage('GFF', GFFViewer(parent, parsed))
+
+
+def _make_grid(parent, parsed):
+    from .viewers import GridViewer
+    return ViewerPage('2DA', GridViewer(parent, parsed))
+
+
+def _make_image(parent, parsed):
+    from .viewers import ImageViewer
+    return ViewerPage('Image', ImageViewer(parent, parsed))
+
+
+def _make_strings(parent, parsed):
+    from .viewers import TextViewer
+    text = '\n'.join(str(line) for line in parsed)
+    return ViewerPage('Strings', TextViewer(parent, text))
+
+
+def _make_text(parent, parsed):
+    from .viewers import TextViewer
+    return ViewerPage('Text', TextViewer(parent, parsed))
+
+
+def _make_hex(parent, parsed):
+    from .viewers import HexViewer
+    return ViewerPage('Hex', HexViewer(parent, parsed if parsed is not None else b''))
+
+
+def _gff_factory(parent, entry, parsed):
+    if isinstance(parsed, GFFFile):
+        return _make_gff(parent, parsed)
+    return None
+
+
+def _grid_factory(parent, entry, parsed):
+    if isinstance(parsed, TwoDAFile):
+        return _make_grid(parent, parsed)
+    return None
+
+
+def _image_factory(parent, entry, parsed):
+    if isinstance(parsed, Image.Image):
+        return _make_image(parent, parsed)
+    return None
+
+
+def _strings_factory(parent, entry, parsed):
+    if isinstance(parsed, list):
+        return _make_strings(parent, parsed)
+    return None
+
+
+def _text_factory(parent, entry, parsed):
+    if isinstance(parsed, str):
+        return _make_text(parent, parsed)
+    return None
+
+
+def _hex_factory(parent, entry, parsed):
+    return _make_hex(parent, parsed)
+
+
+def _fallback_page(parent, entry, parsed):
+    """Preserve the previous format-based viewer selection."""
+    if isinstance(parsed, GFFFile):
+        return _make_gff(parent, parsed)
+    if isinstance(parsed, TwoDAFile):
+        return _make_grid(parent, parsed)
+    if isinstance(parsed, Image.Image):
+        return _make_image(parent, parsed)
+    if isinstance(parsed, list) and getattr(entry, 'ext', '').upper() == 'TLK':
+        return _make_strings(parent, parsed)
+    if isinstance(parsed, str):
+        return _make_text(parent, parsed)
+    return _make_hex(parent, parsed)
+
+
+class ViewerRegistry:
+    """Registry of viewer factories keyed by ``ResourceKind.viewer_hint``."""
+
+    def __init__(self):
+        self._factories = {}
+        self._fallback = _fallback_page
+        self._register_defaults()
+
+    def register(self, hint, title, factory):
+        """Register or replace the factory for a viewer hint."""
+        self._factories[str(hint).lower()] = (str(title), factory)
+
+    def supported_hints(self):
+        """Return the hints that have an explicit factory."""
+        return tuple(sorted(self._factories))
+
+    def create_page(self, parent, entry, parsed):
+        """Create the first viewer page for *entry*, or use the fallback."""
+        kind = getattr(entry, 'kind', None)
+        hint = getattr(kind, 'viewer_hint', None)
+        registered = self._factories.get(str(hint).lower()) if hint else None
+        if registered is not None:
+            title, factory = registered
+            page = factory(parent, entry, parsed)
+            if page is not None:
+                return page
+        return self._fallback(parent, entry, parsed)
+
+    def _register_defaults(self):
+        # These hints already have a matching view of the parsed data.
+        self.register('gff', 'GFF', _gff_factory)
+        self.register('grid', '2DA', _grid_factory)
+        self.register('image', 'Image', _image_factory)
+        self.register('strings', 'Strings', _strings_factory)
+        self.register('text', 'Text', _text_factory)
+        self.register('script', 'Text', _text_factory)
+        self.register('hex', 'Hex', _hex_factory)
+        # Hints such as 'module', 'area', 'creature' and 'dialog' are
+        # intentionally not registered yet: they use the fallback GFF tree
+        # until their specialized viewers land.

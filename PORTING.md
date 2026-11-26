@@ -54,8 +54,8 @@ Features in this stage:
 - native wxPython Phoenix UI (menus, toolbar, status bar, log panel);
 - open `.mod` / `.erf` / `.hak` / `.sav` via File > Open or drag-and-drop;
 - searchable resource list with Name / Type / Size / Source columns;
-- semantic resource kinds shown in a Kind column (the dispatch layer for
-  future specialized viewers);
+- semantic resource kinds shown in a Kind column, with viewer dispatch driven
+  by a registry so specialized viewers can be added one at a time;
 - read-only viewers for text scripts, 2DA grids, GFF trees, images and raw hex;
 - extract one or several selected resources, or all visible resources, to a
   chosen folder;
