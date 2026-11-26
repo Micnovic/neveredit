@@ -14,6 +14,9 @@ def build_module(path):
     erf = ERFFile('MOD')
     erf.addRawResourceByName('demo.nss', b'// demo script\n')
     erf.addRawResourceByName('demo.2da', b'2DA V1.0\n COL1 COL2\n0 a b\n1 c d\n')
+    erf.addRawResourceByName(
+        'demo.set', b'[GENERAL]\nCount=1\n[TILE5]\nImagemap2D=TTR01_5\n',
+    )
 
     gff = GFFFile()
     gff.type = 'TEST'
@@ -62,6 +65,20 @@ def test_library_parses_2da_and_gff(tmp_path):
     gff = library.parse_entry(module_entry)
     assert gff['Name'] == 'Hello'
     assert gff['Count'] == 7
+    library.close()
+
+
+def test_library_finds_sibling_resources_and_tilesets(tmp_path):
+    module = build_module(tmp_path / 'demo.mod')
+    library = ResourceLibrary()
+    library.open_archive(module)
+
+    assert library.find_entry('demo', 'SET') is not None
+    assert library.find_entry('missing', 'ARE') is None
+    assert library.get_parsed_resource('missing', 'ARE') is None
+
+    tileset = library.get_tileset('demo')
+    assert tileset.get('TILE5', 'Imagemap2D') == 'TTR01_5'
     library.close()
 
 

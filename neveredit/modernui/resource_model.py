@@ -1,5 +1,6 @@
 """wx-free adapter layer over ERFFile and ResourceManager."""
 
+import configparser
 import io
 import logging
 import os
@@ -124,6 +125,42 @@ class ResourceLibrary:
 
     def read_bytes(self, entry):
         return entry.reader() or b''
+
+    def find_entry(self, resref, ext):
+        """Find a resource by resref and extension in the open libraries."""
+        wanted = str(resref).rstrip('\0')
+        wanted_ext = str(ext).upper()
+        for entry in self._entries:
+            if entry.resref == wanted and entry.ext.upper() == wanted_ext:
+                return entry
+        return None
+
+    def get_parsed_resource(self, resref, ext):
+        """Parse a sibling resource, or return ``None`` when it is absent."""
+        entry = self.find_entry(resref, ext)
+        return self.parse_entry(entry) if entry is not None else None
+
+    @staticmethod
+    def parse_tileset(data):
+        """Read a ``.set`` resource without constructing game Tile objects."""
+        parser = configparser.ConfigParser()
+        if isinstance(data, bytes):
+            data = data.decode('latin1')
+        parser.read_string(data or '')
+        return parser
+
+    def get_tileset(self, resref):
+        """Return the parsed ``.set`` for *resref*, or ``None``."""
+        if not resref:
+            return None
+        data = self.get_parsed_resource(resref, 'SET')
+        if data is None:
+            return None
+        if isinstance(data, configparser.ConfigParser):
+            return data
+        if isinstance(data, str):
+            return self.parse_tileset(data)
+        return None
 
     def parse_entry(self, entry):
         """Interpret one resource; unknown types are returned as raw bytes."""

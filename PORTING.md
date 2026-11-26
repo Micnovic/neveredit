@@ -61,6 +61,10 @@ Features in this stage:
 - read-only semantic property pages for modules, areas, creatures and placed
   objects, built from the legacy property dictionaries; context viewers open
   before the Info tab, with hex dumps last;
+- read-only 2D area maps for ARE/GIT resources: grid tiles coloured by tile ID,
+  rotated tile textures when the matching `.set`/`.tga` data is available, and
+  coloured markers for placed creatures, doors, placeables, waypoints,
+  encounters and triggers; clicking a tile or object opens a detail pane;
 - read-only conversation trees for DLG resources, including NPC/PC nodes,
   link nodes and strref-resolved text; clicking a node expands a detail pane
   with its full, word-wrapped text;

@@ -1,19 +1,32 @@
 """Read-only viewer pages for the modern resource browser."""
 
+import logging
 import wx
 import wx.dataview
 import wx.grid
 import wx.propgrid
 import wx.stc
+from PIL import Image
 from wx.lib.wordwrap import wordwrap
 
+from .area_map_model import TILE_SIZE
 from .gff_tree import populate_gff_tree
 from .strrefs import StrRefResolver
 from .viewer_registry import ViewerRegistry, arrange_viewer_pages
 
 
+logger = logging.getLogger('neveredit.modernui')
+
+
 def _mono_font():
     return wx.Font(11, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL)
+
+
+def _pil_to_wx_image(image):
+    rgba = image.convert('RGBA')
+    wx_image = wx.Image(*rgba.size)
+    wx_image.SetDataRGBA(rgba.tobytes())
+    return wx_image
 
 
 def hex_dump(data, limit=65536):
@@ -263,13 +276,7 @@ class ImageViewer(wx.ScrolledWindow):
 
     @staticmethod
     def _to_wx_image(pil_image):
-        if pil_image.mode not in ('RGB', 'RGBA'):
-            pil_image = pil_image.convert('RGBA')
-        rgb = pil_image.convert('RGB')
-        wx_image = wx.Image(*rgb.size, rgb.tobytes())
-        if pil_image.mode == 'RGBA':
-            wx_image.SetAlphaData(pil_image.getchannel('A').tobytes())
-        return wx_image
+        return _pil_to_wx_image(pil_image)
 
     def on_size(self, event):
         self._render()
@@ -292,19 +299,312 @@ class ImageViewer(wx.ScrolledWindow):
         self.Layout()
 
 
+_TILE_COLOURS = (
+    (48, 52, 60), (58, 70, 62), (72, 62, 52), (52, 66, 76),
+    (66, 54, 70), (74, 70, 48), (44, 62, 68), (62, 60, 72),
+)
+
+_OBJECT_COLOURS = {
+    'creature': (224, 92, 92),
+    'door': (240, 184, 72),
+    'placeable': (112, 184, 240),
+    'waypoint': (150, 226, 150),
+    'encounter': (188, 132, 224),
+    'trigger': (240, 132, 192),
+    'item': (200, 200, 212),
+}
+
+
+class AreaMapViewer(wx.Panel):
+    """Read-only 2D top-down map of an ARE/GIT pair.
+
+    The whole grid is fitted into the available area. Tiles without a loaded
+    TGA are drawn as a colour grid derived deterministically from ``Tile_ID``;
+    tiles with textures use the matching ``Imagemap2D`` from the tileset,
+    rotated by ``Tile_Orientation``. Clicking a tile or object opens a
+    read-only detail pane, mirroring :class:`ConversationViewer`.
+    """
+
+    MIN_DETAIL_HEIGHT = 80
+    MAX_DETAIL_HEIGHT = 180
+
+    def __init__(self, parent, model, resources=None):
+        super().__init__(parent)
+        self.model = model
+        self.resources = resources
+        self._sources = {}
+        self._rotated = {}
+        self._scaled = {}
+        self._selection = None
+
+        self.canvas = wx.Panel(self, -1)
+        self.canvas.SetBackgroundColour(wx.Colour(24, 24, 28))
+        self.detail = wx.TextCtrl(
+            self, -1,
+            style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_WORDWRAP,
+        )
+        self.detail.SetMinSize((-1, self.MIN_DETAIL_HEIGHT))
+        self.detail.SetBackgroundColour(self.GetBackgroundColour())
+        self.detail.Hide()
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(self.canvas, 1, wx.EXPAND)
+        self._detail_item = sizer.Add(
+            self.detail, 0, wx.EXPAND | wx.TOP, 4,
+        )
+        self.SetSizer(sizer)
+        self._detail_item.Show(False)
+
+        self.canvas.Bind(wx.EVT_PAINT, self.on_paint)
+        self.canvas.Bind(wx.EVT_SIZE, self.on_size)
+        self.canvas.Bind(wx.EVT_LEFT_DOWN, self.on_click)
+
+    # Image loading is intentionally lazy: game data may be attached after the
+    # module was opened, and only visible tiles need a bitmap.
+    def _source_image(self, resref):
+        if resref in self._sources:
+            return self._sources[resref]
+        image = None
+        if self.resources is not None and resref:
+            try:
+                entry = self.resources.find_entry(resref, 'TGA')
+                parsed = self.resources.parse_entry(entry) if entry else None
+                if isinstance(parsed, Image.Image):
+                    image = _pil_to_wx_image(parsed)
+            except Exception:
+                logger.warning('could not load tile image %s', resref, exc_info=True)
+        self._sources[resref] = image
+        return image
+
+    def _rotated_image(self, resref, orientation):
+        key = (resref, orientation)
+        if key in self._rotated:
+            return self._rotated[key]
+        image = self._source_image(resref)
+        if image is not None:
+            for _ in range(orientation % 4):
+                image = image.Rotate90(True)
+        self._rotated[key] = image
+        return image
+
+    def _bitmap(self, resref, orientation, size):
+        if not resref or size <= 0:
+            return None
+        key = (resref, orientation, size)
+        if key in self._scaled:
+            return self._scaled[key]
+        image = self._rotated_image(resref, orientation)
+        bitmap = image.Scale(size, size).ConvertToBitmap() if image else None
+        self._scaled[key] = bitmap
+        return bitmap
+
+    @staticmethod
+    def _tile_colour(tile_id):
+        if tile_id < 0:
+            return wx.Colour(30, 30, 34)
+        base = _TILE_COLOURS[tile_id % len(_TILE_COLOURS)]
+        shade = (tile_id // len(_TILE_COLOURS)) % 3
+        return wx.Colour(*(min(255, value + shade * 8) for value in base))
+
+    def _metrics(self, width=None, height=None):
+        if width is None or height is None:
+            width, height = self.canvas.GetClientSize()
+        if self.model.is_empty or width <= 0 or height <= 0:
+            return 1.0, 0, 0
+        cell = max(
+            1.0, min(width / self.model.width, height / self.model.height),
+        )
+        offset_x = int((width - cell * self.model.width) / 2)
+        offset_y = int((height - cell * self.model.height) / 2)
+        return cell, offset_x, offset_y
+
+    def _draw_tiles(self, dc, cell, offset_x, offset_y):
+        size = max(1, int(round(cell)))
+        for y in range(self.model.height):
+            for x in range(self.model.width):
+                index = y * self.model.width + x
+                tile = (
+                    self.model.tiles[index]
+                    if index < len(self.model.tiles) else None
+                )
+                left = offset_x + x * size
+                top = offset_y + y * size
+                bitmap = self._bitmap(
+                    tile.image_resref, tile.orientation, size,
+                ) if tile and tile.image_resref else None
+                if bitmap is not None:
+                    dc.DrawBitmap(bitmap, left, top, False)
+                    dc.SetBrush(wx.TRANSPARENT_BRUSH)
+                    dc.SetPen(wx.Pen(wx.Colour(18, 18, 22), 1))
+                    dc.DrawRectangle(left, top, size, size)
+                else:
+                    tile_id = tile.tile_id if tile else -1
+                    dc.SetBrush(wx.Brush(self._tile_colour(tile_id)))
+                    dc.SetPen(wx.Pen(wx.Colour(16, 16, 20), 1))
+                    dc.DrawRectangle(left, top, size, size)
+                    if size >= 28:
+                        dc.SetTextForeground(wx.Colour(220, 220, 230))
+                        dc.DrawText(str(tile_id), left + 3, top + 3)
+
+    def _object_radius(self, cell):
+        return max(3, min(8, int(cell / 3)))
+
+    def _object_position(self, obj, cell, offset_x, offset_y):
+        return (
+            offset_x + obj.x / TILE_SIZE * cell,
+            offset_y + obj.y / TILE_SIZE * cell,
+        )
+
+    def _draw_objects(self, dc, cell, offset_x, offset_y):
+        radius = self._object_radius(cell)
+        for obj in self.model.objects:
+            px, py = self._object_position(obj, cell, offset_x, offset_y)
+            colour = _OBJECT_COLOURS.get(obj.kind, (200, 200, 212))
+            dc.SetBrush(wx.Brush(wx.Colour(*colour)))
+            dc.SetPen(wx.Pen(wx.Colour(10, 10, 14), 1))
+            dc.DrawCircle(int(round(px)), int(round(py)), radius)
+
+    def _draw_selection(self, dc, cell, offset_x, offset_y):
+        if not self._selection:
+            return
+        kind, value = self._selection
+        size = max(1, int(round(cell)))
+        dc.SetBrush(wx.TRANSPARENT_BRUSH)
+        dc.SetPen(wx.Pen(wx.Colour(255, 255, 255), 2))
+        if kind == 'tile':
+            x, y = value
+            dc.DrawRectangle(
+                offset_x + x * size, offset_y + y * size, size, size,
+            )
+        elif kind == 'object' and value < len(self.model.objects):
+            obj = self.model.objects[value]
+            px, py = self._object_position(obj, cell, offset_x, offset_y)
+            radius = self._object_radius(cell) + 3
+            dc.DrawCircle(int(round(px)), int(round(py)), radius)
+
+    def on_paint(self, event):
+        dc = wx.BufferedPaintDC(self.canvas)
+        dc.Clear()
+        if self.model.is_empty:
+            dc.SetTextForeground(wx.Colour(150, 150, 160))
+            dc.DrawText('No area geometry available.', 12, 12)
+            return
+        cell, offset_x, offset_y = self._metrics()
+        self._draw_tiles(dc, cell, offset_x, offset_y)
+        self._draw_objects(dc, cell, offset_x, offset_y)
+        self._draw_selection(dc, cell, offset_x, offset_y)
+
+    def on_size(self, event):
+        self.canvas.Refresh()
+        event.Skip()
+
+    def _find_object(self, mouse_x, mouse_y, cell, offset_x, offset_y):
+        best = None
+        best_distance = None
+        tolerance = self._object_radius(cell) + 4
+        for index, obj in enumerate(self.model.objects):
+            px, py = self._object_position(obj, cell, offset_x, offset_y)
+            distance = ((mouse_x - px) ** 2 + (mouse_y - py) ** 2) ** 0.5
+            if distance <= tolerance and (best_distance is None or distance < best_distance):
+                best = index
+                best_distance = distance
+        return best
+
+    def on_click(self, event):
+        position = event.GetPosition()
+        cell, offset_x, offset_y = self._metrics()
+        obj_index = self._find_object(
+            position.x, position.y, cell, offset_x, offset_y,
+        )
+        if obj_index is not None:
+            self._selection = ('object', obj_index)
+            self._show_detail(self._object_text(self.model.objects[obj_index]))
+        else:
+            size = max(1, int(round(cell)))
+            tile_x = int((position.x - offset_x) // size)
+            tile_y = int((position.y - offset_y) // size)
+            if 0 <= tile_x < self.model.width and 0 <= tile_y < self.model.height:
+                self._selection = ('tile', (tile_x, tile_y))
+                self._show_detail(self._tile_text(tile_x, tile_y))
+            else:
+                self._selection = None
+                self._hide_detail()
+        self.canvas.Refresh()
+        event.Skip()
+
+    def _tile_text(self, x, y):
+        index = y * self.model.width + x
+        tile = self.model.tiles[index] if index < len(self.model.tiles) else None
+        lines = ['Tile ({}, {})'.format(x, y), '']
+        if tile is None:
+            lines.append('(no tile data)')
+            return '\n'.join(lines)
+        lines.extend((
+            'Tile ID: {}'.format(tile.tile_id),
+            'Orientation: {}'.format(tile.orientation),
+            'Height: {}'.format(tile.height),
+        ))
+        if tile.image_resref:
+            lines.append('Image: {}'.format(tile.image_resref))
+        return '\n'.join(lines)
+
+    @staticmethod
+    def _object_text(obj):
+        lines = [
+            '{}: {}'.format(obj.kind.capitalize(), obj.label),
+            '',
+            'Tag: {}'.format(obj.tag or '(none)'),
+            'Template: {}'.format(obj.template or '(none)'),
+            'Position: ({:.2f}, {:.2f}, {:.2f})'.format(obj.x, obj.y, obj.z),
+            'Tile: ({}, {})'.format(obj.tile_x, obj.tile_y),
+        ]
+        if obj.bearing:
+            lines.append('Bearing: {:.2f}'.format(obj.bearing))
+        return '\n'.join(lines)
+
+    def _set_detail_height(self, text):
+        width = self.detail.GetClientSize().GetWidth()
+        if width <= 0:
+            width = max(self.GetClientSize().GetWidth() - 20, 300)
+        dc = wx.ClientDC(self.detail)
+        dc.SetFont(self.detail.GetFont())
+        wrapped = wordwrap(text, max(width - 12, 120), dc)
+        height = dc.GetMultiLineTextExtent(wrapped).GetHeight() + 20
+        height = min(
+            max(height, self.MIN_DETAIL_HEIGHT), self.MAX_DETAIL_HEIGHT,
+        )
+        self.detail.SetMinSize((-1, height))
+
+    def _show_detail(self, text):
+        self.detail.SetValue(text)
+        self.detail.SetInsertionPoint(0)
+        self._set_detail_height(text)
+        self.detail.Show()
+        self._detail_item.Show(True)
+        self.Layout()
+
+    def _hide_detail(self):
+        if self.detail.IsShown():
+            self.detail.Hide()
+            self._detail_item.Show(False)
+            self.Layout()
+
+
 class ViewerNotebook(wx.Notebook):
-    def __init__(self, parent, registry=None, strrefs=None):
+    def __init__(self, parent, registry=None, strrefs=None, resources=None):
         super().__init__(parent, -1)
         self.strrefs = strrefs or StrRefResolver()
         # Injectable so tests and future specialized viewers can customize
         # dispatch without touching this widget.
-        self.registry = registry or ViewerRegistry(self.strrefs)
+        self.registry = registry or ViewerRegistry(self.strrefs, resources)
         if registry is not None:
             if strrefs is not None:
                 self.strrefs = strrefs
                 self.registry.strrefs = strrefs
             else:
                 self.strrefs = getattr(self.registry, 'strrefs', self.strrefs)
+            if resources is not None:
+                self.registry.resources = resources
         self.current_entry = None
 
     def set_strrefs(self, resolver):

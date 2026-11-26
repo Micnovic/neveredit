@@ -2,6 +2,8 @@
 
 from types import SimpleNamespace
 
+import neveredit.modernui.viewer_registry as registry_module
+from neveredit.file.GFFFile import GFFFile, GFFStruct
 from neveredit.modernui.resource_kinds import ResourceKind
 from neveredit.modernui.strrefs import StrRefResolver
 from neveredit.modernui.viewer_registry import (
@@ -13,6 +15,33 @@ from neveredit.modernui.viewer_registry import (
 
 def _entry(kind, ext='XYZ'):
     return SimpleNamespace(kind=kind, ext=ext)
+
+
+def _gff(ext, fields):
+    gff = GFFFile()
+    gff.type = ext
+    gff.version = 'V1.0'
+    gff.rootStructure = GFFStruct()
+    for label, value, type_name in fields:
+        gff.add(label, value, type_name)
+    return gff
+
+
+def _tile(tile_id):
+    struct = GFFStruct()
+    struct.add('Tile_ID', tile_id, 'INT')
+    struct.add('Tile_Orientation', 1, 'INT')
+    struct.add('Tile_Height', 0, 'INT')
+    return struct
+
+
+def _creature(x, y):
+    struct = GFFStruct()
+    struct.add('XPosition', x, 'FLOAT')
+    struct.add('YPosition', y, 'FLOAT')
+    struct.add('Tag', 'GOBLIN', 'CExoString')
+    struct.add('TemplateResRef', 'nw_goblin', 'ResRef')
+    return struct
 
 
 def test_default_hints_are_registered():
@@ -47,6 +76,82 @@ def test_arrange_pages_puts_context_first_and_hex_last():
 def test_registry_keeps_the_strref_resolver():
     resolver = StrRefResolver()
     assert ViewerRegistry(strrefs=resolver).strrefs is resolver
+
+
+def test_registry_keeps_injected_resources():
+    resources = object()
+    assert ViewerRegistry(resources=resources).resources is resources
+
+
+def test_area_factory_uses_injected_sibling_resources(monkeypatch):
+    are = _gff('ARE ', [
+        ('Width', 2, 'INT'),
+        ('Height', 1, 'INT'),
+        ('Tileset', 'ttr01', 'ResRef'),
+        ('Tile_List', [_tile(5), _tile(6)], 'List'),
+    ])
+    git = _gff('GIT ', [
+        ('Creature List', [_creature(15.0, 5.0)], 'List'),
+    ])
+    tileset = {'TILE5': {'Imagemap2D': 'TTR01_5'}}
+
+    class StubResources:
+        def get_parsed_resource(self, resref, ext):
+            assert resref == 'demo'
+            return {'ARE': are, 'GIT': git}.get(ext.upper())
+
+        def get_tileset(self, resref):
+            assert resref == 'ttr01'
+            return tileset
+
+    monkeypatch.setattr(
+        registry_module, '_make_area',
+        lambda parent, model, resources=None: ViewerPage('Map', model),
+    )
+    monkeypatch.setattr(
+        registry_module, '_property_factory',
+        lambda parent, entry, parsed, resolver=None: [
+            ViewerPage('Properties', object()),
+            ViewerPage('GFF', object()),
+        ],
+    )
+
+    registry = ViewerRegistry(resources=StubResources())
+    entry = SimpleNamespace(
+        kind=ResourceKind.AREA, ext='GIT', resref='demo', name='demo.GIT',
+    )
+    pages = registry.create_pages(None, entry, git)
+
+    assert [page.title for page in pages] == ['Map', 'Properties', 'GFF']
+    model = pages[0].window
+    assert model.width == 2
+    assert model.height == 1
+    assert [obj.kind for obj in model.objects] == ['creature']
+    assert model.tiles[0].image_resref == 'ttr01_5'
+    assert model.tiles[0].orientation == 1
+
+
+def test_area_factory_skips_map_for_gic(monkeypatch):
+    gic = _gff('GIC ', [('ScriptHeartbeat', 'nw_script', 'ResRef')])
+
+    def unexpected_map(*args, **kwargs):
+        raise AssertionError('GIC must not open a map viewer')
+
+    monkeypatch.setattr(registry_module, '_make_area', unexpected_map)
+    monkeypatch.setattr(
+        registry_module, '_property_factory',
+        lambda parent, entry, parsed, resolver=None: [
+            ViewerPage('Properties', object()),
+        ],
+    )
+
+    registry = ViewerRegistry()
+    entry = SimpleNamespace(
+        kind=ResourceKind.AREA, ext='GIC', resref='demo', name='demo.GIC',
+    )
+    pages = registry.create_pages(None, entry, gic)
+
+    assert [page.title for page in pages] == ['Properties']
 
 
 def test_registered_factory_overrides_default():

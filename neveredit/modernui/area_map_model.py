@@ -1,0 +1,263 @@
+"""wx-free read-only model of a Neverwinter Nights area map.
+
+The legacy :class:`neveredit.game.Area` and :mod:`neveredit.ui.MapWindow` tie
+tile and object data to a global ResourceManager and an OpenGL window. Viewers
+only need the grid, tile metadata and object positions, so this module reads
+ARE/GIT GFFs directly and keeps the result plain and inert.
+"""
+
+import math
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional
+
+from neveredit.file.GFFFile import GFFFile
+
+
+TILE_SIZE = 10.0
+
+OBJECT_LISTS = (
+    ('Creature List', 'creature'),
+    ('Door List', 'door'),
+    ('Placeable List', 'placeable'),
+    ('WaypointList', 'waypoint'),
+    ('Encounter List', 'encounter'),
+    ('TriggerList', 'trigger'),
+    ('List', 'item'),
+)
+
+
+@dataclass(frozen=True)
+class TileCell:
+    """One tile in an ARE ``Tile_List``."""
+
+    tile_id: int = -1
+    orientation: int = 0
+    height: int = 0
+    image_resref: Optional[str] = None
+
+    @property
+    def has_image(self):
+        return bool(self.image_resref)
+
+
+@dataclass(frozen=True)
+class MapObject:
+    """An object instance placed in a GIT file."""
+
+    kind: str
+    label: str
+    tag: str
+    template: str
+    x: float
+    y: float
+    z: float = 0.0
+    bearing: float = 0.0
+    tile_x: int = 0
+    tile_y: int = 0
+
+
+@dataclass
+class AreaMapModel:
+    """Read-only area geometry and placed instances."""
+
+    name: str
+    resref: str = ''
+    width: int = 0
+    height: int = 0
+    tileset: str = ''
+    tiles: List[TileCell] = field(default_factory=list)
+    objects: List[MapObject] = field(default_factory=list)
+
+    @property
+    def summary(self):
+        return '{}x{} tiles, {} objects'.format(
+            self.width, self.height, len(self.objects),
+        )
+
+    @property
+    def is_empty(self):
+        return self.width <= 0 or self.height <= 0
+
+
+def _field(struct, label, default=None):
+    try:
+        return struct[label]
+    except Exception:
+        return default
+
+
+def _entries(struct, label):
+    value = _field(struct, label)
+    if value is None:
+        return []
+    try:
+        return list(value)
+    except TypeError:
+        return []
+
+
+def _as_int(value, default=0):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _as_float(value, default=0.0):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _text(value):
+    if value is None:
+        return ''
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).decode('latin1', errors='replace')
+    if hasattr(value, 'getString'):
+        try:
+            return value.getString()
+        except Exception:
+            return ''
+    return str(value)
+
+
+def _tileset_option(tileset, section, option):
+    """Read one option from a ConfigParser-like or dict-like tileset."""
+    if tileset is None:
+        return None
+    if hasattr(tileset, 'has_section') and hasattr(tileset, 'get'):
+        try:
+            return tileset.get(section, option)
+        except Exception:
+            return None
+    if isinstance(tileset, dict):
+        values = tileset.get(section)
+        if isinstance(values, dict):
+            for key in (option, option.lower(), option.upper()):
+                if key in values:
+                    return values[key]
+    return None
+
+
+def _tile_images(tileset, tile_structs):
+    result: Dict[int, str] = {}
+    for struct in tile_structs:
+        tile_id = _as_int(_field(struct, 'Tile_ID'), -1)
+        if tile_id < 0 or tile_id in result:
+            continue
+        image = _tileset_option(
+            tileset, 'TILE{}'.format(tile_id), 'Imagemap2D',
+        )
+        if image:
+            result[tile_id] = str(image).strip().lower()
+    return result
+
+
+def _tile_cells(root, width, height, tileset):
+    structs = _entries(root, 'Tile_List')
+    images = _tile_images(tileset, structs)
+    cells = []
+    for struct in structs[:width * height]:
+        tile_id = _as_int(_field(struct, 'Tile_ID'), -1)
+        cells.append(TileCell(
+            tile_id=tile_id,
+            orientation=_as_int(_field(struct, 'Tile_Orientation'), 0) % 4,
+            height=_as_int(_field(struct, 'Tile_Height'), 0),
+            image_resref=images.get(tile_id),
+        ))
+    while len(cells) < width * height:
+        cells.append(TileCell())
+    return cells
+
+
+def _position(struct):
+    x = _field(struct, 'XPosition')
+    y = _field(struct, 'YPosition')
+    z = _field(struct, 'ZPosition')
+    if x is None:
+        x = _field(struct, 'X')
+    if y is None:
+        y = _field(struct, 'Y')
+    if z is None:
+        z = _field(struct, 'Z')
+    return _as_float(x), _as_float(y), _as_float(z)
+
+
+def _object_label(struct, kind, tag, template):
+    if kind == 'creature':
+        name = ' '.join(filter(None, (
+            _text(_field(struct, 'FirstName')),
+            _text(_field(struct, 'LastName')),
+        )))
+    else:
+        name = (_text(_field(struct, 'LocName'))
+                or _text(_field(struct, 'LocalizedName')))
+    return tag or name or template or kind
+
+
+def _map_objects(root, width, height):
+    objects = []
+    for label, kind in OBJECT_LISTS:
+        for struct in _entries(root, label):
+            x, y, z = _position(struct)
+            tag = _text(_field(struct, 'Tag'))
+            template = _text(_field(struct, 'TemplateResRef'))
+            objects.append(MapObject(
+                kind=kind,
+                label=_object_label(struct, kind, tag, template),
+                tag=tag,
+                template=template,
+                x=x,
+                y=y,
+                z=z,
+                bearing=_as_float(_field(struct, 'Bearing')),
+                tile_x=_clamp_tile(x, width),
+                tile_y=_clamp_tile(y, height),
+            ))
+    return objects
+
+
+def _clamp_tile(position, size):
+    if size <= 0:
+        return 0
+    index = int(math.floor(position / TILE_SIZE))
+    return max(0, min(size - 1, index))
+
+
+def tileset_resref(gff):
+    """Return the ``Tileset`` resref of ARE GFF *gff*, or an empty string."""
+    if not isinstance(gff, GFFFile) or gff.getRoot() is None:
+        return ''
+    return _text(_field(gff.getRoot(), 'Tileset'))
+
+
+def build_area_map_model(gff, git=None, tileset=None, name='', resref=''):
+    """Return a read-only :class:`AreaMapModel` for ARE GFF *gff*.
+
+    *git* supplies placed instances; *tileset* is an optional parsed ``.set``
+    used to resolve tile image resrefs. Missing companions yield a still-usable
+    grid rather than an exception.
+    """
+    name = name or resref
+    if not isinstance(gff, GFFFile) or gff.getRoot() is None:
+        return AreaMapModel(name=name, resref=resref)
+
+    root = gff.getRoot()
+    width = max(0, _as_int(_field(root, 'Width'), 0))
+    height = max(0, _as_int(_field(root, 'Height'), 0))
+    tileset_name = _text(_field(root, 'Tileset'))
+
+    git_root = git.getRoot() if isinstance(git, GFFFile) else None
+    objects = _map_objects(git_root, width, height) if git_root is not None else []
+
+    return AreaMapModel(
+        name=name,
+        resref=resref,
+        width=width,
+        height=height,
+        tileset=tileset_name,
+        tiles=_tile_cells(root, width, height, tileset),
+        objects=objects,
+    )

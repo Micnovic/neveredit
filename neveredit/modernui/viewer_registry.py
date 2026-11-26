@@ -137,6 +137,45 @@ def _conversation_factory(parent, entry, parsed, resolver=None):
     ] + _property_factory(parent, entry, parsed, resolver)
 
 
+def _make_area(parent, model, resources=None):
+    from .viewers import AreaMapViewer
+    return ViewerPage('Map', AreaMapViewer(parent, model, resources))
+
+
+def _area_factory(parent, entry, parsed, resolver=None, resources=None):
+    """Open a 2D map first, then the current file's properties and GFF."""
+    from .area_map_model import build_area_map_model, tileset_resref
+
+    ext = str(getattr(entry, 'ext', '')).upper()
+    if not isinstance(parsed, GFFFile):
+        return None
+    if ext == 'GIC':
+        return _property_factory(parent, entry, parsed, resolver)
+
+    resref = getattr(entry, 'resref', '') or getattr(entry, 'name', '')
+    are = parsed if ext == 'ARE' else None
+    git = parsed if ext == 'GIT' else None
+    if resources is not None:
+        if are is None:
+            are = resources.get_parsed_resource(resref, 'ARE')
+        if git is None:
+            git = resources.get_parsed_resource(resref, 'GIT')
+
+    if are is None:
+        return _property_factory(parent, entry, parsed, resolver)
+
+    tileset = None
+    if resources is not None:
+        tileset = resources.get_tileset(tileset_resref(are))
+    name = getattr(entry, 'name', '') or resref
+    model = build_area_map_model(
+        are, git, tileset, name=name, resref=resref,
+    )
+    return [_make_area(parent, model, resources)] + _property_factory(
+        parent, entry, parsed, resolver,
+    )
+
+
 def _as_pages(result):
     if result is None:
         return []
@@ -180,8 +219,11 @@ def _fallback_page(parent, entry, parsed, resolver=None):
 class ViewerRegistry:
     """Registry of viewer factories keyed by ``ResourceKind.viewer_hint``."""
 
-    def __init__(self, strrefs=None):
+    def __init__(self, strrefs=None, resources=None):
         self.strrefs = strrefs or StrRefResolver()
+        # Optional wx-free ResourceLibrary used by viewers that need sibling
+        # resources (for example an area's GIT or tileset).
+        self.resources = resources
         self._factories = {}
         self._fallback = lambda parent, entry, parsed: _fallback_page(
             parent, entry, parsed, self.strrefs,
@@ -228,7 +270,7 @@ class ViewerRegistry:
 
         # GFF-backed semantic kinds get a property page plus the raw tree.
         property_hints = (
-            'module', 'area', 'creature', 'item', 'door', 'placeable',
+            'module', 'creature', 'item', 'door', 'placeable',
             'waypoint', 'trigger', 'sound_object', 'encounter', 'merchant',
             'faction', 'journal', 'gui', 'palette',
         )
@@ -239,6 +281,15 @@ class ViewerRegistry:
                     parent, entry, parsed, self.strrefs,
                 ),
             )
+
+        # ARE and GIT resources get a 2D map backed by their sibling file.
+        # GIC has no geometry, so it keeps the generic property pages.
+        self.register(
+            'area', 'Map',
+            lambda parent, entry, parsed: _area_factory(
+                parent, entry, parsed, self.strrefs, self.resources,
+            ),
+        )
 
         # DLG resources get a dedicated dialogue tree in addition to the
         # generic property and GFF pages.
