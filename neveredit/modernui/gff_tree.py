@@ -64,8 +64,9 @@ def _add_struct(tree, parent, struct, depth=0):
 def populate_gff_tree(tree, gff):
     """Replace *tree* contents with the parsed GFF file *gff*."""
     tree.DeleteAllItems()
-    tree.AppendColumn('Field')
-    tree.AppendColumn('Value')
+    if tree.GetColumnCount() == 0:
+        tree.AppendColumn('Field')
+        tree.AppendColumn('Value')
     root = tree.AppendItem(tree.GetRootItem(), 'GFF root')
     tree.SetItemText(root, 1, '{} {}'.format(gff.type, gff.version))
     _add_struct(tree, root, gff.getRoot())

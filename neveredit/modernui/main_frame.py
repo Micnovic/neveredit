@@ -40,6 +40,7 @@ class MainFrame(wx.Frame):
         self.filter_text = self.prefs.values.get('LastResourceFilter', '') or ''
         self._visible_entries = []
         self._log_handler = None
+        self._closing = False
 
         self._build_ui()
         self._install_logging()
@@ -61,6 +62,7 @@ class MainFrame(wx.Frame):
         self.SetStatusWidths([-1, 260])
         self.progress = wx.Gauge(self.GetStatusBar(), -1, 100)
         self.Bind(wx.EVT_SIZE, self.on_size)
+        self.Bind(wx.EVT_CLOSE, self.on_close)
 
         splitter = wx.SplitterWindow(self, -1)
 
@@ -69,14 +71,18 @@ class MainFrame(wx.Frame):
         self.search.SetDescriptiveText('Filter resources...')
         self.search.ShowCancelButton(True)
         self.search.SetValue(self.filter_text)
+        self.Bind(wx.EVT_TEXT, self.on_search, self.search)
+        self.Bind(wx.EVT_TEXT_ENTER, self.on_search, self.search)
+        self.Bind(wx.EVT_SEARCHCTRL_SEARCH_BTN, self.on_search, self.search)
+        self.Bind(wx.EVT_SEARCHCTRL_CANCEL_BTN, self.on_search_cancel, self.search)
 
-        self.resource_list = wx.ListCtrl(
-            left, -1, style=wx.LC_REPORT | wx.LC_SINGLE_SEL,
-        )
+        self.resource_list = wx.ListCtrl(left, -1, style=wx.LC_REPORT)
         self.resource_list.InsertColumn(0, 'Name', width=240)
         self.resource_list.InsertColumn(1, 'Type', width=70)
         self.resource_list.InsertColumn(2, 'Size', width=90)
         self.resource_list.InsertColumn(3, 'Source', width=90)
+        self.resource_list.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_entry_selected)
+        self.resource_list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self.on_entry_activated)
 
         left_sizer = wx.BoxSizer(wx.VERTICAL)
         left_sizer.Add(self.search, 0, wx.EXPAND | wx.ALL, 4)
@@ -105,41 +111,43 @@ class MainFrame(wx.Frame):
     def _build_menu_bar(self):
         menubar = wx.MenuBar()
 
+        # Bind by id (not by menu item) so the matching toolbar buttons use the
+        # same handlers: EVT_TOOL and EVT_MENU share an event type in wxWidgets.
         file_menu = wx.Menu()
-        self.Bind(wx.EVT_MENU, self.on_open,
-                  file_menu.Append(wx.ID_OPEN, 'Open Module...\tCtrl+O'))
+        self.Bind(wx.EVT_MENU, self.on_open, id=wx.ID_OPEN)
+        file_menu.Append(wx.ID_OPEN, 'Open Module...\tCtrl+O')
         self.recent_menu = wx.Menu()
         file_menu.AppendSubMenu(self.recent_menu, 'Open Recent')
         file_menu.AppendSeparator()
 
         self.extract_selected_menu_id = wx.NewIdRef()
         self.extract_all_menu_id = wx.NewIdRef()
-        self.Bind(wx.EVT_MENU, self.on_extract_selected,
-                  file_menu.Append(self.extract_selected_menu_id, 'Extract Selected...\tCtrl+E'))
-        self.Bind(wx.EVT_MENU, self.on_extract_all,
-                  file_menu.Append(self.extract_all_menu_id, 'Extract All...'))
+        self.Bind(wx.EVT_MENU, self.on_extract_selected, id=self.extract_selected_menu_id)
+        file_menu.Append(self.extract_selected_menu_id, 'Extract Selected...\tCtrl+E')
+        self.Bind(wx.EVT_MENU, self.on_extract_all, id=self.extract_all_menu_id)
+        file_menu.Append(self.extract_all_menu_id, 'Extract All...')
         file_menu.AppendSeparator()
-        self.Bind(wx.EVT_MENU, self.on_preferences,
-                  file_menu.Append(wx.ID_PREFERENCES, 'Preferences...'))
-        self.Bind(wx.EVT_MENU, self.on_exit,
-                  file_menu.Append(wx.ID_EXIT, 'Quit\tCtrl+Q'))
+        self.Bind(wx.EVT_MENU, self.on_preferences, id=wx.ID_PREFERENCES)
+        file_menu.Append(wx.ID_PREFERENCES, 'Preferences...')
+        self.Bind(wx.EVT_MENU, self.on_exit, id=wx.ID_EXIT)
+        file_menu.Append(wx.ID_EXIT, 'Quit\tCtrl+Q')
 
         nwn_menu = wx.Menu()
         self.attach_game_menu_id = wx.NewIdRef()
-        self.Bind(wx.EVT_MENU, self.on_attach_game,
-                  nwn_menu.Append(self.attach_game_menu_id, 'Attach NWN Data...'))
+        self.Bind(wx.EVT_MENU, self.on_attach_game, id=self.attach_game_menu_id)
+        nwn_menu.Append(self.attach_game_menu_id, 'Attach NWN Data...')
 
         view_menu = wx.Menu()
         self.log_menu_item = view_menu.AppendCheckItem(wx.NewIdRef(), 'Show Log')
         self.log_menu_item.Check(True)
-        self.Bind(wx.EVT_MENU, self.on_toggle_log, self.log_menu_item)
+        self.Bind(wx.EVT_MENU, self.on_toggle_log, id=self.log_menu_item.GetId())
         clear_log_id = wx.NewIdRef()
-        self.Bind(wx.EVT_MENU, self.on_clear_log,
-                  view_menu.Append(clear_log_id, 'Clear Log'))
+        self.Bind(wx.EVT_MENU, self.on_clear_log, id=clear_log_id)
+        view_menu.Append(clear_log_id, 'Clear Log')
 
         help_menu = wx.Menu()
-        self.Bind(wx.EVT_MENU, self.on_about,
-                  help_menu.Append(wx.ID_ABOUT, 'About NeverEdit'))
+        self.Bind(wx.EVT_MENU, self.on_about, id=wx.ID_ABOUT)
+        help_menu.Append(wx.ID_ABOUT, 'About NeverEdit')
 
         menubar.Append(file_menu, '&File')
         menubar.Append(nwn_menu, '&NWN')
@@ -155,7 +163,8 @@ class MainFrame(wx.Frame):
             wx.ArtProvider.GetBitmap(wx.ART_FILE_OPEN, wx.ART_TOOLBAR),
         )
         toolbar.AddSeparator()
-        self.extract_all_tool_id = wx.NewIdRef()
+        # Reuse the menu id so the single EVT_MENU binding handles both.
+        self.extract_all_tool_id = self.extract_all_menu_id
         toolbar.AddTool(
             self.extract_all_tool_id, 'Extract All',
             wx.ArtProvider.GetBitmap(wx.ART_FILE_SAVE, wx.ART_TOOLBAR),
@@ -188,6 +197,7 @@ class MainFrame(wx.Frame):
     # Resource actions
     # ------------------------------------------------------------------
     def open_module(self, path):
+        self.progress.SetValue(0)
         self._set_status('Opening ' + os.path.basename(str(path)) + '...')
 
         def work(cancel):
@@ -197,6 +207,7 @@ class MainFrame(wx.Frame):
         self.runner.submit(work)
 
     def _attach_game(self, nwn_dir):
+        self.progress.SetValue(0)
         self._set_status('Scanning NWN data...')
 
         def work(cancel):
@@ -219,6 +230,10 @@ class MainFrame(wx.Frame):
         if row < 0 or row >= len(self._visible_entries):
             return
         entry = self._visible_entries[row]
+        if self.viewers.current_entry == entry:
+            return
+
+        self.progress.SetValue(0)
 
         def work(cancel):
             parsed = self.library.parse_entry(entry)
@@ -256,6 +271,7 @@ class MainFrame(wx.Frame):
             )
             return {'kind': 'extract', 'paths': paths}
 
+        self.progress.SetValue(0)
         self.runner.submit(work)
 
     # ------------------------------------------------------------------
@@ -273,9 +289,14 @@ class MainFrame(wx.Frame):
         dialog.Destroy()
 
     def on_search(self, event):
-        self.filter_text = event.GetString()
+        self.filter_text = self.search.GetValue()
         self.prefs['LastResourceFilter'] = self.filter_text
+        self.prefs.save()
         self._populate_list()
+
+    def on_search_cancel(self, event):
+        self.search.SetValue('')
+        self.on_search(event)
 
     def on_entry_selected(self, event):
         self._select_entry_row(event.GetIndex())
@@ -346,6 +367,9 @@ class MainFrame(wx.Frame):
 
     def on_progress(self, event):
         data = event.data or {}
+        generation = data.get('generation')
+        if generation is not None and generation != self.runner.generation:
+            return
         current = data.get('current', 0)
         total = data.get('total', 0)
         percent = int((current / total) * 100) if total else 0
@@ -356,6 +380,9 @@ class MainFrame(wx.Frame):
 
     def on_result(self, event):
         payload = event.data or {}
+        generation = payload.get('generation')
+        if generation is not None and generation != self.runner.generation:
+            return
         if not payload.get('ok'):
             self._set_status(payload.get('error', 'Unknown error'))
             self.viewers.clear()
@@ -403,7 +430,10 @@ class MainFrame(wx.Frame):
         event.Skip()
 
     def on_close(self, event):
-        self.runner.cancel()
+        if self._closing:
+            return
+        self._closing = True
+        self.runner.shutdown()
         self.library.close()
         if self._log_handler is not None:
             for name in LOG_LOGGERS:

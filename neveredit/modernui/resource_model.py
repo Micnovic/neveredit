@@ -23,7 +23,7 @@ logger = logging.getLogger('neveredit.modernui')
 ResourceManager = ResourceManagerModule.ResourceManager
 
 IMAGE_EXTENSIONS = {'BMP', 'TGA', 'PNG', 'JPG', 'JPEG', 'DDS'}
-TEXT_EXTENSIONS = {'NSS', 'NCS', 'TXT', 'INI', 'MDL', 'TXI', 'SET', 'PLT', 'WAV'}
+TEXT_EXTENSIONS = {'NSS', 'TXT', 'INI', 'MDL', 'TXI', 'SET', 'PLT'}
 TLK_LIMIT = 1000
 
 
@@ -133,9 +133,13 @@ class ResourceLibrary:
         if ext == 'TLK':
             return self._parse_tlk(data)
         if ext in IMAGE_EXTENSIONS:
-            image = Image.open(io.BytesIO(data))
-            image.load()
-            return image
+            try:
+                image = Image.open(io.BytesIO(data))
+                image.load()
+                return image
+            except Exception:
+                logger.warning('could not decode image resource %s', entry.name, exc_info=True)
+                return data
         if ext in TEXT_EXTENSIONS:
             return data.decode('latin1', errors='replace')
         return data

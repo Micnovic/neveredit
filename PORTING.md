@@ -55,12 +55,15 @@ Features in this stage:
 - open `.mod` / `.erf` / `.hak` / `.sav` via File > Open or drag-and-drop;
 - searchable resource list with Name / Type / Size / Source columns;
 - read-only viewers for text scripts, 2DA grids, GFF trees, images and raw hex;
-- extract selected resources or all visible resources to a chosen folder;
+- extract one or several selected resources, or all visible resources, to a
+  chosen folder;
 - optional NWN data attachment for game/HAK/TLK resources via the NWN menu;
 - preferences for NWN directory, default extraction folder and recent modules.
 
 Slow work (opening, scanning, extracting, parsing) runs in a background worker
 and reports back to the GUI thread with events, so the window stays responsive.
+Results are generation-tagged, so a cancelled task cannot overwrite a newer
+one; closing the window waits briefly for the worker to stop.
 
 ## Compatibility shims
 
