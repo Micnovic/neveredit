@@ -72,7 +72,26 @@ one; closing the window waits briefly for the worker to stop.
 - `neveredit/util/plistlib.py` is a shim over the standard library.
 - Pillow replaces the old top-level `Image` imports.
 
-## Not done yet
+## Building the macOS app
 
-Building a standalone macOS `.app` bundle with PyInstaller is the next step.
-For now the browser is run from the isolated `.venv`.
+PyInstaller is kept in a separate optional extra so normal test/GUI installs stay
+small:
+
+```sh
+.venv/bin/python -m pip install -e ".[build]"
+.venv/bin/python scripts/build_app.py
+```
+
+This produces `dist/NeverEdit.app`, using `neveredit/neveredit.icns` as the icon
+and ad-hoc signing the bundle for local use. Useful options:
+
+```sh
+.venv/bin/python scripts/build_app.py --clean          # rebuild from scratch
+.venv/bin/python scripts/build_app.py --icon my.icns   # custom icon
+.venv/bin/python scripts/build_app.py --console        # keep stdout/stderr
+.venv/bin/python scripts/build_app.py --dry-run        # print commands only
+```
+
+The script always runs PyInstaller with the active interpreter, so it uses the
+same Python, wxPython and Pillow versions as the tested venv. The obsolete
+`neveredit/ui` package is excluded from the bundle.
