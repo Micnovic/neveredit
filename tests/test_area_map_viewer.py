@@ -102,6 +102,99 @@ def test_blank_tile_texture_falls_back_to_base_colour():
         frame.Destroy()
 
 
+def _grid_model(width=4, height=4):
+    return AreaMapModel(
+        name='demo', width=width, height=height,
+        tiles=[TileCell(index % 8) for index in range(width * height)],
+    )
+
+
+def test_zoom_in_out_and_fit_keep_map_at_least_as_large_as_view():
+    app = wx.App(False)
+    frame = wx.Frame(None, size=(240, 200))
+    try:
+        viewer = AreaMapViewer(frame, _grid_model())
+        frame.Layout()
+        frame.Show()
+        wx.Yield()
+
+        fit_cell = viewer._metrics()[0]
+        assert viewer.zoom == 1.0
+        assert viewer.zoom_label.GetLabel() == '100%'
+        assert not viewer.zoom_out.IsEnabled()
+
+        viewer.on_zoom_out(None)
+        assert viewer.zoom == 1.0
+        assert viewer._metrics()[0] == fit_cell
+
+        viewer.on_zoom_in(None)
+        assert viewer.zoom == viewer.ZOOM_STEP
+        assert viewer._metrics()[0] > fit_cell
+        assert viewer.zoom_out.IsEnabled()
+        assert viewer.zoom_label.GetLabel() == '125%'
+
+        viewer.on_zoom_out(None)
+        assert viewer.zoom == 1.0
+        assert viewer._metrics()[0] == fit_cell
+
+        viewer.canvas.Scroll(3, 2)
+        viewer.on_zoom_fit(None)
+        assert viewer.zoom == 1.0
+        assert viewer._view_start() == (0, 0)
+        assert app.IsMainLoopRunning() is False
+    finally:
+        frame.Destroy()
+
+
+def test_zoomed_map_pans_with_middle_button_and_clicks_use_scrolled_coords():
+    app = wx.App(False)
+    frame = wx.Frame(None, size=(240, 200))
+    try:
+        viewer = AreaMapViewer(frame, _grid_model(width=8, height=4))
+        frame.Layout()
+        frame.Show()
+        wx.Yield()
+
+        viewer.on_zoom_in(None)
+        viewer.canvas.Scroll(0, 0)
+
+        down = wx.MouseEvent(wx.wxEVT_MIDDLE_DOWN)
+        down.SetPosition(wx.Point(120, 100))
+        viewer.on_pan_start(down)
+
+        class _Motion:
+            def __init__(self, x, y):
+                self.position = wx.Point(x, y)
+
+            def GetPosition(self):
+                return self.position
+
+            def Dragging(self):
+                return True
+
+            def MiddleIsDown(self):
+                return True
+
+        viewer.on_pan_move(_Motion(100, 90))
+        up = wx.MouseEvent(wx.wxEVT_MIDDLE_UP)
+        viewer.on_pan_end(up)
+        assert viewer._pan_start is None
+        assert viewer._view_start() == (20, 10)
+
+        cell, offset_x, offset_y = viewer._metrics()
+        virtual = wx.Point(
+            int(offset_x + cell * 2.5), int(offset_y + cell * 1.5),
+        )
+        screen = viewer.canvas.CalcScrolledPosition(virtual)
+        click = wx.MouseEvent(wx.wxEVT_LEFT_DOWN)
+        click.SetPosition(screen)
+        viewer.on_click(click)
+        assert 'Tile (2, 1)' in viewer.detail.GetValue()
+        assert app.IsMainLoopRunning() is False
+    finally:
+        frame.Destroy()
+
+
 def test_empty_area_shows_placeholder():
     app = wx.App(False)
     frame = wx.Frame(None, size=(320, 240))

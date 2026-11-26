@@ -1,6 +1,8 @@
 """Read-only viewer pages for the modern resource browser."""
 
 import logging
+import math
+
 import wx
 import wx.dataview
 import wx.grid
@@ -328,6 +330,7 @@ class AreaMapViewer(wx.Panel):
 
     MIN_DETAIL_HEIGHT = 80
     MAX_DETAIL_HEIGHT = 180
+    ZOOM_STEP = 1.25
 
     def __init__(self, parent, model, resources=None):
         super().__init__(parent)
@@ -337,8 +340,13 @@ class AreaMapViewer(wx.Panel):
         self._rotated = {}
         self._scaled = {}
         self._selection = None
+        self.zoom = 1.0
+        self._pan_start = None
 
-        self.canvas = wx.Panel(self, -1)
+        self.canvas = wx.ScrolledWindow(
+            self, -1, style=wx.HSCROLL | wx.VSCROLL,
+        )
+        self.canvas.SetScrollRate(1, 1)
         self.canvas.SetBackgroundColour(wx.Colour(24, 24, 28))
         self.detail = wx.TextCtrl(
             self, -1,
@@ -348,7 +356,20 @@ class AreaMapViewer(wx.Panel):
         self.detail.SetBackgroundColour(self.GetBackgroundColour())
         self.detail.Hide()
 
+        self.zoom_out = wx.Button(self, -1, 'Zoom -')
+        self.zoom_in = wx.Button(self, -1, 'Zoom +')
+        self.zoom_fit = wx.Button(self, -1, 'Zoom to fit')
+        self.zoom_label = wx.StaticText(self, -1, '100%')
+        self.zoom_label.SetMinSize((60, -1))
+        zoom_sizer = wx.BoxSizer(wx.HORIZONTAL)
+        zoom_sizer.Add(self.zoom_out, 0, wx.ALL, 2)
+        zoom_sizer.Add(self.zoom_in, 0, wx.ALL, 2)
+        zoom_sizer.Add(self.zoom_fit, 0, wx.ALL, 2)
+        zoom_sizer.AddStretchSpacer(1)
+        zoom_sizer.Add(self.zoom_label, 0, wx.ALIGN_CENTER_VERTICAL | wx.ALL, 4)
+
         sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(zoom_sizer, 0, wx.EXPAND)
         sizer.Add(self.canvas, 1, wx.EXPAND)
         self._detail_item = sizer.Add(
             self.detail, 0, wx.EXPAND | wx.TOP, 4,
@@ -359,6 +380,13 @@ class AreaMapViewer(wx.Panel):
         self.canvas.Bind(wx.EVT_PAINT, self.on_paint)
         self.canvas.Bind(wx.EVT_SIZE, self.on_size)
         self.canvas.Bind(wx.EVT_LEFT_DOWN, self.on_click)
+        self.canvas.Bind(wx.EVT_MIDDLE_DOWN, self.on_pan_start)
+        self.canvas.Bind(wx.EVT_MOTION, self.on_pan_move)
+        self.canvas.Bind(wx.EVT_MIDDLE_UP, self.on_pan_end)
+        self.zoom_out.Bind(wx.EVT_BUTTON, self.on_zoom_out)
+        self.zoom_in.Bind(wx.EVT_BUTTON, self.on_zoom_in)
+        self.zoom_fit.Bind(wx.EVT_BUTTON, self.on_zoom_fit)
+        self._update_zoom_ui()
 
     # Image loading is intentionally lazy: game data may be attached after the
     # module was opened, and only visible tiles need a bitmap.
@@ -411,17 +439,117 @@ class AreaMapViewer(wx.Panel):
         shade = (tile_id // len(_TILE_COLOURS)) % 3
         return wx.Colour(*(min(255, value + shade * 8) for value in base))
 
+    def _fit_cell(self, width, height):
+        """Pixel size of one tile when the whole map is fitted into the view."""
+        if self.model.is_empty or width <= 0 or height <= 0:
+            return 1.0
+        return max(
+            1.0, min(width / self.model.width, height / self.model.height),
+        )
+
     def _metrics(self, width=None, height=None):
+        """Return ``(cell, offset_x, offset_y)`` in unscrolled canvas space."""
         if width is None or height is None:
             width, height = self.canvas.GetClientSize()
         if self.model.is_empty or width <= 0 or height <= 0:
             return 1.0, 0, 0
-        cell = max(
-            1.0, min(width / self.model.width, height / self.model.height),
-        )
-        offset_x = int((width - cell * self.model.width) / 2)
-        offset_y = int((height - cell * self.model.height) / 2)
+        cell = self._fit_cell(width, height) * self.zoom
+        map_width = int(math.ceil(cell * self.model.width))
+        map_height = int(math.ceil(cell * self.model.height))
+        # A small map is centred; a zoomed map starts at the virtual origin
+        # and is reached with the scrollbars or middle-button panning.
+        offset_x = max(0, (width - map_width) // 2)
+        offset_y = max(0, (height - map_height) // 2)
         return cell, offset_x, offset_y
+
+    def _update_scrollbars(self):
+        width, height = self.canvas.GetClientSize()
+        if self.model.is_empty or width <= 0 or height <= 0:
+            self.canvas.SetScrollbars(1, 1, 0, 0)
+            return
+        cell, offset_x, offset_y = self._metrics(width, height)
+        virtual_width = max(
+            width, offset_x + int(math.ceil(cell * self.model.width)),
+        )
+        virtual_height = max(
+            height, offset_y + int(math.ceil(cell * self.model.height)),
+        )
+        self.canvas.SetScrollbars(1, 1, virtual_width, virtual_height)
+
+    def _update_zoom_ui(self):
+        ready = not self.model.is_empty
+        self.zoom_out.Enable(ready and self.zoom > 1.0)
+        self.zoom_in.Enable(ready)
+        self.zoom_fit.Enable(ready)
+        self.zoom_label.SetLabel('{}%'.format(int(round(self.zoom * 100))))
+
+    def _view_start(self):
+        start = self.canvas.GetViewStart()
+        if isinstance(start, tuple):
+            return start
+        return (start.x, start.y)
+
+    def _view_center_model(self):
+        width, height = self.canvas.GetClientSize()
+        if self.model.is_empty or width <= 0 or height <= 0:
+            return None, None
+        start_x, start_y = self._view_start()
+        cell, offset_x, offset_y = self._metrics(width, height)
+        return (
+            (start_x + width / 2 - offset_x) / cell,
+            (start_y + height / 2 - offset_y) / cell,
+        )
+
+    def _set_zoom(self, zoom):
+        zoom = max(1.0, zoom)
+        if zoom == self.zoom:
+            return
+        center_x, center_y = self._view_center_model()
+        self.zoom = zoom
+        self._update_scrollbars()
+        if center_x is not None:
+            width, height = self.canvas.GetClientSize()
+            cell, offset_x, offset_y = self._metrics(width, height)
+            self.canvas.Scroll(
+                max(0, int(offset_x + center_x * cell - width / 2)),
+                max(0, int(offset_y + center_y * cell - height / 2)),
+            )
+        self._update_zoom_ui()
+        self.canvas.Refresh()
+
+    def on_zoom_in(self, event):
+        self._set_zoom(self.zoom * self.ZOOM_STEP)
+
+    def on_zoom_out(self, event):
+        # Zoom 1 means "fit", so the map can never become smaller than the view.
+        self._set_zoom(self.zoom / self.ZOOM_STEP)
+
+    def on_zoom_fit(self, event):
+        self.zoom = 1.0
+        self._update_scrollbars()
+        self.canvas.Scroll(0, 0)
+        self._update_zoom_ui()
+        self.canvas.Refresh()
+
+    def on_pan_start(self, event):
+        position = event.GetPosition()
+        start_x, start_y = self._view_start()
+        self._pan_start = (position.x, position.y, start_x, start_y)
+        self.canvas.CaptureMouse()
+
+    def on_pan_move(self, event):
+        if self._pan_start and event.Dragging() and event.MiddleIsDown():
+            pos = event.GetPosition()
+            _, _, start_x, start_y = self._pan_start
+            self.canvas.Scroll(
+                start_x - (pos.x - self._pan_start[0]),
+                start_y - (pos.y - self._pan_start[1]),
+            )
+
+    def on_pan_end(self, event):
+        if self._pan_start and self.canvas.HasCapture():
+            self.canvas.ReleaseMouse()
+        self._pan_start = None
 
     def _draw_tiles(self, dc, cell, offset_x, offset_y):
         size = max(1, int(round(cell)))
@@ -489,6 +617,7 @@ class AreaMapViewer(wx.Panel):
 
     def on_paint(self, event):
         dc = wx.BufferedPaintDC(self.canvas)
+        self.canvas.PrepareDC(dc)
         dc.Clear()
         if self.model.is_empty:
             dc.SetTextForeground(wx.Colour(150, 150, 160))
@@ -500,6 +629,7 @@ class AreaMapViewer(wx.Panel):
         self._draw_selection(dc, cell, offset_x, offset_y)
 
     def on_size(self, event):
+        self._update_scrollbars()
         self.canvas.Refresh()
         event.Skip()
 
@@ -516,7 +646,7 @@ class AreaMapViewer(wx.Panel):
         return best
 
     def on_click(self, event):
-        position = event.GetPosition()
+        position = self.canvas.CalcUnscrolledPosition(event.GetPosition())
         cell, offset_x, offset_y = self._metrics()
         obj_index = self._find_object(
             position.x, position.y, cell, offset_x, offset_y,
