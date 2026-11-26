@@ -4,7 +4,11 @@ from types import SimpleNamespace
 
 from neveredit.modernui.resource_kinds import ResourceKind
 from neveredit.modernui.strrefs import StrRefResolver
-from neveredit.modernui.viewer_registry import ViewerPage, ViewerRegistry
+from neveredit.modernui.viewer_registry import (
+    ViewerPage,
+    ViewerRegistry,
+    arrange_viewer_pages,
+)
 
 
 def _entry(kind, ext='XYZ'):
@@ -18,6 +22,17 @@ def test_default_hints_are_registered():
             'module', 'area', 'creature', 'item', 'door', 'placeable',
             'waypoint', 'trigger', 'dialog', 'faction'):
         assert hint in hints
+
+
+def test_arrange_pages_puts_properties_first_and_hex_last():
+    properties = ViewerPage('Properties', object(), role='properties')
+    gff = ViewerPage('GFF', object())
+    hex_page = ViewerPage('Hex', object(), role='hex')
+
+    before, after = arrange_viewer_pages([gff, hex_page, properties])
+
+    assert before == [properties]
+    assert after == [gff, hex_page]
 
 
 def test_registry_keeps_the_strref_resolver():

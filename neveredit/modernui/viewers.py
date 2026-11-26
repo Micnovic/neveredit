@@ -8,7 +8,7 @@ import wx.stc
 
 from .gff_tree import populate_gff_tree
 from .strrefs import StrRefResolver
-from .viewer_registry import ViewerRegistry
+from .viewer_registry import ViewerRegistry, arrange_viewer_pages
 
 
 def _mono_font():
@@ -203,9 +203,14 @@ class ViewerNotebook(wx.Notebook):
     def show_entry(self, entry, parsed):
         self.clear()
         self.current_entry = entry
-        self.AddPage(InfoPanel(self, entry), 'Info')
 
-        for page in self.registry.create_pages(self, entry, parsed):
+        before_info, after_info = arrange_viewer_pages(
+            self.registry.create_pages(self, entry, parsed),
+        )
+        for page in before_info:
+            self.AddPage(page.window, page.title)
+        self.AddPage(InfoPanel(self, entry), 'Info')
+        for page in after_info:
             self.AddPage(page.window, page.title)
 
         self.Layout()

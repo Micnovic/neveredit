@@ -24,10 +24,15 @@ PageFactory = Callable[[Any, Any, Any], Optional['ViewerPage']]
 
 @dataclass(frozen=True)
 class ViewerPage:
-    """A titled wx window to add to the viewer notebook."""
+    """A titled wx window to add to the viewer notebook.
+
+    ``role`` marks pages whose position relative to the Info page matters:
+    property pages open first, hex dumps stay last.
+    """
 
     title: str
     window: Any
+    role: str = 'viewer'
 
 
 def _make_gff(parent, parsed, resolver=None):
@@ -39,7 +44,7 @@ def _make_property(parent, entry, parsed, resolver=None):
     from .properties import build_property_rows
     from .viewers import PropertyViewer
     rows = build_property_rows(entry, parsed, resolver)
-    return ViewerPage('Properties', PropertyViewer(parent, rows))
+    return ViewerPage('Properties', PropertyViewer(parent, rows), role='properties')
 
 
 def _make_grid(parent, parsed):
@@ -65,7 +70,10 @@ def _make_text(parent, parsed):
 
 def _make_hex(parent, parsed):
     from .viewers import HexViewer
-    return ViewerPage('Hex', HexViewer(parent, parsed if parsed is not None else b''))
+    return ViewerPage(
+        'Hex', HexViewer(parent, parsed if parsed is not None else b''),
+        role='hex',
+    )
 
 
 def _gff_factory(parent, entry, parsed):
@@ -118,6 +126,31 @@ def _as_pages(result):
     if isinstance(result, ViewerPage):
         return [result]
     return list(result)
+
+
+def arrange_viewer_pages(pages):
+    """Split pages into ``(before_info, after_info)``.
+
+    Property pages come first so the user sees resource content immediately.
+    Hex dumps come last; other viewer pages keep their registry order between
+    those two groups.
+    """
+    leading = []
+    rest = []
+    for page in pages:
+        if getattr(page, 'role', 'viewer') == 'properties':
+            leading.append(page)
+        else:
+            rest.append(page)
+
+    trailing = []
+    hex_pages = []
+    for page in rest:
+        if getattr(page, 'role', 'viewer') == 'hex':
+            hex_pages.append(page)
+        else:
+            trailing.append(page)
+    return leading, trailing + hex_pages
 
 
 def _fallback_page(parent, entry, parsed, resolver=None):
