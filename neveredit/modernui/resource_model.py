@@ -1,0 +1,224 @@
+"""wx-free adapter layer over ERFFile and ResourceManager."""
+
+import io
+import logging
+import os
+import tempfile
+from dataclasses import dataclass
+from typing import Callable, List, Optional
+
+from PIL import Image
+
+from neveredit.file.ERFFile import ERFFile
+from neveredit.file.GFFFile import GFFFile
+from neveredit.file.TalkTableFile import TalkTableFile
+from neveredit.file.TwoDAFile import TwoDAFile
+from neveredit.game import ResourceManager as ResourceManagerModule
+from neveredit.util import neverglobals
+
+from .archive import is_supported_archive
+
+
+logger = logging.getLogger('neveredit.modernui')
+ResourceManager = ResourceManagerModule.ResourceManager
+
+IMAGE_EXTENSIONS = {'BMP', 'TGA', 'PNG', 'JPG', 'JPEG', 'DDS'}
+TEXT_EXTENSIONS = {'NSS', 'NCS', 'TXT', 'INI', 'MDL', 'TXI', 'SET', 'PLT', 'WAV'}
+TLK_LIMIT = 1000
+
+
+@dataclass(frozen=True)
+class ResourceEntry:
+    key: tuple
+    name: str
+    resref: str
+    ext: str
+    type_id: int
+    size: int
+    source: str
+    reader: Callable[[], bytes]
+
+
+def _erf_reader(erf, key):
+    def read():
+        return erf.getRawEntryContents(key)
+    return read
+
+
+def _manager_reader(manager, key):
+    def read():
+        return manager.getRawResource(key) or b''
+    return read
+
+
+class ResourceLibrary:
+    """Open archives and produce display-ready resource information."""
+
+    def __init__(self):
+        self.archive_path = None
+        self.game_dir = None
+        self.erf = None
+        self.manager = None
+        self._entries = []
+
+    @property
+    def entries(self):
+        return list(self._entries)
+
+    def open_archive(self, path):
+        path = os.path.abspath(os.fspath(path))
+        if not is_supported_archive(path):
+            raise ValueError('unsupported archive type: ' + path)
+
+        self.close_archive()
+        erf = ERFFile()
+        erf.fromFile(path)
+        self.erf = erf
+        self.archive_path = path
+        self.manager = None  # old game/module keys no longer apply
+        self.game_dir = None
+        self._rebuild_entries()
+        return self.entries
+
+    def close_archive(self):
+        if self.erf is not None:
+            self.erf.close()
+        self.erf = None
+        self.archive_path = None
+        self._entries = []
+
+    def attach_game(self, nwn_dir):
+        nwn_dir = os.path.abspath(os.fspath(nwn_dir))
+        if not os.path.isfile(os.path.join(nwn_dir, 'chitin.key')):
+            raise IOError('not an NWN directory (chitin.key missing): ' + nwn_dir)
+
+        manager = ResourceManager()
+        manager.scanGameDir(nwn_dir)
+        neverglobals.setResourceManager(manager)
+        if self.archive_path:
+            manager.addMODFile(self.archive_path)
+        self.manager = manager
+        self.game_dir = nwn_dir
+        self._rebuild_entries()
+        return self.entries
+
+    def list_entries(self, filter_text='', extension=None):
+        terms = filter_text.lower().split()
+        wanted_ext = extension.upper() if extension else None
+        result = []
+        for entry in self._entries:
+            if wanted_ext and entry.ext.upper() != wanted_ext:
+                continue
+            haystack = '{} {} {}'.format(entry.name, entry.ext, entry.source).lower()
+            if all(term in haystack for term in terms):
+                result.append(entry)
+        return result
+
+    def read_bytes(self, entry):
+        return entry.reader() or b''
+
+    def parse_entry(self, entry):
+        """Interpret one resource; unknown types are returned as raw bytes."""
+        data = self.read_bytes(entry)
+        ext = entry.ext.upper()
+
+        if ext in ResourceManager.GFFFILETYPES:
+            parsed = GFFFile()
+            parsed.fromFile(io.BytesIO(data), 0)
+            return parsed
+        if ext == '2DA':
+            parsed = TwoDAFile()
+            parsed.fromFile(io.StringIO(data.decode('latin1', errors='replace')))
+            return parsed
+        if ext == 'TLK':
+            return self._parse_tlk(data)
+        if ext in IMAGE_EXTENSIONS:
+            image = Image.open(io.BytesIO(data))
+            image.load()
+            return image
+        if ext in TEXT_EXTENSIONS:
+            return data.decode('latin1', errors='replace')
+        return data
+
+    def _rebuild_entries(self):
+        entries = []
+
+        if self.erf is not None:
+            for key, erf_key in self.erf.entriesByNameAndType.items():
+                resref = key[0].strip('\0') or erf_key.getPrintableName()
+                type_id = key[1]
+                ext = self._extension(type_id)
+                entries.append(ResourceEntry(
+                    key=key,
+                    name='{}.{}'.format(resref, ext),
+                    resref=resref,
+                    ext=ext,
+                    type_id=type_id,
+                    size=erf_key.size,
+                    source='module',
+                    reader=_erf_reader(self.erf, erf_key),
+                ))
+
+        if self.manager is not None:
+            for type_id, keys in self.manager.resourcesByType.items():
+                for key in sorted(keys):
+                    if self.erf is not None and key in self.erf.entriesByNameAndType:
+                        continue
+                    resref = key[0].strip('\0')
+                    ext = self._extension(type_id)
+                    if key in self.manager.hakResourceKeys:
+                        source = 'hak'
+                    elif key in self.manager.dirResourceKeys:
+                        source = 'module'
+                    else:
+                        source = 'game'
+                    entries.append(ResourceEntry(
+                        key=key,
+                        name='{}.{}'.format(resref, ext),
+                        resref=resref,
+                        ext=ext,
+                        type_id=type_id,
+                        size=0,
+                        source=source,
+                        reader=_manager_reader(self.manager, key),
+                    ))
+
+        entries.sort(key=lambda item: (item.ext.lower(), item.name.lower()))
+        self._entries = entries
+
+    @staticmethod
+    def _extension(type_id):
+        ext = ResourceManager.extensionFromResType(type_id)
+        return ext if isinstance(ext, str) else 'UNK'
+
+    @staticmethod
+    def _parse_tlk(data):
+        fd, path = tempfile.mkstemp(suffix='.tlk')
+        try:
+            with os.fdopen(fd, 'wb') as output:
+                output.write(data)
+            tlk = TalkTableFile()
+            tlk.fromFile(path)
+            count = min(getattr(tlk, 'stringCount', 0), TLK_LIMIT)
+            lines = []
+            for index in range(count):
+                try:
+                    text = tlk.getString(index) or ''
+                except Exception:
+                    text = ''
+                lines.append('{}: {}'.format(index, text))
+            try:
+                tlk.tlkFile.close()
+            except Exception:
+                pass
+            return lines
+        finally:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+    def close(self):
+        self.close_archive()
+        self.manager = None
+        self.game_dir = None

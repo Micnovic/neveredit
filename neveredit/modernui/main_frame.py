@@ -1,0 +1,427 @@
+"""Main window for the modern neveredit resource browser."""
+
+import logging
+import os
+
+import wx
+
+from neveredit.util import Preferences
+
+from .archive import supported_extensions_label
+from .drop_target import ModuleDropTarget
+from .extraction import extract_entries
+from .log_panel import LogPanel, WxLogHandler
+from .prefs_dialog import PreferencesDialog
+from .progress import BackgroundRunner, EVT_PROGRESS, EVT_RESULT
+from .resource_model import ResourceLibrary
+from .viewers import ViewerNotebook
+
+
+LOG_LOGGERS = ('neveredit', 'neveredit.file', 'neveredit.game', 'neveredit.modernui')
+MODULE_WILDCARD = (
+    'NWN archives (*.mod;*.erf;*.hak;*.sav)|*.mod;*.erf;*.hak;*.sav|All files|*.*'
+)
+
+
+def _format_size(size):
+    size = int(size or 0)
+    if size < 1024:
+        return '{} B'.format(size)
+    if size < 1024 * 1024:
+        return '{:.1f} KiB'.format(size / 1024.0)
+    return '{:.1f} MiB'.format(size / (1024.0 * 1024.0))
+
+
+class MainFrame(wx.Frame):
+    def __init__(self, parent=None, title='NeverEdit — Resource Browser'):
+        super().__init__(parent, -1, title, size=(1120, 760))
+        self.library = ResourceLibrary()
+        self.prefs = Preferences.getPreferences()
+        self.filter_text = self.prefs.values.get('LastResourceFilter', '') or ''
+        self._visible_entries = []
+        self._log_handler = None
+
+        self._build_ui()
+        self._install_logging()
+        self.runner = BackgroundRunner(self)
+        self.Bind(EVT_PROGRESS, self.on_progress)
+        self.Bind(EVT_RESULT, self.on_result)
+
+        self.SetDropTarget(ModuleDropTarget(self))
+        self.resource_list.SetDropTarget(ModuleDropTarget(self))
+
+        self._update_title()
+        self._set_status('Drop a module here or use File > Open Module.')
+
+    # ------------------------------------------------------------------
+    # UI construction
+    # ------------------------------------------------------------------
+    def _build_ui(self):
+        self.CreateStatusBar(2)
+        self.SetStatusWidths([-1, 260])
+        self.progress = wx.Gauge(self.GetStatusBar(), -1, 100)
+        self.Bind(wx.EVT_SIZE, self.on_size)
+
+        splitter = wx.SplitterWindow(self, -1)
+
+        left = wx.Panel(splitter)
+        self.search = wx.SearchCtrl(left, -1, style=wx.TE_PROCESS_ENTER)
+        self.search.SetDescriptiveText('Filter resources...')
+        self.search.ShowCancelButton(True)
+        self.search.SetValue(self.filter_text)
+
+        self.resource_list = wx.ListCtrl(
+            left, -1, style=wx.LC_REPORT | wx.LC_SINGLE_SEL,
+        )
+        self.resource_list.InsertColumn(0, 'Name', width=240)
+        self.resource_list.InsertColumn(1, 'Type', width=70)
+        self.resource_list.InsertColumn(2, 'Size', width=90)
+        self.resource_list.InsertColumn(3, 'Source', width=90)
+
+        left_sizer = wx.BoxSizer(wx.VERTICAL)
+        left_sizer.Add(self.search, 0, wx.EXPAND | wx.ALL, 4)
+        left_sizer.Add(self.resource_list, 1, wx.EXPAND)
+        left.SetSizer(left_sizer)
+
+        right = wx.Panel(splitter)
+        self.viewers = ViewerNotebook(right)
+        right_sizer = wx.BoxSizer(wx.VERTICAL)
+        right_sizer.Add(self.viewers, 1, wx.EXPAND)
+        right.SetSizer(right_sizer)
+
+        splitter.SplitVertically(left, right, 340)
+        splitter.SetMinimumPaneSize(240)
+
+        self.log_panel = LogPanel(self)
+        root = wx.BoxSizer(wx.VERTICAL)
+        root.Add(splitter, 1, wx.EXPAND)
+        root.Add(self.log_panel, 0, wx.EXPAND | wx.TOP, 2)
+        self.SetSizer(root)
+
+        self._build_menu_bar()
+        self._build_toolbar()
+        self._layout_status_gauge()
+
+    def _build_menu_bar(self):
+        menubar = wx.MenuBar()
+
+        file_menu = wx.Menu()
+        self.Bind(wx.EVT_MENU, self.on_open,
+                  file_menu.Append(wx.ID_OPEN, 'Open Module...\tCtrl+O'))
+        self.recent_menu = wx.Menu()
+        file_menu.AppendSubMenu(self.recent_menu, 'Open Recent')
+        file_menu.AppendSeparator()
+
+        self.extract_selected_menu_id = wx.NewIdRef()
+        self.extract_all_menu_id = wx.NewIdRef()
+        self.Bind(wx.EVT_MENU, self.on_extract_selected,
+                  file_menu.Append(self.extract_selected_menu_id, 'Extract Selected...\tCtrl+E'))
+        self.Bind(wx.EVT_MENU, self.on_extract_all,
+                  file_menu.Append(self.extract_all_menu_id, 'Extract All...'))
+        file_menu.AppendSeparator()
+        self.Bind(wx.EVT_MENU, self.on_preferences,
+                  file_menu.Append(wx.ID_PREFERENCES, 'Preferences...'))
+        self.Bind(wx.EVT_MENU, self.on_exit,
+                  file_menu.Append(wx.ID_EXIT, 'Quit\tCtrl+Q'))
+
+        nwn_menu = wx.Menu()
+        self.attach_game_menu_id = wx.NewIdRef()
+        self.Bind(wx.EVT_MENU, self.on_attach_game,
+                  nwn_menu.Append(self.attach_game_menu_id, 'Attach NWN Data...'))
+
+        view_menu = wx.Menu()
+        self.log_menu_item = view_menu.AppendCheckItem(wx.NewIdRef(), 'Show Log')
+        self.log_menu_item.Check(True)
+        self.Bind(wx.EVT_MENU, self.on_toggle_log, self.log_menu_item)
+        clear_log_id = wx.NewIdRef()
+        self.Bind(wx.EVT_MENU, self.on_clear_log,
+                  view_menu.Append(clear_log_id, 'Clear Log'))
+
+        help_menu = wx.Menu()
+        self.Bind(wx.EVT_MENU, self.on_about,
+                  help_menu.Append(wx.ID_ABOUT, 'About NeverEdit'))
+
+        menubar.Append(file_menu, '&File')
+        menubar.Append(nwn_menu, '&NWN')
+        menubar.Append(view_menu, '&View')
+        menubar.Append(help_menu, '&Help')
+        self.SetMenuBar(menubar)
+        self._rebuild_recent_menu()
+
+    def _build_toolbar(self):
+        toolbar = self.CreateToolBar(wx.TB_HORIZONTAL | wx.TB_TEXT)
+        toolbar.AddTool(
+            wx.ID_OPEN, 'Open',
+            wx.ArtProvider.GetBitmap(wx.ART_FILE_OPEN, wx.ART_TOOLBAR),
+        )
+        toolbar.AddSeparator()
+        self.extract_all_tool_id = wx.NewIdRef()
+        toolbar.AddTool(
+            self.extract_all_tool_id, 'Extract All',
+            wx.ArtProvider.GetBitmap(wx.ART_FILE_SAVE, wx.ART_TOOLBAR),
+        )
+        toolbar.AddSeparator()
+        toolbar.AddTool(
+            wx.ID_PREFERENCES, 'Preferences',
+            wx.ArtProvider.GetBitmap(wx.ART_INFORMATION, wx.ART_TOOLBAR),
+        )
+        toolbar.Realize()
+
+    def _install_logging(self):
+        self._log_handler = WxLogHandler(self.log_panel)
+        for name in LOG_LOGGERS:
+            logging.getLogger(name).addHandler(self._log_handler)
+
+    def _rebuild_recent_menu(self):
+        while self.recent_menu.GetMenuItemCount():
+            self.recent_menu.DestroyItem(self.recent_menu.FindItemByPosition(0))
+        recent = self.prefs.values.get('RecentModules') or []
+        if not recent:
+            item = self.recent_menu.Append(wx.ID_ANY, '(none)')
+            item.Enable(False)
+            return
+        for path in recent[:8]:
+            item = self.recent_menu.Append(wx.ID_ANY, path)
+            self.Bind(wx.EVT_MENU, lambda event, p=path: self.open_module(p), item)
+
+    # ------------------------------------------------------------------
+    # Resource actions
+    # ------------------------------------------------------------------
+    def open_module(self, path):
+        self._set_status('Opening ' + os.path.basename(str(path)) + '...')
+
+        def work(cancel):
+            entries = self.library.open_archive(path)
+            return {'kind': 'open', 'path': os.path.abspath(str(path)), 'count': len(entries)}
+
+        self.runner.submit(work)
+
+    def _attach_game(self, nwn_dir):
+        self._set_status('Scanning NWN data...')
+
+        def work(cancel):
+            entries = self.library.attach_game(nwn_dir)
+            return {'kind': 'game', 'count': len(entries)}
+
+        self.runner.submit(work)
+
+    def _populate_list(self):
+        self.resource_list.DeleteAllItems()
+        self._visible_entries = self.library.list_entries(self.filter_text)
+        for index, entry in enumerate(self._visible_entries):
+            row = self.resource_list.InsertItem(index, entry.name)
+            self.resource_list.SetItem(row, 1, entry.ext)
+            self.resource_list.SetItem(row, 2, _format_size(entry.size))
+            self.resource_list.SetItem(row, 3, entry.source)
+        self._set_status('{} resources'.format(len(self._visible_entries)), 1)
+
+    def _select_entry_row(self, row):
+        if row < 0 or row >= len(self._visible_entries):
+            return
+        entry = self._visible_entries[row]
+
+        def work(cancel):
+            parsed = self.library.parse_entry(entry)
+            return {'kind': 'parse', 'entry': entry, 'parsed': parsed}
+
+        self.runner.submit(work)
+
+    def _extract(self, entries):
+        if not entries:
+            wx.MessageBox('No resources to extract.', 'Extract', wx.OK | wx.ICON_INFORMATION, self)
+            return
+        default_dir = (self.prefs.values.get('ExtractDir')
+                       or os.path.dirname(self.library.archive_path or '')
+                       or os.getcwd())
+        dialog = wx.DirDialog(
+            self, 'Choose extraction folder', defaultPath=default_dir,
+            style=wx.DD_DEFAULT_STYLE | wx.DD_DIR_MUST_EXIST,
+        )
+        if dialog.ShowModal() != wx.ID_OK:
+            dialog.Destroy()
+            return
+        outdir = dialog.GetPath()
+        dialog.Destroy()
+
+        self.prefs['ExtractDir'] = outdir
+        self.prefs.save()
+        runner = self.runner
+
+        def work(cancel):
+            def progress(current, total, entry):
+                runner.report(current, total, 'Extracting ' + entry.name)
+            paths = extract_entries(
+                self.library, entries, outdir,
+                progress_cb=progress, cancel_event=cancel,
+            )
+            return {'kind': 'extract', 'paths': paths}
+
+        self.runner.submit(work)
+
+    # ------------------------------------------------------------------
+    # Event handlers
+    # ------------------------------------------------------------------
+    def on_open(self, event):
+        dialog = wx.FileDialog(
+            self, 'Open module',
+            defaultDir=self.prefs.values.get('LastModuleDir') or '',
+            wildcard=MODULE_WILDCARD,
+            style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
+        )
+        if dialog.ShowModal() == wx.ID_OK:
+            self.open_module(dialog.GetPath())
+        dialog.Destroy()
+
+    def on_search(self, event):
+        self.filter_text = event.GetString()
+        self.prefs['LastResourceFilter'] = self.filter_text
+        self._populate_list()
+
+    def on_entry_selected(self, event):
+        self._select_entry_row(event.GetIndex())
+
+    def on_entry_activated(self, event):
+        self._select_entry_row(event.GetIndex())
+
+    def on_extract_selected(self, event):
+        entries = []
+        row = self.resource_list.GetNextItem(-1, wx.LIST_NEXT_SELECTED)
+        while row != -1:
+            if row < len(self._visible_entries):
+                entries.append(self._visible_entries[row])
+            row = self.resource_list.GetNextItem(row, wx.LIST_NEXT_SELECTED)
+        if not entries:
+            wx.MessageBox('Select at least one resource first.', 'Extract',
+                          wx.OK | wx.ICON_INFORMATION, self)
+            return
+        self._extract(entries)
+
+    def on_extract_all(self, event):
+        self._extract(list(self._visible_entries))
+
+    def on_attach_game(self, event):
+        path = self.prefs.values.get('NWNAppDir') or ''
+        dialog = wx.DirDialog(
+            self, 'Select the NWN data directory', defaultPath=path,
+            style=wx.DD_DEFAULT_STYLE | wx.DD_DIR_MUST_EXIST,
+        )
+        if dialog.ShowModal() != wx.ID_OK:
+            dialog.Destroy()
+            return
+        path = dialog.GetPath()
+        dialog.Destroy()
+        self.prefs['NWNAppDir'] = path
+        self.prefs.save()
+        self._attach_game(path)
+
+    def on_preferences(self, event):
+        dialog = PreferencesDialog(self, self.prefs)
+        if dialog.ShowModal() == wx.ID_OK:
+            nwn_dir = self.prefs.values.get('NWNAppDir')
+            if nwn_dir and os.path.isfile(os.path.join(nwn_dir, 'chitin.key')):
+                self._attach_game(nwn_dir)
+        dialog.Destroy()
+
+    def on_toggle_log(self, event):
+        self.log_panel.Show(self.log_menu_item.IsChecked())
+        self.Layout()
+
+    def on_clear_log(self, event):
+        self.log_panel.Clear()
+
+    def on_about(self, event):
+        wx.MessageBox(
+            'NeverEdit Modern\n\nA thin resource browser built on the ported '
+            'neveredit file-format core.\n3D/audio/script editing is not included.',
+            'About NeverEdit', wx.OK | wx.ICON_INFORMATION, self,
+        )
+
+    def on_exit(self, event):
+        self.Close()
+
+    def on_unsupported_drop(self, filenames):
+        self._set_status(
+            'Unsupported drop. Expected: ' + supported_extensions_label(),
+        )
+
+    def on_progress(self, event):
+        data = event.data or {}
+        current = data.get('current', 0)
+        total = data.get('total', 0)
+        percent = int((current / total) * 100) if total else 0
+        self.progress.SetValue(max(0, min(100, percent)))
+        message = data.get('message')
+        if message:
+            self._set_status(str(message))
+
+    def on_result(self, event):
+        payload = event.data or {}
+        if not payload.get('ok'):
+            self._set_status(payload.get('error', 'Unknown error'))
+            self.viewers.clear()
+            return
+
+        result = payload.get('result') or {}
+        kind = result.get('kind')
+
+        if kind == 'open':
+            path = result['path']
+            self.prefs['LastModuleDir'] = os.path.dirname(path)
+            recent = [p for p in (self.prefs.values.get('RecentModules') or [])
+                      if os.path.normcase(p) != os.path.normcase(path)]
+            recent.insert(0, path)
+            self.prefs['RecentModules'] = recent[:8]
+            self.prefs.save()
+            self._rebuild_recent_menu()
+            self._update_title(path)
+            self._populate_list()
+            self._set_status(
+                'Opened {} ({} resources)'.format(os.path.basename(path), result['count']),
+            )
+            if self._visible_entries:
+                self._select_entry_row(0)
+
+        elif kind == 'parse':
+            self.viewers.show_entry(result['entry'], result['parsed'])
+            self._set_status('Viewing ' + result['entry'].name)
+
+        elif kind == 'game':
+            self._populate_list()
+            self._set_status('NWN data attached ({} resources)'.format(result['count']))
+
+        elif kind == 'extract':
+            count = len(result['paths'])
+            self.progress.SetValue(100)
+            wx.MessageBox(
+                'Extracted {} resource(s).'.format(count), 'Extract',
+                wx.OK | wx.ICON_INFORMATION, self,
+            )
+            self._set_status('Extracted {} resource(s).'.format(count))
+
+    def on_size(self, event):
+        self._layout_status_gauge()
+        event.Skip()
+
+    def on_close(self, event):
+        self.runner.cancel()
+        self.library.close()
+        if self._log_handler is not None:
+            for name in LOG_LOGGERS:
+                logging.getLogger(name).removeHandler(self._log_handler)
+            self._log_handler = None
+        self.Destroy()
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+    def _layout_status_gauge(self):
+        rect = self.GetStatusBar().GetFieldRect(1)
+        self.progress.SetRect(wx.Rect(rect.x + 2, rect.y + 2, rect.width - 4, rect.height - 4))
+
+    def _set_status(self, message, field=0):
+        self.GetStatusBar().SetStatusText(str(message), field)
+
+    def _update_title(self, path=None):
+        path = path or (self.library.archive_path or '')
+        name = os.path.basename(path) if path else 'No module'
+        self.SetTitle('NeverEdit — ' + name)

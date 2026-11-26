@@ -47,7 +47,11 @@ class Preferences:
                        'GLW_UP':'w',
                        'GLW_DOWN': 's',
                        'GLW_RIGHT': 'e',
-                       'GLW_LEFT': 'q'}
+                       'GLW_LEFT': 'q',
+                       'LastModuleDir':'',
+                       'ExtractDir':'',
+                       'RecentModules':[],
+                       'LastResourceFilter':''}
 
 
     def __getitem__(self,key):

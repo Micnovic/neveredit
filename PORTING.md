@@ -1,21 +1,30 @@
-# neveredit: Python 3 core port (stage 1)
+# neveredit: Python 3 core + modern resource browser
 
-The GUI and OpenGL editor are still Python 2 / wxPython Classic and are not
-ported yet. This stage covers the file-format core and the command line tool.
+Stage 1 ports the file-format core and CLI to Python 3. Stage 2 adds a thin
+wxPython Phoenix browser around that core. The old OpenGL map/model windows,
+sound controls and script compiler are deliberately not included.
 
 ## Setup
 
+Python 3.12 is installed with Homebrew and the project uses an isolated venv:
+
 ```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -e .
-.venv/bin/python -m pip install pytest
+brew install python@3.12
+rm -rf .venv
+/opt/homebrew/bin/python3.12 -m venv .venv
+.venv/bin/python -m pip install -U pip
+.venv/bin/python -m pip install -e ".[gui]" pytest
 ```
 
-## Tests
+The system Python is not modified. The `gui` extra installs wxPython Phoenix.
+
+## Core tests
 
 ```sh
 .venv/bin/python -m pytest -q
 ```
+
+Currently: **8 passed** (5 core/CLI tests + 3 modern UI adapter tests).
 
 ## CLI
 
@@ -23,16 +32,44 @@ python3 -m venv .venv
 .venv/bin/python neveredit/run/nevercommand --help
 .venv/bin/python neveredit/run/nevercommand -d /path/to/nwn lookup NSS
 .venv/bin/python neveredit/run/nevercommand -d /path/to/nwn get module.ifo
-.venv/bin/python neveredit/run/nevercommand -d /path/to/nwn strref 0x13
+.venv/bin/python neveredit/run/nevercommand strref 0x13
 .venv/bin/python neveredit/run/nevercommand extract module.mod --outdir ./extracted
 ```
 
 The NWN directory can also be set with `NWN_DIR`, with `nevercommand setpref
 NWNAppDir <path>`, or with `-d`. Common macOS locations are auto-detected.
+`neveredit/util/nwn_paths.py` is shared by the CLI and the GUI.
+
+## Modern browser
+
+Run it directly from the checkout:
+
+```sh
+.venv/bin/python -m neveredit.modernui
+.venv/bin/python neveredit/run/neveredit_modern path/to/module.mod
+```
+
+Features in this stage:
+
+- native wxPython Phoenix UI (menus, toolbar, status bar, log panel);
+- open `.mod` / `.erf` / `.hak` / `.sav` via File > Open or drag-and-drop;
+- searchable resource list with Name / Type / Size / Source columns;
+- read-only viewers for text scripts, 2DA grids, GFF trees, images and raw hex;
+- extract selected resources or all visible resources to a chosen folder;
+- optional NWN data attachment for game/HAK/TLK resources via the NWN menu;
+- preferences for NWN directory, default extraction folder and recent modules.
+
+Slow work (opening, scanning, extracting, parsing) runs in a background worker
+and reports back to the GUI thread with events, so the window stays responsive.
 
 ## Compatibility shims
 
 - `neveredit/util/compat.py` replaces Python 2's `string.join`.
 - `neveredit/util/numeric_compat.py` replaces `Numeric`/`numarray` with NumPy.
-- `neveredit/util/plistlib.py` is now a shim over the standard library.
+- `neveredit/util/plistlib.py` is a shim over the standard library.
 - Pillow replaces the old top-level `Image` imports.
+
+## Not done yet
+
+Building a standalone macOS `.app` bundle with PyInstaller is the next step.
+For now the browser is run from the isolated `.venv`.
