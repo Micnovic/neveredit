@@ -331,6 +331,7 @@ class AreaMapViewer(wx.Panel):
     MIN_DETAIL_HEIGHT = 80
     MAX_DETAIL_HEIGHT = 180
     ZOOM_STEP = 1.25
+    MAX_ZOOM = 16.0
 
     def __init__(self, parent, model, resources=None):
         super().__init__(parent)
@@ -503,7 +504,7 @@ class AreaMapViewer(wx.Panel):
     def _update_zoom_ui(self):
         ready = not self.model.is_empty
         self.zoom_out.Enable(ready and self.zoom > 1.0)
-        self.zoom_in.Enable(ready)
+        self.zoom_in.Enable(ready and self.zoom < self.MAX_ZOOM)
         self.zoom_fit.Enable(ready)
         self.zoom_label.SetLabel('{}%'.format(int(round(self.zoom * 100))))
 
@@ -525,7 +526,7 @@ class AreaMapViewer(wx.Panel):
         )
 
     def _set_zoom(self, zoom):
-        zoom = max(1.0, zoom)
+        zoom = min(self.MAX_ZOOM, max(1.0, zoom))
         if zoom == self.zoom:
             return
         center_x, center_y = self._view_center_model()

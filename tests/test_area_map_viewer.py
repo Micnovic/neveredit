@@ -137,6 +137,12 @@ def test_zoom_in_out_and_fit_keep_map_at_least_as_large_as_view():
         assert viewer.zoom == 1.0
         assert viewer._metrics()[0] == fit_cell
 
+        for _ in range(40):
+            viewer.on_zoom_in(None)
+        assert viewer.zoom == viewer.MAX_ZOOM
+        assert viewer.zoom_label.GetLabel() == '1600%'
+        assert not viewer.zoom_in.IsEnabled()
+
         viewer.canvas.Scroll(3, 2)
         viewer.on_zoom_fit(None)
         assert viewer.zoom == 1.0

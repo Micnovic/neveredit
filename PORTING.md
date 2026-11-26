@@ -68,9 +68,9 @@ Features in this stage:
   (all-black textures fall back to the tile colour), and
   coloured markers for placed creatures, doors, placeables, waypoints,
   encounters and triggers; clicking a tile or object opens a detail pane with
-  strref-resolved object names; Zoom -, Zoom + and Zoom to fit controls, with
-  scrollbars and middle-button dragging to pan a zoomed map (zoom out stops at
-  the fitted size);
+  strref-resolved object names; Zoom -, Zoom + and Zoom to fit controls with a
+  16x zoom limit, scrollbars and middle-button dragging to pan a zoomed map
+  (zoom out stops at the fitted size);
 - read-only conversation trees for DLG resources, including NPC/PC nodes,
   link nodes and strref-resolved text; clicking a node expands a detail pane
   with its full, word-wrapped text;
