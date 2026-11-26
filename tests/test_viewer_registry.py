@@ -13,7 +13,10 @@ def _entry(kind, ext='XYZ'):
 
 def test_default_hints_are_registered():
     hints = ViewerRegistry().supported_hints()
-    for hint in ('gff', 'grid', 'image', 'strings', 'text', 'script', 'hex'):
+    for hint in (
+            'gff', 'grid', 'image', 'strings', 'text', 'script', 'hex',
+            'module', 'area', 'creature', 'item', 'door', 'placeable',
+            'waypoint', 'trigger', 'dialog', 'faction'):
         assert hint in hints
 
 
@@ -34,6 +37,24 @@ def test_registered_factory_overrides_default():
 
     assert page.title == 'NWScript'
     assert page.window is marker
+
+
+def test_factory_can_return_multiple_pages():
+    registry = ViewerRegistry()
+    pages = (ViewerPage('One', object()), ViewerPage('Two', object()))
+    registry.register(
+        'area', 'Area',
+        lambda parent, entry, parsed: pages,
+    )
+
+    created = registry.create_pages(
+        None, _entry(ResourceKind.AREA), object(),
+    )
+
+    assert created == list(pages)
+    assert registry.create_page(
+        None, _entry(ResourceKind.AREA), object(),
+    ) is pages[0]
 
 
 def test_factory_returning_none_uses_fallback():

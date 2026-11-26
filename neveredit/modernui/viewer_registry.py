@@ -35,6 +35,13 @@ def _make_gff(parent, parsed, resolver=None):
     return ViewerPage('GFF', GFFViewer(parent, parsed, resolver))
 
 
+def _make_property(parent, entry, parsed, resolver=None):
+    from .properties import build_property_rows
+    from .viewers import PropertyViewer
+    rows = build_property_rows(entry, parsed, resolver)
+    return ViewerPage('Properties', PropertyViewer(parent, rows))
+
+
 def _make_grid(parent, parsed):
     from .viewers import GridViewer
     return ViewerPage('2DA', GridViewer(parent, parsed))
@@ -95,6 +102,24 @@ def _hex_factory(parent, entry, parsed):
     return _make_hex(parent, parsed)
 
 
+def _property_factory(parent, entry, parsed, resolver=None):
+    """Show semantic fields and keep the raw GFF tree available."""
+    if not isinstance(parsed, GFFFile):
+        return None
+    return [
+        _make_property(parent, entry, parsed, resolver),
+        _make_gff(parent, parsed, resolver),
+    ]
+
+
+def _as_pages(result):
+    if result is None:
+        return []
+    if isinstance(result, ViewerPage):
+        return [result]
+    return list(result)
+
+
 def _fallback_page(parent, entry, parsed, resolver=None):
     """Preserve the previous format-based viewer selection."""
     if isinstance(parsed, GFFFile):
@@ -129,17 +154,22 @@ class ViewerRegistry:
         """Return the hints that have an explicit factory."""
         return tuple(sorted(self._factories))
 
-    def create_page(self, parent, entry, parsed):
-        """Create the first viewer page for *entry*, or use the fallback."""
+    def create_pages(self, parent, entry, parsed):
+        """Create all viewer pages for *entry*, or use the fallback."""
         kind = getattr(entry, 'kind', None)
         hint = getattr(kind, 'viewer_hint', None)
         registered = self._factories.get(str(hint).lower()) if hint else None
         if registered is not None:
             title, factory = registered
-            page = factory(parent, entry, parsed)
-            if page is not None:
-                return page
-        return self._fallback(parent, entry, parsed)
+            pages = _as_pages(factory(parent, entry, parsed))
+            if pages:
+                return pages
+        return _as_pages(self._fallback(parent, entry, parsed))
+
+    def create_page(self, parent, entry, parsed):
+        """Create the first viewer page for *entry*, or use the fallback."""
+        pages = self.create_pages(parent, entry, parsed)
+        return pages[0] if pages else None
 
     def _register_defaults(self):
         # These hints already have a matching view of the parsed data.
@@ -153,6 +183,17 @@ class ViewerRegistry:
         self.register('text', 'Text', _text_factory)
         self.register('script', 'Text', _text_factory)
         self.register('hex', 'Hex', _hex_factory)
-        # Hints such as 'module', 'area', 'creature' and 'dialog' are
-        # intentionally not registered yet: they use the fallback GFF tree
-        # until their specialized viewers land.
+
+        # GFF-backed semantic kinds get a property page plus the raw tree.
+        property_hints = (
+            'module', 'area', 'creature', 'item', 'door', 'placeable',
+            'waypoint', 'trigger', 'sound_object', 'encounter', 'merchant',
+            'dialog', 'faction', 'journal', 'gui', 'palette',
+        )
+        for hint in property_hints:
+            self.register(
+                hint, 'Properties',
+                lambda parent, entry, parsed: _property_factory(
+                    parent, entry, parsed, self.strrefs,
+                ),
+            )

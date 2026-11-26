@@ -3,6 +3,7 @@
 import wx
 import wx.dataview
 import wx.grid
+import wx.propgrid
 import wx.stc
 
 from .gff_tree import populate_gff_tree
@@ -106,6 +107,34 @@ class GFFViewer(wx.Panel):
         self.SetSizer(sizer)
 
 
+class PropertyViewer(wx.Panel):
+    """Read-only, domain-specific view of a resource's GFF fields."""
+
+    def __init__(self, parent, rows):
+        super().__init__(parent)
+        self.rows = list(rows)
+        self.grid = wx.propgrid.PropertyGrid(self, -1)
+        self.categories = {}
+
+        for row in self.rows:
+            category = self.categories.get(row.section)
+            if category is None:
+                category = wx.propgrid.PropertyCategory(row.section)
+                self.grid.Append(category)
+                self.categories[row.section] = category
+            prop = wx.propgrid.StringProperty(row.name, value=row.display)
+            self.grid.AppendIn(category, prop)
+            self.grid.SetPropertyReadOnly(prop)
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        if self.rows:
+            sizer.Add(self.grid, 1, wx.EXPAND)
+        else:
+            message = wx.StaticText(self, -1, 'No semantic properties available.')
+            sizer.Add(message, 0, wx.ALL, 12)
+        self.SetSizer(sizer)
+
+
 class ImageViewer(wx.ScrolledWindow):
     def __init__(self, parent, image):
         super().__init__(parent)
@@ -176,8 +205,7 @@ class ViewerNotebook(wx.Notebook):
         self.current_entry = entry
         self.AddPage(InfoPanel(self, entry), 'Info')
 
-        page = self.registry.create_page(self, entry, parsed)
-        if page is not None:
+        for page in self.registry.create_pages(self, entry, parsed):
             self.AddPage(page.window, page.title)
 
         self.Layout()
