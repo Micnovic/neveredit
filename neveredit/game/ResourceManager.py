@@ -81,8 +81,20 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
                     'JRL','UTW','PTM','PTT']
 
     KEYFILES = ['chitin.key','patch.key','xp1.key','xp1patch.key',
-                'xp2.key','xp2patch.key']
-    
+                'xp2.key','xp2patch.key','nwn_base.key','nwn_retail.key']
+
+    @classmethod
+    def findKeyFiles(cls, dirname):
+        """Return key files in *dirname*, including Enhanced Edition's data/."""
+        found = []
+        folders = (dirname, os.path.join(dirname, 'data'))
+        for folder in folders:
+            for name in cls.KEYFILES:
+                path = os.path.join(folder, name)
+                if os.path.isfile(path) and path not in found:
+                    found.append(path)
+        return found
+
     appDir = ''
 
     def __init__(self):
@@ -126,7 +138,9 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
         try:
             return cls.RESOURCEEXTENSIONS[type]
         except KeyError:
-            logger.error('type ' + repr(type) + 'unknown resource type')
+            # EE installs ship many newer resource types the legacy table does
+            # not know; they are still browsable as raw UNK resources.
+            logger.debug('type ' + repr(type) + 'unknown resource type')
             return 'UNK'
     extensionFromResType = classmethod(extensionFromResType)
     
@@ -221,14 +235,12 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
         if not os.path.exists(self.getAppDir()):
             logger.warning('dir given to resource manager does not exist')
             raise IOError("invalid path to NWN dir")
-        c = 0.0
-        for f in ResourceManager.KEYFILES:
-            if os.path.exists(os.path.join(self.getAppDir(),f)):
-                print('.', end=' ', file=sys.stderr)
-                sys.stderr.flush()
-                self.addKeyFile(os.path.join(self.getAppDir(),f))
-                c += 1
-                self.setProgress((c/len(ResourceManager.KEYFILES))*100.0)
+        key_files = self.findKeyFiles(self.getAppDir())
+        for path in key_files:
+            print('.', end=' ', file=sys.stderr)
+            sys.stderr.flush()
+            self.addKeyFile(path)
+        self.setProgress(100.0 if key_files else 0.0)
         files = os.listdir(self.getAppDir())
         for f in files:
             if f == 'dialog.tlk':
@@ -255,6 +267,25 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
                 for ambsound in os.listdir(os.path.join(self.getAppDir(),f)):
                     if ambsound[-4:] == '.wav':
                         self.ambientSoundFileNames.append(ambsound)
+
+        # Enhanced Edition keeps the main TLK under lang/<language>/data.
+        if not self.mainDialogFile:
+            lang_root = os.path.join(self.getAppDir(), 'lang')
+            if os.path.isdir(lang_root):
+                languages = sorted(
+                    os.listdir(lang_root),
+                    key=lambda name: (name.lower() != 'en', name.lower()),
+                )
+                for language in languages:
+                    candidate = os.path.join(
+                        lang_root, language, 'data', 'dialog.tlk',
+                    )
+                    if not os.path.isfile(candidate):
+                        continue
+                    self.mainDialogFile = neveredit.file\
+                                          .TalkTableFile.TalkTableFile()
+                    self.mainDialogFile.fromFile(candidate)
+                    break
         self.setProgress(0)
         print(file=sys.stderr)
         if not self.mainDialogFile:

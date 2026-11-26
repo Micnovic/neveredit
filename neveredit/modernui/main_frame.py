@@ -245,6 +245,18 @@ class MainFrame(wx.Frame):
 
         self.runner.submit(work)
 
+    def _reload_current_entry(self):
+        """Re-read the selected resource after game data has been attached."""
+        entry = self.viewers.current_entry
+        if entry is None:
+            return
+
+        def work(cancel):
+            parsed = self.library.parse_entry(entry)
+            return {'kind': 'parse', 'entry': entry, 'parsed': parsed}
+
+        self.runner.submit(work)
+
     def _extract(self, entries):
         if not entries:
             wx.MessageBox('No resources to extract.', 'Extract', wx.OK | wx.ICON_INFORMATION, self)
@@ -422,6 +434,9 @@ class MainFrame(wx.Frame):
             self.viewers.set_strrefs(self.library.strrefs)
             self._populate_list()
             self._set_status('NWN data attached ({} resources)'.format(result['count']))
+            # Tilesets, textures and strrefs may have become available only
+            # now, so rebuild semantic viewers that were made without them.
+            self._reload_current_entry()
 
         elif kind == 'extract':
             count = len(result['paths'])

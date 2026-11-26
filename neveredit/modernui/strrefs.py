@@ -74,7 +74,20 @@ class StrRefResolver:
         if value is None:
             return ''
 
+        strref = getattr(value, 'strref', -1)
         strings = getattr(value, 'locStrings', None) or {}
+        # GFFStruct.__getitem__ exposes CExoLocString as a raw tuple, while
+        # getInterpretedEntry() returns an object. Accept both forms.
+        if isinstance(value, tuple) and len(value) == 2:
+            strref = value[0]
+            if isinstance(value[1], (list, tuple)):
+                strings = dict(value[1])
+        if strings and not isinstance(strings, dict):
+            try:
+                strings = dict(strings)
+            except (TypeError, ValueError):
+                strings = {}
+
         if isinstance(strings, dict) and strings:
             key = self.lang_id * 2 + self.gender
             text = strings.get(key)
@@ -84,7 +97,6 @@ class StrRefResolver:
                 if strings[index]:
                     return strings[index]
 
-        strref = getattr(value, 'strref', -1)
         text = self.lookup(strref)
         if text is not None:
             return text

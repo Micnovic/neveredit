@@ -3,6 +3,8 @@
 import io
 import os
 
+from PIL import Image
+
 from neveredit.file.ERFFile import ERFFile
 from neveredit.file.GFFFile import GFFFile, GFFStruct
 from neveredit.modernui.extraction import extract_entries
@@ -17,6 +19,9 @@ def build_module(path):
     erf.addRawResourceByName(
         'demo.set', b'[GENERAL]\nCount=1\n[TILE5]\nImagemap2D=TTR01_5\n',
     )
+    texture = io.BytesIO()
+    Image.new('RGBA', (2, 2), (10, 20, 30, 255)).save(texture, format='TGA')
+    erf.addRawResourceByName('ttr01_5.tga', texture.getvalue())
 
     gff = GFFFile()
     gff.type = 'TEST'
@@ -74,11 +79,17 @@ def test_library_finds_sibling_resources_and_tilesets(tmp_path):
     library.open_archive(module)
 
     assert library.find_entry('demo', 'SET') is not None
+    assert library.find_entry('DEMO', 'set') is not None
+    assert library.find_entry('TTR01_5.TGA', 'tga') is not None
     assert library.find_entry('missing', 'ARE') is None
     assert library.get_parsed_resource('missing', 'ARE') is None
 
-    tileset = library.get_tileset('demo')
+    tileset = library.get_tileset('DEMO')
     assert tileset.get('TILE5', 'Imagemap2D') == 'TTR01_5'
+
+    image = library.get_parsed_resource('ttr01_5', 'TGA')
+    assert isinstance(image, Image.Image)
+    assert image.size == (2, 2)
     library.close()
 
 

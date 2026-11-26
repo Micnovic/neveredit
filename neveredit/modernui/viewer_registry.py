@@ -169,7 +169,7 @@ def _area_factory(parent, entry, parsed, resolver=None, resources=None):
         tileset = resources.get_tileset(tileset_resref(are))
     name = getattr(entry, 'name', '') or resref
     model = build_area_map_model(
-        are, git, tileset, name=name, resref=resref,
+        are, git, tileset, name=name, resref=resref, resolver=resolver,
     )
     return [_make_area(parent, model, resources)] + _property_factory(
         parent, entry, parsed, resolver,

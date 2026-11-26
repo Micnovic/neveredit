@@ -17,6 +17,8 @@ from neveredit.file.TwoDAFile import TwoDAFile
 from neveredit.game import ResourceManager as ResourceManagerModule
 from neveredit.util import neverglobals
 
+from neveredit.util.nwn_paths import find_nwn_key
+
 from .archive import is_supported_archive
 from .resource_kinds import ResourceKind, kind_for_extension
 from .strrefs import StrRefResolver
@@ -95,8 +97,8 @@ class ResourceLibrary:
 
     def attach_game(self, nwn_dir):
         nwn_dir = os.path.abspath(os.fspath(nwn_dir))
-        if not os.path.isfile(os.path.join(nwn_dir, 'chitin.key')):
-            raise IOError('not an NWN directory (chitin.key missing): ' + nwn_dir)
+        if not find_nwn_key(nwn_dir):
+            raise IOError('not an NWN directory (key file missing): ' + nwn_dir)
 
         manager = ResourceManager()
         manager.scanGameDir(nwn_dir)
@@ -126,12 +128,19 @@ class ResourceLibrary:
     def read_bytes(self, entry):
         return entry.reader() or b''
 
+    @staticmethod
+    def _normalise_resref(resref):
+        """NWN resrefs are case-insensitive and may carry a .tga suffix."""
+        text = str(resref).rstrip('\0').strip().casefold()
+        return text[:-4] if text.endswith('.tga') else text
+
     def find_entry(self, resref, ext):
         """Find a resource by resref and extension in the open libraries."""
-        wanted = str(resref).rstrip('\0')
+        wanted = self._normalise_resref(resref)
         wanted_ext = str(ext).upper()
         for entry in self._entries:
-            if entry.resref == wanted and entry.ext.upper() == wanted_ext:
+            if (self._normalise_resref(entry.resref) == wanted
+                    and entry.ext.upper() == wanted_ext):
                 return entry
         return None
 

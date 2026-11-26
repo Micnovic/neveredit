@@ -6,17 +6,36 @@ from neveredit.util import Preferences
 
 
 NWN_DIR_CANDIDATES = [
+    '/Applications/Neverwinter Nights Enhanced Edition',
     '/Applications/Neverwinter Nights',
     '/Applications/Neverwinter Nights.app/Contents/Resources',
     os.path.expanduser('~/Library/Application Support/Steam/steamapps/common/Neverwinter Nights'),
     os.path.expanduser('~/GOG Games/Neverwinter Nights'),
 ]
 
+NWN_KEYFILES = (
+    'chitin.key', 'patch.key', 'xp1.key', 'xp1patch.key',
+    'xp2.key', 'xp2patch.key', 'nwn_base.key', 'nwn_retail.key',
+)
+
+
+def find_nwn_key(path):
+    """Return a key file under *path*, including Enhanced Edition's data/."""
+    if not path:
+        return ''
+    for folder in (path, os.path.join(path, 'data')):
+        for name in NWN_KEYFILES:
+            candidate = os.path.join(folder, name)
+            if os.path.isfile(candidate):
+                return candidate
+    return ''
+
 
 def find_nwn_dir(explicit=None, candidates=None):
     """Return an NWN data directory, preferring explicit and configured paths.
 
-    A directory is considered valid when it contains ``chitin.key``. If none
+    A directory is considered valid when it contains a key file (classic
+    ``chitin.key`` or Enhanced Edition's ``nwn_base.key`` in ``data/``). If none
     of the candidates is valid, the first explicit/configured value is
     returned so callers can report a useful error message.
     """
@@ -34,6 +53,6 @@ def find_nwn_dir(explicit=None, candidates=None):
     paths.extend(candidates or NWN_DIR_CANDIDATES)
 
     for path in paths:
-        if path and os.path.isfile(os.path.join(path, 'chitin.key')):
+        if find_nwn_key(path):
             return path
     return paths[0] if paths else ''

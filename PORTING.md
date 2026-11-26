@@ -64,14 +64,18 @@ Features in this stage:
 - read-only 2D area maps for ARE/GIT resources: grid tiles coloured by tile ID,
   rotated tile textures when the matching `.set`/`.tga` data is available, and
   coloured markers for placed creatures, doors, placeables, waypoints,
-  encounters and triggers; clicking a tile or object opens a detail pane;
+  encounters and triggers; clicking a tile or object opens a detail pane with
+  strref-resolved object names;
 - read-only conversation trees for DLG resources, including NPC/PC nodes,
   link nodes and strref-resolved text; clicking a node expands a detail pane
   with its full, word-wrapped text;
 - read-only viewers for text scripts, 2DA grids, GFF trees, images and raw hex;
 - extract one or several selected resources, or all visible resources, to a
   chosen folder;
-- optional NWN data attachment for game/HAK/TLK resources via the NWN menu;
+- optional NWN data attachment for game/HAK/TLK resources via the NWN menu,
+  including Enhanced Edition layouts (key files in `data/`, TLK in `lang/`);
+  attaching data rebuilds the current viewer so tilesets, textures and strrefs
+  appear without reselecting a resource;
 - preferences for NWN directory, default extraction folder and recent modules.
 
 Slow work (opening, scanning, extracting, parsing) runs in a background worker

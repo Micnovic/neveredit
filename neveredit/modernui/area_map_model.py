@@ -12,6 +12,8 @@ from typing import Dict, List, Optional
 
 from neveredit.file.GFFFile import GFFFile
 
+from .strrefs import StrRefResolver
+
 
 TILE_SIZE = 10.0
 
@@ -80,10 +82,16 @@ class AreaMapModel:
 
 
 def _field(struct, label, default=None):
+    # getInterpretedEntry() turns CExoLocString tuples into objects the
+    # StrRefResolver can format; __getitem__ would expose the raw tuple.
     try:
-        return struct[label]
+        value = struct.getInterpretedEntry(label)
     except Exception:
-        return default
+        try:
+            value = struct[label]
+        except Exception:
+            return default
+    return default if value is None else value
 
 
 def _entries(struct, label):
@@ -110,9 +118,16 @@ def _as_float(value, default=0.0):
         return default
 
 
-def _text(value):
+def _text(value, resolver=None):
     if value is None:
         return ''
+    is_loc_string = hasattr(value, 'locStrings') or (
+        isinstance(value, tuple)
+        and len(value) == 2
+        and isinstance(value[1], (list, tuple))
+    )
+    if resolver is not None and is_loc_string:
+        return resolver.format_loc_string(value)
     if isinstance(value, (bytes, bytearray)):
         return bytes(value).decode('latin1', errors='replace')
     if hasattr(value, 'getString'):
@@ -185,28 +200,29 @@ def _position(struct):
     return _as_float(x), _as_float(y), _as_float(z)
 
 
-def _object_label(struct, kind, tag, template):
+def _object_label(struct, kind, tag, template, resolver):
+    def label_field(name):
+        return _text(_field(struct, name), resolver)
+
     if kind == 'creature':
         name = ' '.join(filter(None, (
-            _text(_field(struct, 'FirstName')),
-            _text(_field(struct, 'LastName')),
+            label_field('FirstName'), label_field('LastName'),
         )))
     else:
-        name = (_text(_field(struct, 'LocName'))
-                or _text(_field(struct, 'LocalizedName')))
-    return tag or name or template or kind
+        name = label_field('LocName') or label_field('LocalizedName')
+    return name or tag or template or kind
 
 
-def _map_objects(root, width, height):
+def _map_objects(root, width, height, resolver):
     objects = []
     for label, kind in OBJECT_LISTS:
         for struct in _entries(root, label):
             x, y, z = _position(struct)
-            tag = _text(_field(struct, 'Tag'))
-            template = _text(_field(struct, 'TemplateResRef'))
+            tag = _text(_field(struct, 'Tag'), resolver)
+            template = _text(_field(struct, 'TemplateResRef'), resolver)
             objects.append(MapObject(
                 kind=kind,
-                label=_object_label(struct, kind, tag, template),
+                label=_object_label(struct, kind, tag, template, resolver),
                 tag=tag,
                 template=template,
                 x=x,
@@ -233,13 +249,16 @@ def tileset_resref(gff):
     return _text(_field(gff.getRoot(), 'Tileset'))
 
 
-def build_area_map_model(gff, git=None, tileset=None, name='', resref=''):
+def build_area_map_model(
+        gff, git=None, tileset=None, name='', resref='', resolver=None):
     """Return a read-only :class:`AreaMapModel` for ARE GFF *gff*.
 
     *git* supplies placed instances; *tileset* is an optional parsed ``.set``
-    used to resolve tile image resrefs. Missing companions yield a still-usable
-    grid rather than an exception.
+    used to resolve tile image resrefs. *resolver* formats localized names of
+    placed objects. Missing companions yield a still-usable grid rather than an
+    exception.
     """
+    resolver = resolver or StrRefResolver()
     name = name or resref
     if not isinstance(gff, GFFFile) or gff.getRoot() is None:
         return AreaMapModel(name=name, resref=resref)
@@ -250,7 +269,8 @@ def build_area_map_model(gff, git=None, tileset=None, name='', resref=''):
     tileset_name = _text(_field(root, 'Tileset'))
 
     git_root = git.getRoot() if isinstance(git, GFFFile) else None
-    objects = _map_objects(git_root, width, height) if git_root is not None else []
+    objects = (_map_objects(git_root, width, height, resolver)
+               if git_root is not None else [])
 
     return AreaMapModel(
         name=name,

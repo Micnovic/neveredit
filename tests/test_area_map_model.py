@@ -2,6 +2,7 @@
 
 from neveredit.file.GFFFile import GFFFile, GFFStruct
 from neveredit.modernui.area_map_model import build_area_map_model
+from neveredit.modernui.strrefs import StrRefResolver
 
 
 def tile(tile_id, orientation=0, height=0):
@@ -34,7 +35,9 @@ def make_git(**lists):
     return gff
 
 
-def instance(x, y, tag, template, position_fields=True, **extra):
+def instance(
+        x, y, tag, template, position_fields=True,
+        loc_strings=None, **extra):
     struct = GFFStruct()
     prefix = 'Position' if position_fields else ''
     struct.add('X' + prefix, x, 'FLOAT')
@@ -44,6 +47,8 @@ def instance(x, y, tag, template, position_fields=True, **extra):
     struct.add('TemplateResRef', template, 'ResRef')
     for label, value in extra.items():
         struct.add(label, value, 'CExoString')
+    for label, value in (loc_strings or {}).items():
+        struct.add(label, value, 'CExoLocString')
     return struct
 
 
@@ -81,8 +86,9 @@ def test_git_objects_normalize_both_position_field_names():
     ]
     creature, door, placeable = model.objects
     assert (creature.label, creature.tile_x, creature.tile_y) == (
-        'NW_GOBLIN', 3, 1,
+        'Goblin Warrior', 3, 1,
     )
+    assert creature.tag == 'NW_GOBLIN'
     assert (door.tile_x, door.tile_y) == (3, 0)
     assert (placeable.tile_x, placeable.tile_y) == (1, 1)
     assert creature.z == 1.5
@@ -117,3 +123,46 @@ def test_invalid_input_returns_empty_model():
     assert model.is_empty
     assert model.tiles == []
     assert model.objects == []
+
+
+class StubTlk:
+    def getString(self, strref):
+        return 'Strref Name' if strref == 7 else None
+
+
+def test_object_labels_use_localized_names_before_tags():
+    are = make_are(1, 1, [tile(1)])
+    git = make_git(**{
+        'Creature List': [instance(
+            5.0, 5.0, 'NW_GOBLIN', 'nw_goblin',
+            loc_strings={
+                'FirstName': (12525, [(0, 'Mysterious')]),
+                'LastName': (-1, []),
+            },
+        )],
+        'Door List': [instance(
+            10.0, 10.0, 'DOOR_TAG', 'nw_door', position_fields=False,
+            loc_strings={'LocName': (8, [(0, 'Sealed Door')])},
+        )],
+    })
+
+    model = build_area_map_model(are, git)
+
+    assert model.objects[0].label == 'Mysterious'
+    assert model.objects[0].tag == 'NW_GOBLIN'
+    assert model.objects[1].label == 'Sealed Door'
+
+
+def test_object_labels_resolve_strrefs_through_resolver():
+    are = make_are(1, 1, [tile(1)])
+    git = make_git(**{
+        'Creature List': [instance(
+            5.0, 5.0, 'NW_GOBLIN', 'nw_goblin',
+            loc_strings={'FirstName': (7, []), 'LastName': (-1, [])},
+        )],
+    })
+    resolver = StrRefResolver(main_tlk=StubTlk())
+
+    model = build_area_map_model(are, git, resolver=resolver)
+
+    assert model.objects[0].label == 'Strref Name'
