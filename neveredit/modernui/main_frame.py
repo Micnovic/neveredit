@@ -39,6 +39,42 @@ def _format_size(size):
     return '{:.1f} MiB'.format(size / (1024.0 * 1024.0))
 
 
+class ResourceListCtrl(wx.ListCtrl):
+    """Virtual list that reads rows from entries instead of storing 113k rows."""
+
+    COLUMNS = (
+        ('Name', 210), ('Kind', 105), ('Type', 60),
+        ('Size', 80), ('Source', 80),
+    )
+
+    def __init__(self, parent):
+        super().__init__(parent, -1, style=wx.LC_REPORT | wx.LC_VIRTUAL)
+        for column, (title, width) in enumerate(self.COLUMNS):
+            self.InsertColumn(column, title, width=width)
+        self._entries = []
+
+    def SetEntries(self, entries):
+        self._entries = list(entries)
+        self.SetItemCount(len(self._entries))
+        self.Refresh()
+
+    def OnGetItemText(self, item, column):
+        if not 0 <= item < len(self._entries):
+            return ''
+        entry = self._entries[item]
+        if column == 0:
+            return entry.name
+        if column == 1:
+            return entry.kind.label
+        if column == 2:
+            return entry.ext
+        if column == 3:
+            return _format_size(entry.size)
+        if column == 4:
+            return entry.source
+        return ''
+
+
 class MainFrame(wx.Frame):
     def __init__(self, parent=None, title='NeverEdit — Resource Browser'):
         super().__init__(parent, -1, title, size=(1120, 760))
@@ -55,6 +91,9 @@ class MainFrame(wx.Frame):
         self._build_ui()
         self._install_logging()
         self.runner = BackgroundRunner(self)
+        # Filtering runs independently: typing in the search box must not
+        # cancel an in-flight module open, parse or extraction.
+        self.list_runner = BackgroundRunner(self, name='list')
         self.Bind(EVT_PROGRESS, self.on_progress)
         self.Bind(EVT_RESULT, self.on_result)
 
@@ -86,12 +125,9 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_SEARCHCTRL_SEARCH_BTN, self.on_search, self.search)
         self.Bind(wx.EVT_SEARCHCTRL_CANCEL_BTN, self.on_search_cancel, self.search)
 
-        self.resource_list = wx.ListCtrl(left, -1, style=wx.LC_REPORT)
-        self.resource_list.InsertColumn(0, 'Name', width=210)
-        self.resource_list.InsertColumn(1, 'Kind', width=105)
-        self.resource_list.InsertColumn(2, 'Type', width=60)
-        self.resource_list.InsertColumn(3, 'Size', width=80)
-        self.resource_list.InsertColumn(4, 'Source', width=80)
+        self.resource_list = ResourceListCtrl(left)
+        self._filter_timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self.on_filter_timer, self._filter_timer)
         self.resource_list.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_entry_selected)
         self.resource_list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self.on_entry_activated)
 
@@ -253,18 +289,36 @@ class MainFrame(wx.Frame):
         self._attach_game(nwn_dir)
         return True
 
-    def _populate_list(self):
-        self.resource_list.DeleteAllItems()
-        self._visible_entries = self.library.list_entries(
-            self.filter_text, source=self.source_filter,
-        )
-        for index, entry in enumerate(self._visible_entries):
-            row = self.resource_list.InsertItem(index, entry.name)
-            self.resource_list.SetItem(row, 1, entry.kind.label)
-            self.resource_list.SetItem(row, 2, entry.ext)
-            self.resource_list.SetItem(row, 3, _format_size(entry.size))
-            self.resource_list.SetItem(row, 4, entry.source)
+    def _request_filter(self, select_first=False):
+        """Filter resources on the list runner, never on the GUI thread."""
+        filter_text = self.filter_text
+        source = self.source_filter
+
+        def work(cancel):
+            entries = self.library.list_entries(filter_text, source=source)
+            return {
+                'kind': 'list',
+                'entries': entries,
+                'select_first': select_first,
+            }
+
+        self._set_status('Filtering resources...', 1)
+        self.list_runner.submit(work)
+
+    def _apply_list(self, entries, select_first=False):
+        self._visible_entries = list(entries)
+        self.resource_list.SetEntries(self._visible_entries)
         self._set_status('{} resources'.format(len(self._visible_entries)), 1)
+        if select_first and self._visible_entries:
+            self._select_entry_row(0)
+
+    def _populate_list(self):
+        self._request_filter()
+
+    def _schedule_filter(self, delay=150):
+        if self._filter_timer.IsRunning():
+            self._filter_timer.Stop()
+        self._filter_timer.Start(delay, oneShot=True)
 
     def _select_entry_row(self, row):
         if row < 0 or row >= len(self._visible_entries):
@@ -284,6 +338,8 @@ class MainFrame(wx.Frame):
     def _reload_current_entry(self):
         """Re-read the selected resource after game data has been attached."""
         entry = self.viewers.current_entry
+        if entry is None and self._visible_entries:
+            entry = self._visible_entries[0]
         if entry is None:
             return
 
@@ -342,9 +398,7 @@ class MainFrame(wx.Frame):
 
     def on_search(self, event):
         self.filter_text = self.search.GetValue()
-        self.prefs['LastResourceFilter'] = self.filter_text
-        self.prefs.save()
-        self._populate_list()
+        self._schedule_filter()
 
     def on_search_cancel(self, event):
         self.search.SetValue('')
@@ -354,9 +408,13 @@ class MainFrame(wx.Frame):
         index = self.source_choice.GetSelection()
         labels = [value for _, value in SOURCE_FILTERS]
         self.source_filter = labels[index] if 0 <= index < len(labels) else ''
+        self._schedule_filter()
+
+    def on_filter_timer(self, event):
+        self.prefs['LastResourceFilter'] = self.filter_text
         self.prefs['LastSourceFilter'] = self.source_filter
         self.prefs.save()
-        self._populate_list()
+        self._request_filter()
 
     def on_entry_selected(self, event):
         self._select_entry_row(event.GetIndex())
@@ -440,15 +498,25 @@ class MainFrame(wx.Frame):
 
     def on_result(self, event):
         payload = event.data or {}
+        is_list = payload.get('runner') == 'list'
+        runner = self.list_runner if is_list else self.runner
         generation = payload.get('generation')
-        if generation is not None and generation != self.runner.generation:
+        if generation is not None and generation != runner.generation:
             return
         if not payload.get('ok'):
-            self._set_status(payload.get('error', 'Unknown error'))
-            self.viewers.clear()
+            if is_list:
+                self._set_status(payload.get('error', 'Unknown error'), 1)
+            else:
+                self._set_status(payload.get('error', 'Unknown error'))
+                self.viewers.clear()
             return
 
         result = payload.get('result') or {}
+        if is_list:
+            self._apply_list(
+                result.get('entries') or [], bool(result.get('select_first')),
+            )
+            return
         kind = result.get('kind')
 
         if kind == 'open':
@@ -462,14 +530,13 @@ class MainFrame(wx.Frame):
             self._rebuild_recent_menu()
             self._update_title(path)
             self.viewers.set_strrefs(self.library.strrefs)
-            self._populate_list()
             self._set_status(
                 'Opened {} ({} resources)'.format(os.path.basename(path), result['count']),
             )
-            if self._visible_entries:
-                self._select_entry_row(0)
-            # Parse is queued above so the map can appear immediately with
-            # base colours; attaching game data then rebuilds it with textures.
+            # The first row is selected when filtering finishes, so an
+            # async list does not try to parse from an empty model.
+            self._request_filter(select_first=True)
+            # Attaching game data then rebuilds the viewer with textures.
             if self.library.manager is None:
                 self._auto_attach_game()
 
@@ -504,6 +571,7 @@ class MainFrame(wx.Frame):
             return
         self._closing = True
         self.runner.shutdown()
+        self.list_runner.shutdown()
         self.library.close()
         if self._log_handler is not None:
             for name in LOG_LOGGERS:

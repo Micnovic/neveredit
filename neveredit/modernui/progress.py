@@ -20,8 +20,11 @@ class BackgroundRunner:
     result cannot replace the outcome of a newer task.
     """
 
-    def __init__(self, handler):
+    def __init__(self, handler, name='main'):
         self.handler = handler
+        # The name travels with events so one handler can serve several
+        # independent runners (e.g. module work and resource-list filtering).
+        self.name = name
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.cancel_event = threading.Event()
         self.generation = 0
@@ -54,12 +57,14 @@ class BackgroundRunner:
                         'ok': False,
                         'error': '{}: {}'.format(type(exc).__name__, exc),
                         'generation': generation,
+                        'runner': self.name,
                     }))
             else:
                 self._post(ResultEvent(data={
                     'ok': True,
                     'result': result,
                     'generation': generation,
+                    'runner': self.name,
                 }))
 
         self._future = self.executor.submit(worker)
@@ -75,6 +80,7 @@ class BackgroundRunner:
             'total': total,
             'message': message,
             'generation': generation,
+            'runner': self.name,
         }))
 
     def shutdown(self, timeout=2.0):
