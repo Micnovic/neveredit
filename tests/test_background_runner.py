@@ -23,3 +23,7 @@ def test_default_runner_tags_results():
 
 def test_named_runner_tags_results():
     assert _run_and_capture('list')['runner'] == 'list'
+
+
+def test_game_runner_tags_results():
+    assert _run_and_capture('game')['runner'] == 'game'

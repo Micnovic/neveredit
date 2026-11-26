@@ -94,6 +94,9 @@ class MainFrame(wx.Frame):
         # Filtering runs independently: typing in the search box must not
         # cancel an in-flight module open, parse or extraction.
         self.list_runner = BackgroundRunner(self, name='list')
+        # Game data must not be cancelled by a parse submitted for the first
+        # row: that left the library loaded but the viewer showing no textures.
+        self.game_runner = BackgroundRunner(self, name='game')
         self.Bind(EVT_PROGRESS, self.on_progress)
         self.Bind(EVT_RESULT, self.on_result)
 
@@ -275,7 +278,7 @@ class MainFrame(wx.Frame):
             entries = self.library.attach_game(nwn_dir)
             return {'kind': 'game', 'count': len(entries)}
 
-        self.runner.submit(work)
+        self.game_runner.submit(work)
 
     def _auto_attach_game(self):
         """Load the configured install so maps get textures and strrefs."""
@@ -334,6 +337,22 @@ class MainFrame(wx.Frame):
             return {'kind': 'parse', 'entry': entry, 'parsed': parsed}
 
         self.runner.submit(work)
+
+    def _on_game_ready(self, result):
+        """Refresh dependent views once the install is really attached."""
+        if self.library.manager is None:
+            self._set_status(
+                'NWN data not available; showing base tile colours',
+            )
+            return
+        self.viewers.set_strrefs(self.library.strrefs)
+        self._populate_list()
+        self._set_status(
+            'NWN data attached ({} resources)'.format(result.get('count', 0)),
+        )
+        # The map for the first row may have been built before textures were
+        # available, so re-read the current resource with the attached data.
+        self._reload_current_entry()
 
     def _reload_current_entry(self):
         """Re-read the selected resource after game data has been attached."""
@@ -498,24 +517,33 @@ class MainFrame(wx.Frame):
 
     def on_result(self, event):
         payload = event.data or {}
-        is_list = payload.get('runner') == 'list'
-        runner = self.list_runner if is_list else self.runner
+        runner_name = payload.get('runner') or 'main'
+        runner = {
+            'main': self.runner,
+            'list': self.list_runner,
+            'game': self.game_runner,
+        }.get(runner_name, self.runner)
         generation = payload.get('generation')
         if generation is not None and generation != runner.generation:
             return
         if not payload.get('ok'):
-            if is_list:
+            if runner_name == 'list':
                 self._set_status(payload.get('error', 'Unknown error'), 1)
+            elif runner_name == 'game':
+                self._set_status(payload.get('error', 'Unknown error'))
             else:
                 self._set_status(payload.get('error', 'Unknown error'))
                 self.viewers.clear()
             return
 
         result = payload.get('result') or {}
-        if is_list:
+        if runner_name == 'list':
             self._apply_list(
                 result.get('entries') or [], bool(result.get('select_first')),
             )
+            return
+        if runner_name == 'game':
+            self._on_game_ready(result)
             return
         kind = result.get('kind')
 
@@ -545,14 +573,6 @@ class MainFrame(wx.Frame):
             self.viewers.show_entry(result['entry'], result['parsed'])
             self._set_status('Viewing ' + result['entry'].name)
 
-        elif kind == 'game':
-            self.viewers.set_strrefs(self.library.strrefs)
-            self._populate_list()
-            self._set_status('NWN data attached ({} resources)'.format(result['count']))
-            # Tilesets, textures and strrefs may have become available only
-            # now, so rebuild semantic viewers that were made without them.
-            self._reload_current_entry()
-
         elif kind == 'extract':
             count = len(result['paths'])
             self.progress.SetValue(100)
@@ -572,6 +592,7 @@ class MainFrame(wx.Frame):
         self._closing = True
         self.runner.shutdown()
         self.list_runner.shutdown()
+        self.game_runner.shutdown()
         self.library.close()
         if self._log_handler is not None:
             for name in LOG_LOGGERS:

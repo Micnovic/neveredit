@@ -84,10 +84,15 @@ Features in this stage:
   map keeps its base tile colours;
 - preferences for NWN directory, default extraction folder and recent modules.
 
-Slow work (opening, scanning, extracting, parsing) runs in a background worker
-and reports back to the GUI thread with events, so the window stays responsive.
-Results are generation-tagged, so a cancelled task cannot overwrite a newer
-one; closing the window waits briefly for the worker to stop.
+Slow work (opening, scanning, extracting, parsing) runs in independent
+background runners and reports back to the GUI thread with events, so the
+window stays responsive. Results are generation-tagged and routed by runner
+name, so a cancelled task cannot overwrite a newer one. Game data has its own
+runner: a parse started for the first auto-selected row cannot cancel it, and
+the current viewer is rebuilt only after the install is actually attached.
+The resource list is virtual and filtered off-thread, so switching to Game/All
+with 113k resources does not block the UI. Closing the window waits briefly
+for the workers to stop.
 
 ## Compatibility shims
 
