@@ -95,12 +95,13 @@ def test_git_objects_normalize_both_position_field_names():
 
 
 def test_tileset_images_are_resolved_by_tile_id():
-    tileset = {'TILE5': {'Imagemap2D': 'TTR01_5'}}
+    tileset = {'TILE5': {'Imagemap2D': 'TTR01_5', 'model': 'TTR01_5'}}
     gff = make_are(1, 1, [tile(5)])
 
     model = build_area_map_model(gff, tileset=tileset)
 
     assert model.tiles[0].image_resref == 'ttr01_5'
+    assert model.tiles[0].model_resref == 'ttr01_5'
     assert model.tiles[0].has_image
 
 

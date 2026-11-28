@@ -1,0 +1,315 @@
+"""wx-free read-only 3D scene model for an ARE/GIT area.
+
+The 2D :class:`~neveredit.modernui.area_map_model.AreaMapModel` already reads
+the grid, tile metadata and placed instances. This module turns that inert data
+into geometry and camera state without importing wx or OpenGL, so it can be
+tested headlessly and reused by a future renderer or editor.
+"""
+
+import math
+from dataclasses import dataclass, field
+from typing import List, Optional, Tuple
+
+from .area_map_model import TILE_SIZE, AreaMapModel
+
+TILE_HEIGHT_STEP = 5.0
+DEFAULT_FOV = 45.0
+MIN_PITCH = 5.0
+MAX_PITCH = 85.0
+
+TILE_COLOURS = (
+    (48, 52, 60), (58, 70, 62), (72, 62, 52), (52, 66, 76),
+    (66, 54, 70), (74, 70, 48), (44, 62, 68), (62, 60, 72),
+)
+OBJECT_COLOURS = {
+    'creature': (224, 92, 92),
+    'door': (240, 184, 72),
+    'placeable': (112, 184, 240),
+    'waypoint': (150, 226, 150),
+    'encounter': (188, 132, 224),
+    'trigger': (240, 132, 192),
+    'item': (200, 200, 212),
+}
+DEFAULT_OBJECT_COLOUR = (180, 180, 190)
+
+_BASE_UVS = ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))
+
+
+def _normalised(rgb):
+    return tuple(component / 255.0 for component in rgb)
+
+
+def tile_colour(tile_id):
+    """Return a deterministic base colour for *tile_id* in GL RGB floats."""
+    if tile_id < 0:
+        return _normalised((30, 30, 34))
+    base = TILE_COLOURS[tile_id % len(TILE_COLOURS)]
+    shade = (tile_id // len(TILE_COLOURS)) % 3
+    return _normalised(tuple(
+        min(255, component + shade * 8) for component in base
+    ))
+
+
+def object_colour(kind):
+    """Return the marker colour for an object kind in GL RGB floats."""
+    return _normalised(OBJECT_COLOURS.get(kind, DEFAULT_OBJECT_COLOUR))
+
+
+def uv_corners(orientation):
+    """Return texture coordinates matching ``Tile_Orientation``."""
+    corners = list(_BASE_UVS)
+    for _ in range(orientation % 4):
+        corners = [corners[-1]] + corners[:-1]
+    return tuple(corners)
+
+
+def _clamp(value, minimum, maximum):
+    return max(minimum, min(maximum, value))
+
+
+@dataclass(frozen=True)
+class SceneTile:
+    """One renderable tile quad in world coordinates."""
+
+    x: int
+    y: int
+    tile_id: int
+    orientation: int
+    z: float
+    image_resref: Optional[str]
+    model_resref: Optional[str]
+    colour: Tuple[float, float, float]
+
+    @property
+    def centre(self):
+        return (
+            (self.x + 0.5) * TILE_SIZE,
+            (self.y + 0.5) * TILE_SIZE,
+            self.z,
+        )
+
+    @property
+    def corners(self):
+        x0 = self.x * TILE_SIZE
+        y0 = self.y * TILE_SIZE
+        x1 = x0 + TILE_SIZE
+        y1 = y0 + TILE_SIZE
+        return ((x0, y0, self.z), (x1, y0, self.z),
+                (x1, y1, self.z), (x0, y1, self.z))
+
+    @property
+    def base_corners(self):
+        return tuple((x, y, 0.0) for x, y, _ in self.corners)
+
+    @property
+    def textured_corners(self):
+        return tuple(zip(self.corners, uv_corners(self.orientation)))
+
+    @property
+    def wall_quads(self):
+        """Four side quads from the base plane up to the tile height."""
+        top = self.corners
+        bottom = self.base_corners
+        return tuple(
+            (bottom[i], bottom[(i + 1) % 4], top[(i + 1) % 4], top[i])
+            for i in range(4)
+        )
+
+
+@dataclass(frozen=True)
+class SceneObject:
+    """A placed instance expressed as a marker in world coordinates."""
+
+    kind: str
+    label: str
+    tag: str
+    template: str
+    x: float
+    y: float
+    z: float
+    bearing: float
+    tile_x: int
+    tile_y: int
+    colour: Tuple[float, float, float]
+
+    @property
+    def position(self):
+        return (self.x, self.y, self.z)
+
+
+@dataclass
+class AreaSceneModel:
+    """Renderable geometry derived from an area map model."""
+
+    name: str
+    resref: str = ''
+    width: int = 0
+    height: int = 0
+    tileset: str = ''
+    tiles: List[SceneTile] = field(default_factory=list)
+    objects: List[SceneObject] = field(default_factory=list)
+
+    @property
+    def is_empty(self):
+        return self.width <= 0 or self.height <= 0
+
+    @property
+    def bounds(self):
+        return (
+            0.0, 0.0,
+            max(0, self.width) * TILE_SIZE,
+            max(0, self.height) * TILE_SIZE,
+        )
+
+    @property
+    def max_height(self):
+        return max((tile.z for tile in self.tiles), default=0.0)
+
+    def tile_at(self, x, y):
+        """Return the tile containing world coordinates *x*, *y*."""
+        if self.is_empty:
+            return None
+        tile_x = int(math.floor(float(x) / TILE_SIZE))
+        tile_y = int(math.floor(float(y) / TILE_SIZE))
+        if not (0 <= tile_x < self.width and 0 <= tile_y < self.height):
+            return None
+        index = tile_y * self.width + tile_x
+        return self.tiles[index] if index < len(self.tiles) else None
+
+
+def build_area_scene_model(area):
+    """Build an :class:`AreaSceneModel` from an ``AreaMapModel``-like object."""
+    if area is None:
+        return AreaSceneModel(name='')
+
+    width = max(0, int(getattr(area, 'width', 0) or 0))
+    height = max(0, int(getattr(area, 'height', 0) or 0))
+    tiles = []
+    if width and height:
+        for index, cell in enumerate(getattr(area, 'tiles', [])[:width * height]):
+            tiles.append(SceneTile(
+                x=index % width,
+                y=index // width,
+                tile_id=int(getattr(cell, 'tile_id', -1)),
+                orientation=int(getattr(cell, 'orientation', 0)) % 4,
+                z=float(getattr(cell, 'height', 0)) * TILE_HEIGHT_STEP,
+                image_resref=getattr(cell, 'image_resref', None),
+                model_resref=getattr(cell, 'model_resref', None),
+                colour=tile_colour(getattr(cell, 'tile_id', -1)),
+            ))
+
+    objects = []
+    for obj in getattr(area, 'objects', []):
+        objects.append(SceneObject(
+            kind=str(getattr(obj, 'kind', '')),
+            label=str(getattr(obj, 'label', '')),
+            tag=str(getattr(obj, 'tag', '')),
+            template=str(getattr(obj, 'template', '')),
+            x=float(getattr(obj, 'x', 0.0)),
+            y=float(getattr(obj, 'y', 0.0)),
+            z=float(getattr(obj, 'z', 0.0)),
+            bearing=float(getattr(obj, 'bearing', 0.0)),
+            tile_x=int(getattr(obj, 'tile_x', 0)),
+            tile_y=int(getattr(obj, 'tile_y', 0)),
+            colour=object_colour(getattr(obj, 'kind', '')),
+        ))
+
+    return AreaSceneModel(
+        name=str(getattr(area, 'name', '') or ''),
+        resref=str(getattr(area, 'resref', '') or ''),
+        width=width,
+        height=height,
+        tileset=str(getattr(area, 'tileset', '') or ''),
+        tiles=tiles,
+        objects=objects,
+    )
+
+
+@dataclass
+class SceneCamera:
+    """Orbit camera state, independent of wx and OpenGL."""
+
+    target_x: float = 0.0
+    target_y: float = 0.0
+    target_z: float = 0.0
+    yaw: float = -45.0
+    pitch: float = 55.0
+    distance: float = 400.0
+    fit_distance: float = 400.0
+    min_distance: float = 10.0
+    max_distance: float = 4000.0
+    bounds: Tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+
+    @classmethod
+    def for_model(cls, model, fov=DEFAULT_FOV, yaw=-45.0, pitch=55.0):
+        """Return a camera fitted to *model* with sane zoom limits."""
+        extent = max(getattr(model, 'width', 0), getattr(model, 'height', 0))
+        extent = max(1, int(extent)) * TILE_SIZE
+        fit = (extent * 0.5) / math.tan(math.radians(fov * 0.5)) * 1.25
+        camera = cls(
+            yaw=float(yaw),
+            pitch=_clamp(float(pitch), MIN_PITCH, MAX_PITCH),
+            distance=fit,
+            fit_distance=fit,
+            min_distance=max(TILE_SIZE, fit * 0.1),
+            max_distance=max(fit * 4.0, TILE_SIZE * 10.0),
+            bounds=getattr(model, 'bounds', (0.0, 0.0, 0.0, 0.0)),
+        )
+        camera.fit()
+        return camera
+
+    def fit(self):
+        """Reset target and distance to the whole map."""
+        min_x, min_y, max_x, max_y = self.bounds
+        self.target_x = (min_x + max_x) * 0.5
+        self.target_y = (min_y + max_y) * 0.5
+        self.target_z = 0.0
+        self.distance = self.fit_distance
+
+    def orbit(self, dx, dy):
+        """Rotate by *dx*/*dy* degrees and clamp the elevation."""
+        self.yaw = (self.yaw + float(dx)) % 360.0
+        self.pitch = _clamp(self.pitch + float(dy), MIN_PITCH, MAX_PITCH)
+
+    def pan(self, dx, dy):
+        """Move the target by *dx*/*dy* world units along screen axes."""
+        yaw = math.radians(self.yaw)
+        pitch = math.radians(self.pitch)
+        right = (-math.sin(yaw), math.cos(yaw), 0.0)
+        up = (
+            -math.cos(yaw) * math.sin(pitch),
+            -math.sin(yaw) * math.sin(pitch),
+            math.cos(pitch),
+        )
+        self.target_x += float(dx) * right[0] + float(dy) * up[0]
+        self.target_y += float(dx) * right[1] + float(dy) * up[1]
+        self.target_z = max(0.0, self.target_z + float(dy) * up[2])
+        self._clamp_target()
+
+    def zoom(self, factor):
+        """Multiply distance by *factor*; values below 1 zoom in."""
+        self.distance = _clamp(
+            self.distance * float(factor), self.min_distance, self.max_distance,
+        )
+
+    def eye(self):
+        """Return the camera position for a Z-up world."""
+        pitch = math.radians(self.pitch)
+        yaw = math.radians(self.yaw)
+        horizontal = math.cos(pitch) * self.distance
+        return (
+            self.target_x + math.cos(yaw) * horizontal,
+            self.target_y + math.sin(yaw) * horizontal,
+            self.target_z + math.sin(pitch) * self.distance,
+        )
+
+    @staticmethod
+    def up():
+        return (0.0, 0.0, 1.0)
+
+    def _clamp_target(self):
+        min_x, min_y, max_x, max_y = self.bounds
+        if max_x > min_x:
+            self.target_x = _clamp(self.target_x, min_x, max_x)
+        if max_y > min_y:
+            self.target_y = _clamp(self.target_y, min_y, max_y)

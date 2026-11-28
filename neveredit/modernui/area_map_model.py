@@ -36,6 +36,7 @@ class TileCell:
     orientation: int = 0
     height: int = 0
     image_resref: Optional[str] = None
+    model_resref: Optional[str] = None
 
     @property
     def has_image(self):
@@ -170,9 +171,22 @@ def _tile_images(tileset, tile_structs):
     return result
 
 
+def _tile_models(tileset, tile_structs):
+    result: Dict[int, str] = {}
+    for struct in tile_structs:
+        tile_id = _as_int(_field(struct, 'Tile_ID'), -1)
+        if tile_id < 0 or tile_id in result:
+            continue
+        model = _tileset_option(tileset, 'TILE{}'.format(tile_id), 'model')
+        if model:
+            result[tile_id] = str(model).strip().lower()
+    return result
+
+
 def _tile_cells(root, width, height, tileset):
     structs = _entries(root, 'Tile_List')
     images = _tile_images(tileset, structs)
+    models = _tile_models(tileset, structs)
     cells = []
     for struct in structs[:width * height]:
         tile_id = _as_int(_field(struct, 'Tile_ID'), -1)
@@ -181,6 +195,7 @@ def _tile_cells(root, width, height, tileset):
             orientation=_as_int(_field(struct, 'Tile_Orientation'), 0) % 4,
             height=_as_int(_field(struct, 'Tile_Height'), 0),
             image_resref=images.get(tile_id),
+            model_resref=models.get(tile_id),
         ))
     while len(cells) < width * height:
         cells.append(TileCell())

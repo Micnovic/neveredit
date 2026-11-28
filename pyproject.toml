@@ -10,7 +10,7 @@ requires-python = ">=3.9"
 dependencies = ["numpy", "Pillow"]
 
 [project.optional-dependencies]
-gui = ["wxPython>=4.2.3"]
+gui = ["wxPython>=4.2.3", "PyOpenGL>=3.1.7"]
 build = ["pyinstaller>=6.0"]
 
 [project.scripts]
