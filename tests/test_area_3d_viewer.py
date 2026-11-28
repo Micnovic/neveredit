@@ -1,0 +1,122 @@
+"""Headless smoke tests for the read-only 3D area viewer."""
+
+import pytest
+
+import wx
+
+from neveredit.modernui.area_map_model import AreaMapModel, TileCell
+from neveredit.modernui.viewer_3d import Area3DViewer
+
+
+def _model():
+    return AreaMapModel(
+        name='demo',
+        width=4,
+        height=4,
+        tiles=[TileCell(index % 8) for index in range(16)],
+    )
+
+
+def _viewer():
+    app = wx.App(False)
+    frame = wx.Frame(None, size=(240, 200))
+    try:
+        viewer = Area3DViewer(frame, _model())
+    except Exception as exc:
+        frame.Destroy()
+        pytest.skip('3D viewer is unavailable: {}'.format(exc))
+    frame.Layout()
+    frame.Show()
+    wx.Yield()
+    if not viewer._ensure_context():
+        frame.Destroy()
+        pytest.skip('GL context is unavailable')
+    return app, frame, viewer
+
+
+def test_3d_viewer_fits_camera_and_controls_textures():
+    app, frame, viewer = _viewer()
+    try:
+        assert viewer.camera.yaw == -45.0
+        assert viewer.camera.pitch == 55.0
+        assert viewer.camera.distance == viewer.camera.fit_distance
+        assert viewer.texture_button.GetValue() is True
+        assert viewer._textures_enabled is True
+
+        viewer.texture_button.SetValue(False)
+        viewer.on_textures(wx.CommandEvent(wx.wxEVT_TOGGLEBUTTON))
+        assert viewer._textures_enabled is False
+    finally:
+        frame.Destroy()
+
+
+def test_3d_viewer_orbits_pans_and_zooms():
+    app, frame, viewer = _viewer()
+    try:
+        before_yaw = viewer.camera.yaw
+        before_target = (viewer.camera.target_x, viewer.camera.target_y)
+        before_distance = viewer.camera.distance
+
+        down = wx.MouseEvent(wx.wxEVT_LEFT_DOWN)
+        down.SetPosition(wx.Point(120, 100))
+        viewer.on_left_down(down)
+        motion = wx.MouseEvent(wx.wxEVT_MOTION)
+        motion.SetPosition(wx.Point(170, 130))
+        motion.SetLeftDown(True)
+        viewer.on_motion(motion)
+        up = wx.MouseEvent(wx.wxEVT_LEFT_UP)
+        up.SetPosition(wx.Point(170, 130))
+        viewer.on_left_up(up)
+
+        mdown = wx.MouseEvent(wx.wxEVT_MIDDLE_DOWN)
+        mdown.SetPosition(wx.Point(120, 100))
+        viewer.on_pan_start(mdown)
+        mmotion = wx.MouseEvent(wx.wxEVT_MOTION)
+        mmotion.SetPosition(wx.Point(150, 120))
+        mmotion.SetMiddleDown(True)
+        viewer.on_motion(mmotion)
+        mup = wx.MouseEvent(wx.wxEVT_MIDDLE_UP)
+        viewer.on_pan_end(mup)
+
+        wheel = wx.MouseEvent(wx.wxEVT_MOUSEWHEEL)
+        wheel.SetWheelRotation(120)
+        viewer.on_wheel(wheel)
+
+        assert viewer.camera.yaw != before_yaw
+        assert (viewer.camera.target_x, viewer.camera.target_y) != before_target
+        assert viewer.camera.distance < before_distance
+    finally:
+        frame.Destroy()
+
+
+def test_3d_viewer_reset_and_top_views():
+    app, frame, viewer = _viewer()
+    try:
+        viewer.camera.zoom(0.5)
+        viewer.camera.orbit(30.0, 10.0)
+
+        viewer.on_reset(wx.CommandEvent(wx.wxEVT_BUTTON))
+        assert viewer.camera.distance == viewer.camera.fit_distance
+
+        viewer.on_top(wx.CommandEvent(wx.wxEVT_BUTTON))
+        assert viewer.camera.yaw == 0.0
+        assert viewer.camera.pitch == 85.0
+    finally:
+        frame.Destroy()
+
+
+def test_3d_viewer_click_shows_tile_detail():
+    app, frame, viewer = _viewer()
+    try:
+        width, height = viewer.canvas.GetClientSize()
+        down = wx.MouseEvent(wx.wxEVT_LEFT_DOWN)
+        down.SetPosition(wx.Point(width // 2, height // 2))
+        viewer.on_left_down(down)
+        up = wx.MouseEvent(wx.wxEVT_LEFT_UP)
+        up.SetPosition(wx.Point(width // 2, height // 2))
+        viewer.on_left_up(up)
+
+        assert viewer.detail.IsShown()
+        assert viewer.detail.GetValue().startswith('Tile (')
+    finally:
+        frame.Destroy()

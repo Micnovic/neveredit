@@ -91,11 +91,11 @@ class GLRenderer:
     def resize(self, width, height):
         glViewport(0, 0, max(1, int(width)), max(1, int(height)))
 
-    def render(self, scene, camera, width, height):
+    def render(self, scene, camera, width, height, textures=True):
         """Draw *scene* from *camera* into the current GL context."""
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         self._setup_camera(camera, width, height)
-        self._draw_tiles(scene)
+        self._draw_tiles(scene, textures=textures)
         self._draw_walls(scene)
         self._draw_objects(scene)
 
@@ -206,7 +206,7 @@ class GLRenderer:
         self._textures[resref] = texture
         return texture
 
-    def _draw_tiles(self, scene, picking=False):
+    def _draw_tiles(self, scene, picking=False, textures=True):
         groups = {}
         for index, tile in enumerate(scene.tiles):
             key = tile.image_resref or ('colour', tile.colour)
@@ -214,7 +214,7 @@ class GLRenderer:
 
         for key, items in groups.items():
             texture = 0
-            if not picking and isinstance(key, str) and key:
+            if textures and not picking and isinstance(key, str) and key:
                 texture = self._texture(key)
             if texture:
                 glEnable(GL_TEXTURE_2D)

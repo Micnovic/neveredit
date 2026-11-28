@@ -147,11 +147,15 @@ def _make_message(parent, title, message, order=10):
 
 
 def _make_area_3d(parent, model, resources=None):
-    """Reserve the 3D tab before the 2D map until the GL viewer is ready."""
-    return _make_message(
-        parent, '3D', '3D area view is not available in this build yet.',
-        order=10,
-    )
+    """Open the read-only 3D map before the 2D map."""
+    try:
+        from .viewer_3d import create_area_3d_viewer
+    except Exception as exc:
+        return _make_message(
+            parent, '3D', '3D view is unavailable in this build: {}'.format(exc),
+            order=10,
+        )
+    return ViewerPage('3D', create_area_3d_viewer(parent, model, resources), order=10)
 
 
 def _make_area(parent, model, resources=None):
