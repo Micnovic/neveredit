@@ -6,9 +6,63 @@ This is an import of an old sourceforge project. Neveredit is an editor for Biow
 
 It also includes all the low level libraries and a command line tool to read and write the binary format files that the game uses.
 
-I have no idea whether you can still get the actual editor to run, but I wanted to make the code more easily available. I suspect it wouldn't
-be hard to get the libraries and command line tool to run.
-
 Note that this used an external open source Neverwinter Nights script compiler written in C - not included here.
 
 ![image](https://user-images.githubusercontent.com/9730025/150209168-d003adc6-a10b-47c4-8bb3-4c579e344e96.png)
+
+## Current status of the wxPython port
+
+### What has been done
+
+**Backend and infrastructure**
+
+- The NeverEdit core has been ported to Python 3: file formats, CLI and the OpenGL vector math.
+- A modern wxPython Phoenix browser: resource list, search, source filter, drag & drop, extraction, log, preferences and background tasks.
+- Resources are classified with a wx-free `ResourceKind` and dispatched through `ViewerRegistry` using `viewer_hint`. String references are resolved by a separate wx-free `StrRefResolver`.
+- Both classic and Enhanced Edition installations are supported: keys in `data/`, TLK files in `lang/`, automatic attachment when a module is opened, and `/Applications/Neverwinter Nights Enhanced Edition` as the default macOS path.
+- Builds are produced with PyInstaller as `dist/NeverEdit.app`.
+
+**Viewers**
+
+- Read-only semantic property pages for GFF resources, grouped by section, plus the GFF tree and a hex dump at the end.
+- DLG: conversation tree with NPC/PC/link nodes and a word-wrapped detail pane.
+- ARE/GIT: 2D area map with tiles, textures from SET/TGA, tile rotation, markers for placed objects, a detail pane, 1–16x zoom, scrollbars and middle-button panning.
+- 2DA grid; TLK string list (currently the first 1000 entries only); text view for NSS, TXT, INI, TXI, MDL, SET and PLT; images; hex fallback.
+- All-black TGA textures fall back to the base tile colour.
+
+**Reliability and performance**
+
+- Virtual list (`LC_VIRTUAL`): 113k+ entries are not inserted row by row.
+- Three independent runners (`main`, `list`, `game`) plus a debounced search; stale results are discarded using a generation counter.
+- Game attachment is no longer cancelled by parsing the first row; viewers are rebuilt only after the resource manager is actually installed.
+- Map position is preserved when clicking a tile/object or opening the detail pane.
+
+
+### Current resource type coverage
+
+| Group | Extensions | Status |
+| --- | --- | --- |
+| GFF objects | IFO, BIC, UTC, UTI, UTD, UTP, UTW, UTT, UTS, UTE, UTM, FAC, JRL, GUI, ITP, PTM, PTT, GFF, GIC | Properties + GFF tree |
+| Maps | ARE, GIT | Map + properties + GFF |
+| Dialogs | DLG | Conversation + properties |
+| Tables | 2DA | Grid |
+| Images | BMP, TGA, DDS, PNG, JPG, JPEG | Image |
+| Text | NSS, TXT, INI, TXI, SET, PLT, MDL | Text viewer |
+| Strings | TLK | String list, first 1000 entries only |
+| Hex only | WAV, BMU, MP3, NCS, WOK, DWK, PWK, SSF, DFT, LTR, NDB, INVALID, unknown | Hex fallback |
+
+Every resource can be opened technically, but the last group has no semantic viewer yet.
+
+### Remaining work
+
+Priority order:
+
+1. **Audio (`WAV`, `BMU`, `MP3`)** — a wx-free model with metadata/samples plus `wx.media.MediaCtrl`, play/stop buttons and duration; use `wave` for WAV and a media backend/conversion for MP3/BMU.
+2. **SSF sound sets** — `SoundSetFile` already exists; show a table of sound variants with strref labels instead of hex.
+3. **SET tilesets** — a visual grid of all tiles with IDs and TGA names instead of plain text; this fits well with the area map.
+4. **TLK** — a full virtualized table with search and pagination, without the 1000-entry limit; show both `dialog.tlk` and custom module TLK files.
+5. **Walkmeshes (`WOK`, `DWK`, `PWK`)** — parse into a wx-free model and overlay a 2D triangle/edge view on the area map; 3D later.
+6. **MDL/MDX** — instead of plain text: a node/mesh/animation tree via `MDLFile`, then a 3D viewport if needed.
+7. **NCS/NSS** — an NCS bytecode disassembler and NWScript syntax highlighting for NSS.
+8. **Small gaps** — classify `DFT`, `LTR` and `NDB` as `TEXT`; show `ITP`/`PTM`/`PTT` palettes and `GIC` as tables/grids.
+9. **Archives (`KEY`/`BIF`/`ERF`)** — an inspector for installed data and module contents.
