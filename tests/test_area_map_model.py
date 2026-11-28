@@ -1,7 +1,11 @@
 """Tests for the wx-free 2D area map model."""
 
 from neveredit.file.GFFFile import GFFFile, GFFStruct
-from neveredit.modernui.area_map_model import build_area_map_model
+from neveredit.modernui.area_map_model import (
+    build_area_map_model,
+    object_detail,
+    tile_detail,
+)
 from neveredit.modernui.strrefs import StrRefResolver
 
 
@@ -103,6 +107,34 @@ def test_tileset_images_are_resolved_by_tile_id():
     assert model.tiles[0].image_resref == 'ttr01_5'
     assert model.tiles[0].model_resref == 'ttr01_5'
     assert model.tiles[0].has_image
+
+
+def test_detail_helpers_format_tiles_and_objects():
+    tileset = {'TILE5': {'Imagemap2D': 'TTR01_5', 'model': 'TTR01_5'}}
+    are = make_are(1, 1, [tile(5, 1, 2)])
+    git = make_git(**{
+        'Creature List': [instance(
+            35.0, 14.5, 'NW_GOBLIN', 'nw_goblin',
+            FirstName='Goblin', LastName='Warrior',
+        )],
+    })
+
+    model = build_area_map_model(are, git, tileset)
+
+    tile_text = tile_detail(model, 0, 0)
+    assert 'Tile (0, 0)' in tile_text
+    assert 'Tile ID: 5' in tile_text
+    assert 'Orientation: 1' in tile_text
+    assert 'Height: 2' in tile_text
+    assert 'Image: ttr01_5' in tile_text
+    assert 'Model: ttr01_5' in tile_text
+
+    object_text = object_detail(model.objects[0])
+    assert 'Creature: Goblin Warrior' in object_text
+    assert 'Tag: NW_GOBLIN' in object_text
+    assert 'Template: nw_goblin' in object_text
+    assert 'Position: (35.00, 14.50, 1.50)' in object_text
+    assert 'Tile: (0, 0)' in object_text
 
 
 def test_missing_git_and_tileset_keep_the_grid_usable():

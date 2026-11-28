@@ -1,6 +1,5 @@
 """Read-only viewer pages for the modern resource browser."""
 
-import logging
 import math
 
 import wx
@@ -8,17 +7,17 @@ import wx.dataview
 import wx.grid
 import wx.propgrid
 import wx.stc
-from PIL import Image
 from wx.lib.wordwrap import wordwrap
 
-from .area_map_model import TILE_SIZE
+from .area_map_model import TILE_SIZE, object_detail, tile_detail
+from .area_scene_model import (
+    object_colour as scene_object_colour,
+    tile_colour as scene_tile_colour,
+)
 from .gff_tree import populate_gff_tree
-from .resource_model import is_blank_image
 from .strrefs import StrRefResolver
+from .tile_textures import TileTextureCache
 from .viewer_registry import ViewerRegistry, arrange_viewer_pages
-
-
-logger = logging.getLogger('neveredit.modernui')
 
 
 def _mono_font():
@@ -30,6 +29,10 @@ def _pil_to_wx_image(image):
     wx_image = wx.Image(*rgba.size)
     wx_image.SetDataRGBA(rgba.tobytes())
     return wx_image
+
+
+def _wx_rgb(rgb):
+    return wx.Colour(*(int(round(component * 255)) for component in rgb))
 
 
 def hex_dump(data, limit=65536):
@@ -314,22 +317,6 @@ class ImageViewer(wx.ScrolledWindow):
         self.Layout()
 
 
-_TILE_COLOURS = (
-    (48, 52, 60), (58, 70, 62), (72, 62, 52), (52, 66, 76),
-    (66, 54, 70), (74, 70, 48), (44, 62, 68), (62, 60, 72),
-)
-
-_OBJECT_COLOURS = {
-    'creature': (224, 92, 92),
-    'door': (240, 184, 72),
-    'placeable': (112, 184, 240),
-    'waypoint': (150, 226, 150),
-    'encounter': (188, 132, 224),
-    'trigger': (240, 132, 192),
-    'item': (200, 200, 212),
-}
-
-
 class AreaMapViewer(wx.Panel):
     """Read-only 2D top-down map of an ARE/GIT pair.
 
@@ -349,8 +336,7 @@ class AreaMapViewer(wx.Panel):
         super().__init__(parent)
         self.model = model
         self.resources = resources
-        self._sources = {}
-        self._rotated = {}
+        self.textures = TileTextureCache(resources)
         self._scaled = {}
         self._selection = None
         self.zoom = 1.0
@@ -405,34 +391,10 @@ class AreaMapViewer(wx.Panel):
     # Image loading is intentionally lazy: game data may be attached after the
     # module was opened, and only visible tiles need a bitmap.
     def _source_image(self, resref):
-        if resref in self._sources:
-            return self._sources[resref]
-        image = None
-        if self.resources is not None and resref:
-            try:
-                entry = self.resources.find_entry(resref, 'TGA')
-                parsed = self.resources.parse_entry(entry) if entry else None
-                if isinstance(parsed, Image.Image) and not is_blank_image(parsed):
-                    image = _pil_to_wx_image(parsed)
-                elif parsed is not None:
-                    # Empty/undecodable TGA: keep the deterministic base colour
-                    # instead of painting a large black square.
-                    logger.debug('empty tile texture %s, using base colour', resref)
-            except Exception:
-                logger.warning('could not load tile image %s', resref, exc_info=True)
-        self._sources[resref] = image
-        return image
+        return self.textures.get(resref)
 
     def _rotated_image(self, resref, orientation):
-        key = (resref, orientation)
-        if key in self._rotated:
-            return self._rotated[key]
-        image = self._source_image(resref)
-        if image is not None:
-            for _ in range(orientation % 4):
-                image = image.Rotate90(True)
-        self._rotated[key] = image
-        return image
+        return self.textures.rotated(resref, orientation)
 
     def _bitmap(self, resref, orientation, size):
         if not resref or size <= 0:
@@ -441,17 +403,15 @@ class AreaMapViewer(wx.Panel):
         if key in self._scaled:
             return self._scaled[key]
         image = self._rotated_image(resref, orientation)
-        bitmap = image.Scale(size, size).ConvertToBitmap() if image else None
+        bitmap = None
+        if image is not None:
+            bitmap = _pil_to_wx_image(image).Scale(size, size).ConvertToBitmap()
         self._scaled[key] = bitmap
         return bitmap
 
     @staticmethod
     def _tile_colour(tile_id):
-        if tile_id < 0:
-            return wx.Colour(30, 30, 34)
-        base = _TILE_COLOURS[tile_id % len(_TILE_COLOURS)]
-        shade = (tile_id // len(_TILE_COLOURS)) % 3
-        return wx.Colour(*(min(255, value + shade * 8) for value in base))
+        return _wx_rgb(scene_tile_colour(tile_id))
 
     def _fit_cell(self, width, height):
         """Pixel size of one tile when the whole map is fitted into the view."""
@@ -632,8 +592,7 @@ class AreaMapViewer(wx.Panel):
         radius = self._object_radius(cell)
         for obj in self.model.objects:
             px, py = self._object_position(obj, cell, offset_x, offset_y)
-            colour = _OBJECT_COLOURS.get(obj.kind, (200, 200, 212))
-            dc.SetBrush(wx.Brush(wx.Colour(*colour)))
+            dc.SetBrush(wx.Brush(_wx_rgb(scene_object_colour(obj.kind))))
             dc.SetPen(wx.Pen(wx.Colour(10, 10, 14), 1))
             dc.DrawCircle(int(round(px)), int(round(py)), radius)
 
@@ -698,49 +657,19 @@ class AreaMapViewer(wx.Panel):
         )
         if obj_index is not None:
             self._selection = ('object', obj_index)
-            self._show_detail(self._object_text(self.model.objects[obj_index]))
+            self._show_detail(object_detail(self.model.objects[obj_index]))
         else:
             size = max(1, int(round(cell)))
             tile_x = int((position.x - offset_x) // size)
             tile_y = int((position.y - offset_y) // size)
             if 0 <= tile_x < self.model.width and 0 <= tile_y < self.model.height:
                 self._selection = ('tile', (tile_x, tile_y))
-                self._show_detail(self._tile_text(tile_x, tile_y))
+                self._show_detail(tile_detail(self.model, tile_x, tile_y))
             else:
                 self._selection = None
                 self._hide_detail()
         self.canvas.Refresh()
         event.Skip()
-
-    def _tile_text(self, x, y):
-        index = y * self.model.width + x
-        tile = self.model.tiles[index] if index < len(self.model.tiles) else None
-        lines = ['Tile ({}, {})'.format(x, y), '']
-        if tile is None:
-            lines.append('(no tile data)')
-            return '\n'.join(lines)
-        lines.extend((
-            'Tile ID: {}'.format(tile.tile_id),
-            'Orientation: {}'.format(tile.orientation),
-            'Height: {}'.format(tile.height),
-        ))
-        if tile.image_resref:
-            lines.append('Image: {}'.format(tile.image_resref))
-        return '\n'.join(lines)
-
-    @staticmethod
-    def _object_text(obj):
-        lines = [
-            '{}: {}'.format(obj.kind.capitalize(), obj.label),
-            '',
-            'Tag: {}'.format(obj.tag or '(none)'),
-            'Template: {}'.format(obj.template or '(none)'),
-            'Position: ({:.2f}, {:.2f}, {:.2f})'.format(obj.x, obj.y, obj.z),
-            'Tile: ({}, {})'.format(obj.tile_x, obj.tile_y),
-        ]
-        if obj.bearing:
-            lines.append('Bearing: {:.2f}'.format(obj.bearing))
-        return '\n'.join(lines)
 
     def _set_detail_height(self, text):
         width = self.detail.GetClientSize().GetWidth()

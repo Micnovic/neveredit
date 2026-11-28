@@ -257,6 +257,41 @@ def _clamp_tile(position, size):
     return max(0, min(size - 1, index))
 
 
+def tile_detail(model, x, y):
+    """Return read-only detail text for tile *(x, y)* of *model*."""
+    index = y * model.width + x
+    tile = model.tiles[index] if index < len(model.tiles) else None
+    lines = ['Tile ({}, {})'.format(x, y), '']
+    if tile is None:
+        lines.append('(no tile data)')
+        return '\n'.join(lines)
+    lines.extend((
+        'Tile ID: {}'.format(tile.tile_id),
+        'Orientation: {}'.format(tile.orientation),
+        'Height: {}'.format(tile.height),
+    ))
+    if tile.image_resref:
+        lines.append('Image: {}'.format(tile.image_resref))
+    if getattr(tile, 'model_resref', None):
+        lines.append('Model: {}'.format(tile.model_resref))
+    return '\n'.join(lines)
+
+
+def object_detail(obj):
+    """Return read-only detail text for a placed object."""
+    lines = [
+        '{}: {}'.format(obj.kind.capitalize(), obj.label),
+        '',
+        'Tag: {}'.format(obj.tag or '(none)'),
+        'Template: {}'.format(obj.template or '(none)'),
+        'Position: ({:.2f}, {:.2f}, {:.2f})'.format(obj.x, obj.y, obj.z),
+        'Tile: ({}, {})'.format(obj.tile_x, obj.tile_y),
+    ]
+    if obj.bearing:
+        lines.append('Bearing: {:.2f}'.format(obj.bearing))
+    return '\n'.join(lines)
+
+
 def tileset_resref(gff):
     """Return the ``Tileset`` resref of ARE GFF *gff*, or an empty string."""
     if not isinstance(gff, GFFFile) or gff.getRoot() is None:
