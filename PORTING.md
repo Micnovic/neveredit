@@ -71,7 +71,9 @@ Features in this stage:
   strref-resolved object names; Zoom -, Zoom + and Zoom to fit controls with a
   16x zoom limit, scrollbars and middle-button dragging to pan a zoomed map
   (zoom out stops at the fitted size);
-- read-only conversation trees for DLG resources, including NPC/PC nodes,
+- read-only 3D area views for ARE/GIT resources, shown before the 2D map:
+  stepped tile heights, textured tiles, object markers, orbit/pan/zoom,
+  color-ID picking and a read-only detail pane (requires PyOpenGL);- read-only conversation trees for DLG resources, including NPC/PC nodes,
   link nodes and strref-resolved text; clicking a node expands a detail pane
   with its full, word-wrapped text;
 - read-only viewers for text scripts, 2DA grids, GFF trees, images and raw hex;

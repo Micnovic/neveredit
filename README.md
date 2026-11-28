@@ -26,7 +26,7 @@ Note that this used an external open source Neverwinter Nights script compiler w
 
 - Read-only semantic property pages for GFF resources, grouped by section, plus the GFF tree and a hex dump at the end.
 - DLG: conversation tree with NPC/PC/link nodes and a word-wrapped detail pane.
-- ARE/GIT: 2D area map with tiles, textures from SET/TGA, tile rotation, markers for placed objects, a detail pane, 1–16x zoom, scrollbars and middle-button panning.
+- ARE/GIT: read-only 3D area view with stepped tile heights, textured tiles, object markers, orbit/pan/zoom, picking and a detail pane, followed by the existing 2D map with 1–16x zoom, scrollbars and middle-button panning.
 - 2DA grid; TLK string list (currently the first 1000 entries only); text view for NSS, TXT, INI, TXI, MDL, SET and PLT; images; hex fallback.
 - All-black TGA textures fall back to the base tile colour.
 

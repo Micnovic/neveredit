@@ -109,6 +109,12 @@ def pyinstaller_command(args):
         # PyInstaller's dependency analysis does not drop them.
         '--hidden-import', 'neveredit.modernui.app',
         '--hidden-import', 'wx.lib.newevent',
+        # These modules are imported lazily by ViewerRegistry and would
+        # otherwise be dropped from the frozen bundle.
+        '--hidden-import', 'neveredit.modernui.area_scene_model',
+        '--hidden-import', 'neveredit.modernui.gl_renderer',
+        '--hidden-import', 'neveredit.modernui.tile_textures',
+        '--hidden-import', 'neveredit.modernui.viewer_3d',
     ]
     if args.icon is not None:
         icon = args.icon.resolve()
