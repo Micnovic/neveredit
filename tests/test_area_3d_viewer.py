@@ -118,5 +118,33 @@ def test_3d_viewer_click_shows_tile_detail():
 
         assert viewer.detail.IsShown()
         assert viewer.detail.GetValue().startswith('Tile (')
+
+    finally:
+        frame.Destroy()
+
+
+def test_3d_viewer_detail_and_resize_preserve_camera():
+    app, frame, viewer = _viewer()
+    try:
+        before = (
+            viewer.camera.yaw, viewer.camera.pitch, viewer.camera.distance,
+            viewer.camera.target_x, viewer.camera.target_y,
+        )
+        viewer._show_detail('Tile (1, 1)\n\nTile ID: 1')
+        assert viewer.detail.IsShown()
+        assert (
+            viewer.camera.yaw, viewer.camera.pitch, viewer.camera.distance,
+            viewer.camera.target_x, viewer.camera.target_y,
+        ) == before
+
+        viewer.canvas.SetSize((260, 180))
+        viewer.on_size(wx.SizeEvent(wx.Size(260, 180)))
+        assert (
+            viewer.camera.yaw, viewer.camera.pitch, viewer.camera.distance,
+            viewer.camera.target_x, viewer.camera.target_y,
+        ) == before
+
+        viewer._hide_detail()
+        assert not viewer.detail.IsShown()
     finally:
         frame.Destroy()

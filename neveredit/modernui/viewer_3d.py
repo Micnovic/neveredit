@@ -146,6 +146,10 @@ class Area3DViewer(wx.Panel):
 
     def on_size(self, event):
         if self._gl_ready:
+            try:
+                self.context.SetCurrent(self.canvas)
+            except Exception:
+                pass
             width, height = self.canvas.GetClientSize()
             if width > 0 and height > 0:
                 self.renderer.resize(width, height)
