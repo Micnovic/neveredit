@@ -33,18 +33,22 @@ class ViewerPage:
     title: str
     window: Any
     role: str = 'viewer'
+    order: int = 50
 
 
 def _make_gff(parent, parsed, resolver=None):
     from .viewers import GFFViewer
-    return ViewerPage('GFF', GFFViewer(parent, parsed, resolver))
+    return ViewerPage('GFF', GFFViewer(parent, parsed, resolver), order=40)
 
 
 def _make_property(parent, entry, parsed, resolver=None):
     from .properties import build_property_rows
     from .viewers import PropertyViewer
     rows = build_property_rows(entry, parsed, resolver)
-    return ViewerPage('Properties', PropertyViewer(parent, rows), role='properties')
+    return ViewerPage(
+        'Properties', PropertyViewer(parent, rows),
+        role='properties', order=30,
+    )
 
 
 def _make_grid(parent, parsed):
@@ -72,7 +76,7 @@ def _make_hex(parent, parsed):
     from .viewers import HexViewer
     return ViewerPage(
         'Hex', HexViewer(parent, parsed if parsed is not None else b''),
-        role='hex',
+        role='hex', order=100,
     )
 
 
@@ -125,7 +129,7 @@ def _make_conversation(parent, entry, parsed, resolver=None):
     from .viewers import ConversationViewer
     name = getattr(entry, 'resref', '') or getattr(entry, 'name', '')
     model = build_conversation_model(parsed, resolver, name)
-    return ViewerPage('Conversation', ConversationViewer(parent, model))
+    return ViewerPage('Conversation', ConversationViewer(parent, model), order=10)
 
 
 def _conversation_factory(parent, entry, parsed, resolver=None):
@@ -137,13 +141,26 @@ def _conversation_factory(parent, entry, parsed, resolver=None):
     ] + _property_factory(parent, entry, parsed, resolver)
 
 
+def _make_message(parent, title, message, order=10):
+    from .viewers import MessageViewer
+    return ViewerPage(title, MessageViewer(parent, message), order=order)
+
+
+def _make_area_3d(parent, model, resources=None):
+    """Reserve the 3D tab before the 2D map until the GL viewer is ready."""
+    return _make_message(
+        parent, '3D', '3D area view is not available in this build yet.',
+        order=10,
+    )
+
+
 def _make_area(parent, model, resources=None):
     from .viewers import AreaMapViewer
-    return ViewerPage('Map', AreaMapViewer(parent, model, resources))
+    return ViewerPage('Map', AreaMapViewer(parent, model, resources), order=20)
 
 
 def _area_factory(parent, entry, parsed, resolver=None, resources=None):
-    """Open a 2D map first, then the current file's properties and GFF."""
+    """Open 3D/2D maps first, then the file's properties and GFF."""
     from .area_map_model import build_area_map_model, tileset_resref
 
     ext = str(getattr(entry, 'ext', '')).upper()
@@ -171,9 +188,10 @@ def _area_factory(parent, entry, parsed, resolver=None, resources=None):
     model = build_area_map_model(
         are, git, tileset, name=name, resref=resref, resolver=resolver,
     )
-    return [_make_area(parent, model, resources)] + _property_factory(
-        parent, entry, parsed, resolver,
-    )
+    return [
+        _make_area_3d(parent, model, resources),
+        _make_area(parent, model, resources),
+    ] + _property_factory(parent, entry, parsed, resolver)
 
 
 def _as_pages(result):
@@ -189,7 +207,8 @@ def arrange_viewer_pages(pages):
 
     Every context viewer (text, grid, image, properties, GFF tree, ...) opens
     before the Info tab so the user immediately sees the resource content.
-    Hex dumps are kept separate so the notebook can place them last.
+    Context pages are sorted by ``order``; hex dumps are kept separate so the
+    notebook can place them last.
     """
     context_pages = []
     hex_pages = []
@@ -198,6 +217,7 @@ def arrange_viewer_pages(pages):
             hex_pages.append(page)
         else:
             context_pages.append(page)
+    context_pages.sort(key=lambda page: getattr(page, 'order', 50))
     return context_pages, hex_pages
 
 

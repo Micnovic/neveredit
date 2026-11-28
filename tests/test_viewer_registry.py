@@ -73,6 +73,22 @@ def test_arrange_pages_puts_context_first_and_hex_last():
     assert hex_pages == [hex_page]
 
 
+def test_arrange_pages_sorts_context_by_order():
+    gff = ViewerPage('GFF', object(), order=40)
+    properties = ViewerPage('Properties', object(), order=30)
+    map3d = ViewerPage('3D', object(), order=10)
+    map2d = ViewerPage('Map', object(), order=20)
+    text = ViewerPage('Text', object())
+    hex_page = ViewerPage('Hex', object(), role='hex')
+
+    context, hex_pages = arrange_viewer_pages([
+        gff, map2d, hex_page, text, properties, map3d,
+    ])
+
+    assert context == [map3d, map2d, properties, gff, text]
+    assert hex_pages == [hex_page]
+
+
 def test_registry_keeps_the_strref_resolver():
     resolver = StrRefResolver()
     assert ViewerRegistry(strrefs=resolver).strrefs is resolver
@@ -105,8 +121,12 @@ def test_area_factory_uses_injected_sibling_resources(monkeypatch):
             return tileset
 
     monkeypatch.setattr(
+        registry_module, '_make_area_3d',
+        lambda parent, model, resources=None: ViewerPage('3D', model, order=10),
+    )
+    monkeypatch.setattr(
         registry_module, '_make_area',
-        lambda parent, model, resources=None: ViewerPage('Map', model),
+        lambda parent, model, resources=None: ViewerPage('Map', model, order=20),
     )
     monkeypatch.setattr(
         registry_module, '_property_factory',
@@ -122,8 +142,8 @@ def test_area_factory_uses_injected_sibling_resources(monkeypatch):
     )
     pages = registry.create_pages(None, entry, git)
 
-    assert [page.title for page in pages] == ['Map', 'Properties', 'GFF']
-    model = pages[0].window
+    assert [page.title for page in pages] == ['3D', 'Map', 'Properties', 'GFF']
+    model = pages[1].window
     assert model.width == 2
     assert model.height == 1
     assert [obj.kind for obj in model.objects] == ['creature']
@@ -137,6 +157,7 @@ def test_area_factory_skips_map_for_gic(monkeypatch):
     def unexpected_map(*args, **kwargs):
         raise AssertionError('GIC must not open a map viewer')
 
+    monkeypatch.setattr(registry_module, '_make_area_3d', unexpected_map)
     monkeypatch.setattr(registry_module, '_make_area', unexpected_map)
     monkeypatch.setattr(
         registry_module, '_property_factory',

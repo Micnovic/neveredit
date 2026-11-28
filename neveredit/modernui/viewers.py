@@ -93,6 +93,18 @@ class HexViewer(wx.Panel):
         self.SetSizer(sizer)
 
 
+class MessageViewer(wx.Panel):
+    """Read-only message shown when a viewer cannot be constructed."""
+
+    def __init__(self, parent, message):
+        super().__init__(parent)
+        label = wx.StaticText(self, -1, message)
+        label.Wrap(420)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(label, 0, wx.ALL, 12)
+        self.SetSizer(sizer)
+
+
 class GridViewer(wx.Panel):
     def __init__(self, parent, parsed):
         super().__init__(parent)
