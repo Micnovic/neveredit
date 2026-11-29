@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import numpy as np
 from OpenGL.GL import GL_REPEAT, GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T
 from PIL import Image
 
@@ -94,6 +95,47 @@ def test_model_textures_keep_blank_images_with_a_separate_cache_key():
     assert renderer._texture_alpha[('black', False)] is False
     assert (GL_TEXTURE_WRAP_S, GL_REPEAT) in wrap_calls
     assert (GL_TEXTURE_WRAP_T, GL_REPEAT) in wrap_calls
+
+
+def test_floor_geometry_marks_covered_tiles():
+    scene = SimpleNamespace(width=2, height=2)
+    mesh = SimpleNamespace(vertices=np.array([
+        (0.0, 0.0, 0.0), (10.0, 0.0, 0.0),
+        (10.0, 10.0, 0.0), (0.0, 10.0, 0.0),
+    ], dtype=np.float32))
+    uploaded = UploadedModel(meshes=[UploadedMesh(mesh, 1, 2, 3, 4)])
+    instance = SimpleNamespace(x=10.0, y=10.0, z=0.0, bearing=0.0)
+
+    assert GLRenderer._covered_tile_indices(scene, instance, uploaded) == {3}
+
+
+def test_backdrop_is_drawn_only_under_uncovered_textured_tiles():
+    scene = SimpleNamespace(
+        width=3, height=1,
+        tiles=[
+            SimpleNamespace(image_resref='ground', colour=(1.0, 1.0, 1.0)),
+            SimpleNamespace(image_resref='blank', colour=(0.2, 0.2, 0.2)),
+            SimpleNamespace(image_resref=None, colour=(0.3, 0.3, 0.3)),
+        ],
+        models=[SimpleNamespace(
+            resref='empty', x=5.0, y=5.0, z=0.0, bearing=0.0,
+        )],
+    )
+    renderer = GLRenderer()
+    renderer._uploaded_model = lambda resref: None
+    renderer._texture = lambda resref: 7 if resref == 'ground' else 0
+
+    with patch.object(renderer, '_draw_tiles') as draw_tiles, \
+            patch('neveredit.modernui.gl_renderer.glPushMatrix'), \
+            patch('neveredit.modernui.gl_renderer.glTranslatef'), \
+            patch('neveredit.modernui.gl_renderer.glPopMatrix'), \
+            patch('neveredit.modernui.gl_renderer.glBindTexture'), \
+            patch('neveredit.modernui.gl_renderer.glDisable'):
+        renderer._draw_models(scene)
+
+    draw_tiles.assert_called_once()
+    assert draw_tiles.call_args.kwargs['indices'] == [0]
+    assert draw_tiles.call_args.kwargs['textures'] is True
 
 
 def test_alpha_textures_are_drawn_last_without_depth_writes():

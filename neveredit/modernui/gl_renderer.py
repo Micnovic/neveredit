@@ -424,18 +424,82 @@ class GLRenderer:
             and abs(float(np.dot(offset, up))) <= half_height + uploaded.radius
         )
 
+    @staticmethod
+    def _covered_tile_indices(scene, instance, uploaded):
+        """Tile centres covered by an instance's near-floor geometry."""
+        angle = math.radians(instance.bearing)
+        cos_a, sin_a = math.cos(angle), math.sin(angle)
+        covered = set()
+        for item in uploaded.meshes:
+            vertices = item.mesh.vertices
+            if len(vertices) < 3:
+                continue
+            lower = vertices.min(axis=0)
+            upper = vertices.max(axis=0)
+            span_x = float(upper[0] - lower[0])
+            span_y = float(upper[1] - lower[1])
+            if span_x * span_y < TILE_SIZE * TILE_SIZE * 0.5:
+                continue
+            if abs(float(lower[2])) > 1.0 or abs(float(upper[2])) > 1.0:
+                continue
+            xs = []
+            ys = []
+            for x in (lower[0], upper[0]):
+                for y in (lower[1], upper[1]):
+                    xs.append(instance.x + float(x) * cos_a - float(y) * sin_a)
+                    ys.append(instance.y + float(x) * sin_a + float(y) * cos_a)
+            x0, x1 = min(xs), max(xs)
+            y0, y1 = min(ys), max(ys)
+            for tile_y in range(scene.height):
+                centre_y = (tile_y + 0.5) * TILE_SIZE
+                if not y0 <= centre_y <= y1:
+                    continue
+                for tile_x in range(scene.width):
+                    centre_x = (tile_x + 0.5) * TILE_SIZE
+                    if x0 <= centre_x <= x1:
+                        covered.add(tile_y * scene.width + tile_x)
+        return covered
+
     def _draw_models(self, scene, textures=True, camera=None, width=0, height=0):
         instances = {}
         for instance in getattr(scene, 'models', ()):
             instances.setdefault(instance.resref, []).append(instance)
 
+        uploaded_by_resref = {
+            resref: self._uploaded_model(resref) for resref in instances
+        }
+        covered = set()
+        for resref, items in instances.items():
+            uploaded = uploaded_by_resref[resref]
+            if uploaded is None:
+                continue
+            for instance in items:
+                covered.update(
+                    self._covered_tile_indices(scene, instance, uploaded)
+                )
+
+        # Tile models frequently leave small gaps in their floor geometry. A
+        # flat tile image under those gaps gives alpha decals something real to
+        # blend over. Tiles already covered by 3D floors stay untouched, so
+        # null meshes remain holes.
+        # We need to draw the tile's ground texture here, but we don't yet know
+        # where to get it. For now, use the flat tile image.
+        if textures:
+            backdrop = [
+                index for index, tile in enumerate(getattr(scene, 'tiles', ()))
+                if index not in covered and tile.image_resref
+                and self._texture(tile.image_resref)
+            ]
+            if backdrop:
+                glPushMatrix()
+                glTranslatef(0.0, 0.0, -0.05)
+                self._draw_tiles(scene, textures=True, indices=backdrop)
+                glPopMatrix()
+
         aspect = max(1, width) / max(1, height)
         for resref, items in instances.items():
-            uploaded = self._uploaded_model(resref)
+            uploaded = uploaded_by_resref[resref]
             if uploaded is None:
-                # A model with no renderable geometry is left as a hole. Drawing
-                # its flat 2D tile image here would reintroduce solid-colour
-                # quads over areas that have no 3D content.
                 continue
             for instance in items:
                 if not self._instance_visible(instance, uploaded, camera, aspect):
@@ -448,9 +512,13 @@ class GLRenderer:
         glBindTexture(GL_TEXTURE_2D, 0)
         glDisable(GL_TEXTURE_2D)
 
-    def _draw_tiles(self, scene, picking=False, textures=True):
+    def _draw_tiles(self, scene, picking=False, textures=True, indices=None):
         groups = {}
-        for index, tile in enumerate(scene.tiles):
+        selected = (
+            enumerate(scene.tiles) if indices is None
+            else ((index, scene.tiles[index]) for index in indices)
+        )
+        for index, tile in selected:
             key = tile.image_resref or ('colour', tile.colour)
             groups.setdefault(key, []).append((index, tile))
 
