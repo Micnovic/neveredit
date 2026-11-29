@@ -68,10 +68,9 @@ def _rgb(rgb, default):
 
 def _material_colour(mesh):
     diffuse = _rgb(getattr(mesh, 'diffuse', None), (1.0, 1.0, 1.0))
+    ambient = _rgb(getattr(mesh, 'ambient', None), (0.0, 0.0, 0.0))
     illum = _rgb(getattr(mesh, 'self_illum_color', None), (0.0, 0.0, 0.0))
-    if not any(diffuse) and not any(illum):
-        diffuse = (1.0, 1.0, 1.0)
-    return tuple(min(1.0, d + i) for d, i in zip(diffuse, illum))
+    return tuple(min(1.0, d + a + i) for d, a, i in zip(diffuse, ambient, illum))
 
 
 def _texture_resref(value):
@@ -190,6 +189,17 @@ def _mesh_groups(mesh, matrix, normal_matrix, default_texture, anim_mesh=None,
     materials = list(getattr(mesh, 'multimaterial', ()) or ())
     colour = _material_colour(mesh)
     alpha = max(0.0, min(1.0, float(getattr(mesh, 'alpha', 1.0))))
+
+    bitmap = str(getattr(mesh, 'bitmap', '') or '').strip().casefold()
+    textured = bitmap not in ('', 'null', 'none') or any(
+        _texture_resref(value) not in (None, 'null', 'none')
+        for value in materials
+    )
+    if not textured:
+        # NWN models contain helper quads with a "null" bitmap. They carry no
+        # texture and must not be drawn as solid colour faces.
+        return {}
+
     groups = {}
 
     for face_index, face in enumerate(faces):

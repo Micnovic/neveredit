@@ -51,9 +51,7 @@ def test_prepare_model_handles_empty_and_untextured_models():
     assert empty.bounds == (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
     model = _parsed(ASCII_MDL.replace(b'  bitmap test_tex\n', b''))
-    prepared = prepare_model(model)
-    assert prepared.meshes[0].texture is None
-    assert prepared.meshes[0].colour == (1.0, 1.0, 1.0)
+    assert prepare_model(model).is_empty is True
 
 
 def test_prepared_model_comes_from_loader():
@@ -117,6 +115,24 @@ def test_emissive_colour_and_bounding_sphere():
     centre, radius = prepared.bounding_sphere
     assert np.allclose(centre, (0.5, 0.5, 0.5))
     assert radius > 0.0
+
+
+def test_null_meshes_are_not_rendered():
+    model, _, mesh = _synthetic_model()
+    mesh.bitmap = 'null'
+    mesh.diffuse = (0.9, 0.0, 0.0)
+
+    assert prepare_model(model).is_empty is True
+
+
+def test_ambient_contributes_to_material_colour():
+    model, _, mesh = _synthetic_model()
+    mesh.diffuse = (0.0, 0.0, 0.0)
+    mesh.ambient = (0.2, 0.4, 0.0)
+
+    prepared = prepare_model(model)
+
+    assert np.allclose(prepared.meshes[0].colour, (0.2, 0.4, 0.0))
 
 
 def test_skin_and_animmesh_metadata_and_fallback_vertices():
