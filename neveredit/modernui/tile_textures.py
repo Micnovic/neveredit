@@ -25,22 +25,29 @@ class TileTextureCache:
         self._images = {}
         self._rotated = {}
 
-    def get(self, resref):
-        """Return the decoded PIL image for *resref*, or ``None``."""
-        if resref in self._images:
-            return self._images[resref]
+    def get(self, resref, allow_blank=False):
+        """Return the decoded PIL image for *resref*, or ``None``.
+
+        All-black TGAs are common empty tiles, so 2D callers get ``None`` and
+        fall back to a base colour.  Model meshes legitimately use textures
+        such as ``black`` (and alpha gradients whose RGB is black), so they
+        pass ``allow_blank=True`` to keep those pixels instead.
+        """
+        key = (resref, allow_blank)
+        if key in self._images:
+            return self._images[key]
         image = None
         if self.resources is not None and resref:
             try:
                 entry = self.resources.find_entry(resref, 'TGA')
                 parsed = self.resources.parse_entry(entry) if entry else None
-                if isinstance(parsed, Image.Image) and not is_blank_image(parsed):
+                if isinstance(parsed, Image.Image) and (allow_blank or not is_blank_image(parsed)):
                     image = parsed
                 elif parsed is not None:
                     logger.debug('empty tile texture %s, using base colour', resref)
             except Exception:
                 logger.warning('could not load tile image %s', resref, exc_info=True)
-        self._images[resref] = image
+        self._images[key] = image
         return image
 
     def rotated(self, resref, orientation=0):

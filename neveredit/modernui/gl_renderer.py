@@ -244,10 +244,11 @@ class GLRenderer:
             up[0], up[1], up[2],
         )
 
-    def _texture(self, resref):
-        if resref in self._textures:
-            return self._textures[resref]
-        image = self.texture_cache.get(resref)
+    def _texture(self, resref, allow_blank=False):
+        key = (resref, allow_blank)
+        if key in self._textures:
+            return self._textures[key]
+        image = self.texture_cache.get(resref, allow_blank=allow_blank)
         texture = 0
         if image is not None:
             rgba = np.frombuffer(
@@ -265,7 +266,7 @@ class GLRenderer:
                 GL_RGBA, GL_UNSIGNED_BYTE, rgba,
             )
             glBindTexture(GL_TEXTURE_2D, 0)
-        self._textures[resref] = texture
+        self._textures[key] = texture
         return texture
 
     @staticmethod
@@ -322,7 +323,9 @@ class GLRenderer:
         try:
             for item in uploaded.meshes:
                 mesh = item.mesh
-                texture = self._texture(mesh.texture) if textures and mesh.texture else 0
+                texture = self._texture(
+                    mesh.texture, allow_blank=True,
+                ) if textures and mesh.texture else 0
                 if texture:
                     glEnable(GL_TEXTURE_2D)
                     glBindTexture(GL_TEXTURE_2D, texture)

@@ -33,6 +33,17 @@ def test_texture_cache_skips_blank_and_missing_images():
     ]
 
 
+def test_blank_images_can_be_kept_for_model_textures():
+    blank = Image.new('RGBA', (2, 2), (0, 0, 0, 255))
+    resources = StubResources({'black': blank})
+    cache = TileTextureCache(resources)
+
+    assert cache.get('black') is None
+    assert cache.get('black', allow_blank=True) is blank
+    assert cache.get('black', allow_blank=True) is blank
+    assert resources.lookups == [('black', 'TGA'), ('black', 'TGA')]
+
+
 def test_rotated_textures_match_clockwise_orientation_and_are_cached():
     image = Image.new('RGBA', (2, 1))
     image.putpixel((0, 0), (255, 0, 0, 255))

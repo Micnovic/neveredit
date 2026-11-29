@@ -1,6 +1,9 @@
 """Tests for GL-independent helpers in the OpenGL renderer."""
 
 from types import SimpleNamespace
+from unittest.mock import patch
+
+from PIL import Image
 
 from neveredit.modernui.gl_renderer import (
     GLRenderer,
@@ -58,6 +61,27 @@ def test_renderer_keeps_an_injected_model_loader():
 
     assert renderer.models is loader
     assert renderer._model_cache == {}
+
+
+def test_model_textures_keep_blank_images_with_a_separate_cache_key():
+    image = Image.new('RGB', (2, 2), (0, 0, 0))
+    calls = []
+
+    def get(resref, allow_blank=False):
+        calls.append((resref, allow_blank))
+        return image if allow_blank else None
+
+    renderer = GLRenderer(SimpleNamespace(get=get))
+    with patch('neveredit.modernui.gl_renderer.glGenTextures', return_value=(7,)), \
+            patch('neveredit.modernui.gl_renderer.glBindTexture'), \
+            patch('neveredit.modernui.gl_renderer.glTexParameteri'), \
+            patch('neveredit.modernui.gl_renderer.glTexImage2D'):
+        assert renderer._texture('black', allow_blank=True) == 7
+        assert renderer._texture('black', allow_blank=True) == 7
+        assert renderer._texture('black') == 0
+
+    assert calls == [('black', True), ('black', False)]
+    assert set(renderer._textures) == {('black', True), ('black', False)}
 
 
 def test_model_instances_are_culled_outside_the_view():
