@@ -361,20 +361,6 @@ class GLRenderer:
             if not blend_was_enabled:
                 glDisable(GL_BLEND)
 
-    def _draw_fallback_tile(self, tile, textures=True):
-        texture = self._texture(tile.image_resref) if textures and tile.image_resref else 0
-        if texture:
-            glEnable(GL_TEXTURE_2D)
-            glBindTexture(GL_TEXTURE_2D, texture)
-            glColor3f(1.0, 1.0, 1.0)
-        else:
-            glDisable(GL_TEXTURE_2D)
-            glBindTexture(GL_TEXTURE_2D, 0)
-            glColor3f(*tile.colour)
-        glBegin(GL_QUADS)
-        self._tile_quad(tile)
-        glEnd()
-
     @staticmethod
     def _instance_visible(instance, uploaded, camera, aspect):
         """Conservative bounding-sphere test against the current view."""
@@ -424,10 +410,9 @@ class GLRenderer:
         for resref, items in instances.items():
             uploaded = self._uploaded_model(resref)
             if uploaded is None:
-                for instance in items:
-                    tile = scene.tile_at(instance.x, instance.y)
-                    if tile is not None:
-                        self._draw_fallback_tile(tile, textures=textures)
+                # A model with no renderable geometry is left as a hole. Drawing
+                # its flat 2D tile image here would reintroduce solid-colour
+                # quads over areas that have no 3D content.
                 continue
             for instance in items:
                 if not self._instance_visible(instance, uploaded, camera, aspect):

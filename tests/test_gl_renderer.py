@@ -92,6 +92,19 @@ def test_model_textures_keep_blank_images_with_a_separate_cache_key():
     assert (GL_TEXTURE_WRAP_T, GL_REPEAT) in wrap_calls
 
 
+def test_empty_model_instances_do_not_draw_flat_fallback_tiles():
+    scene = SimpleNamespace(models=[
+        SimpleNamespace(resref='empty', x=5.0, y=5.0, z=0.0, bearing=0.0),
+    ])
+    renderer = GLRenderer()
+    with patch.object(renderer, '_uploaded_model', return_value=None), \
+            patch('neveredit.modernui.gl_renderer.glBegin') as begin:
+        renderer._draw_models(scene)
+
+    assert not hasattr(renderer, '_draw_fallback_tile')
+    begin.assert_not_called()
+
+
 def test_model_instances_are_culled_outside_the_view():
     camera = SimpleNamespace(
         eye=lambda: (0.0, 0.0, 50.0),
