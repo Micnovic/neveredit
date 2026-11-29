@@ -17,7 +17,7 @@ from OpenGL.GL import (
     GL_MODELVIEW, GL_ONE_MINUS_SRC_ALPHA, GL_PROJECTION, GL_QUADS, GL_RGBA,
     GL_SRC_ALPHA, GL_STATIC_DRAW, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
     GL_TEXTURE_MAG_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T,
-    GL_CLAMP_TO_EDGE, GL_RENDER, GL_SELECT, GL_TRIANGLES, GL_UNPACK_ALIGNMENT,
+    GL_REPEAT, GL_RENDER, GL_SELECT, GL_TRIANGLES, GL_UNPACK_ALIGNMENT,
     GL_UNSIGNED_BYTE, GL_UNSIGNED_INT, GL_VERTEX_ARRAY, GL_NORMAL_ARRAY,
     GL_TEXTURE_COORD_ARRAY, glBegin, glBindBuffer, glBindTexture,
     glBufferData, glClear, glClearColor, glColor3f, glColor3fv,
@@ -259,8 +259,8 @@ class GLRenderer:
             glBindTexture(GL_TEXTURE_2D, texture)
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
             glTexImage2D(
                 GL_TEXTURE_2D, 0, GL_RGBA, image.width, image.height, 0,
                 GL_RGBA, GL_UNSIGNED_BYTE, rgba,
