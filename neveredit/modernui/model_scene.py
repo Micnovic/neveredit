@@ -1,0 +1,294 @@
+"""Convert parsed NWN models into wx/GL-free render geometry.
+
+The input is a :class:`neveredit.vendor.cleanmodels.types.Model`; the output is
+plain NumPy arrays grouped by texture/material.  Keeping this step independent
+of OpenGL makes the geometry construction testable headlessly and lets the
+renderer upload each model once and draw many instances.
+"""
+
+import copy
+import math
+from dataclasses import dataclass, field
+from typing import List, Optional, Tuple
+
+import numpy as np
+
+from neveredit.vendor.cleanmodels.compiler_normals import generate_normals
+from neveredit.vendor.cleanmodels.compiler_tree import resolve_geom_tree
+
+Vec3 = Tuple[float, float, float]
+Bounds = Tuple[float, float, float, float, float, float]
+
+
+@dataclass
+class ModelMesh:
+    """One drawable material group of a model."""
+
+    vertices: np.ndarray          # float32, shape (n, 3), model space
+    normals: np.ndarray           # float32, shape (n, 3)
+    uvs: np.ndarray               # float32, shape (n, 2)
+    indices: np.ndarray           # uint32, shape (3 * triangles,)
+    colour: Vec3 = (1.0, 1.0, 1.0)  # diffuse + self-illumination, clamped
+    texture: Optional[str] = None
+    alpha: float = 1.0
+    skinned: bool = False
+    animated: bool = False
+
+
+@dataclass
+class PreparedModel:
+    """Geometry and bounds for one MDL resource."""
+
+    meshes: List[ModelMesh] = field(default_factory=list)
+    bounds: Bounds = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+    @property
+    def is_empty(self):
+        return not self.meshes
+
+    @property
+    def triangle_count(self):
+        return sum(len(mesh.indices) // 3 for mesh in self.meshes)
+
+    @property
+    def bounding_sphere(self):
+        """Return ``(centre, radius)`` for conservative frustum culling."""
+        lower = np.asarray(self.bounds[:3], dtype=np.float64)
+        upper = np.asarray(self.bounds[3:], dtype=np.float64)
+        centre = (lower + upper) * 0.5
+        return tuple(float(value) for value in centre), float(np.linalg.norm(upper - centre))
+
+
+def _rgb(rgb, default):
+    values = tuple(float(component) for component in (rgb or default)[:3])
+    if len(values) != 3:
+        return default
+    return tuple(max(0.0, min(1.0, component)) for component in values)
+
+
+def _material_colour(mesh):
+    diffuse = _rgb(getattr(mesh, 'diffuse', None), (1.0, 1.0, 1.0))
+    illum = _rgb(getattr(mesh, 'self_illum_color', None), (0.0, 0.0, 0.0))
+    if not any(diffuse) and not any(illum):
+        diffuse = (1.0, 1.0, 1.0)
+    return tuple(min(1.0, d + i) for d, i in zip(diffuse, illum))
+
+
+def _texture_resref(value):
+    """Extract an NWN texture resref from a bitmap/material name."""
+    text = str(value or '').strip().rstrip('\0')
+    text = text.replace('\\', '/').rsplit('/', 1)[-1]
+    if '.' in text:
+        text = text.rsplit('.', 1)[0]
+    return text or None
+
+
+def _node_matrix(node):
+    """Compose a node's position, orientation quaternion and scale."""
+    matrix = np.identity(4, dtype=np.float32)
+    position = np.asarray(getattr(node, 'position', (0.0, 0.0, 0.0)), dtype=np.float32)
+    if position.shape == (3,):
+        matrix[:3, 3] = position
+    orientation = tuple(getattr(node, 'orientation', None) or (0.0, 0.0, 0.0, 1.0))
+    qx, qy, qz, qw = (float(value) for value in (orientation + (0.0, 0.0, 0.0, 1.0))[:4])
+    length = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
+    if length > 0.0:
+        qx, qy, qz, qw = qx / length, qy / length, qz / length, qw / length
+    rotation = np.array([
+        [1.0 - 2.0 * (qy * qy + qz * qz), 2.0 * (qx * qy - qz * qw), 2.0 * (qx * qz + qy * qw)],
+        [2.0 * (qx * qy + qz * qw), 1.0 - 2.0 * (qx * qx + qz * qz), 2.0 * (qy * qz - qx * qw)],
+        [2.0 * (qx * qz - qy * qw), 2.0 * (qy * qz + qx * qw), 1.0 - 2.0 * (qx * qx + qy * qy)],
+    ], dtype=np.float32)
+    scale = float(getattr(node, 'scale', 1.0) or 1.0)
+    matrix[:3, :3] = rotation * scale
+    return matrix
+
+
+def _safe_array(values, width):
+    if values is None:
+        return np.empty((0, width), dtype=np.float32)
+    array = np.asarray(values, dtype=np.float32)
+    if array.ndim != 2 or array.shape[1] < width:
+        return np.empty((0, width), dtype=np.float32)
+    return array[:, :width]
+
+
+def _face_normal(a, b, c):
+    normal = np.cross(b - a, c - a)
+    length = float(np.linalg.norm(normal))
+    if length < 1e-8:
+        return np.array((0.0, 0.0, 1.0), dtype=np.float32)
+    return normal / length
+
+
+def _corner_normals(mesh, vertices):
+    """Per-face-corner normals, honouring NWN smoothing groups."""
+    faces = list(getattr(mesh, 'faces', ()) or ())
+    stored = list(getattr(mesh, 'corner_normals', ()) or ())
+    if len(stored) == len(faces) and all(len(face) == 3 for face in stored):
+        return [[np.asarray(value, dtype=np.float32) for value in face] for face in stored]
+
+    scratch = copy.copy(mesh)
+    scratch.verts = vertices.tolist()
+    scratch.normals = []
+    scratch.corner_normals = []
+    try:
+        generate_normals(scratch)
+        generated = list(scratch.corner_normals)
+        if len(generated) == len(faces):
+            return [[np.asarray(value, dtype=np.float32) for value in face] for face in generated]
+    except Exception:
+        pass
+    return []
+
+
+def _append_group(groups, key, position, normal, uv, colour, alpha, texture,
+                  skinned, animated):
+    group = groups.setdefault(key, {
+        'positions': [], 'normals': [], 'uvs': [], 'colour': colour,
+        'alpha': alpha, 'texture': texture, 'skinned': skinned,
+        'animated': animated,
+    })
+    group['positions'].append(position)
+    group['normals'].append(normal)
+    group['uvs'].append(uv)
+
+
+def _mesh_groups(mesh, matrix, normal_matrix, default_texture, anim_mesh=None,
+                 skinned=False, animated=False):
+    """Split a mesh into per-material corner arrays in model space."""
+    faces = list(getattr(mesh, 'faces', ()) or ())
+    if not faces:
+        return {}
+
+    max_vertex = max(
+        (max((int(value) for value in getattr(face, 'verts', ())[:3]), default=-1)
+         for face in faces),
+        default=-1,
+    ) + 1
+    vertices = _safe_array(getattr(mesh, 'verts', None), 3)
+    if len(vertices) < max_vertex and anim_mesh is not None:
+        samples = _safe_array(getattr(anim_mesh, 'anim_verts', None), 3)
+        if len(samples) >= max_vertex:
+            vertices = samples[:max_vertex]
+    if len(vertices) < max_vertex:
+        return {}
+
+    max_uv = max(
+        (max((int(value) for value in getattr(face, 'uvs', ())[:3]), default=-1)
+         for face in faces),
+        default=-1,
+    ) + 1
+    texcoords = _safe_array(getattr(mesh, 'tverts', None), 3)
+    if len(texcoords) < max_uv and anim_mesh is not None:
+        uv_samples = _safe_array(getattr(anim_mesh, 'anim_tverts', None), 3)
+        if len(uv_samples) >= max_uv:
+            texcoords = uv_samples[:max_uv]
+
+    normals = _safe_array(getattr(mesh, 'normals', None), 3)
+    corner_normals = _corner_normals(mesh, vertices)
+    materials = list(getattr(mesh, 'multimaterial', ()) or ())
+    colour = _material_colour(mesh)
+    alpha = max(0.0, min(1.0, float(getattr(mesh, 'alpha', 1.0))))
+    groups = {}
+
+    for face_index, face in enumerate(faces):
+        indices = [int(value) for value in getattr(face, 'verts', ())[:3]]
+        if len(indices) != 3 or any(index < 0 or index >= len(vertices) for index in indices):
+            continue
+        uv_indices = [int(value) for value in getattr(face, 'uvs', ())[:3]]
+        if len(uv_indices) != 3:
+            uv_indices = indices
+
+        a, b, c = (vertices[index] for index in indices)
+        face_normal = _face_normal(a, b, c)
+        material_index = int(getattr(face, 'material', 0) or 0)
+        texture = default_texture
+        if 0 <= material_index < len(materials):
+            texture = _texture_resref(materials[material_index])
+
+        for corner, vertex_index in enumerate(indices):
+            position = matrix[:3, :3] @ vertices[vertex_index] + matrix[:3, 3]
+            face_normals = corner_normals[face_index] if face_index < len(corner_normals) else ()
+            if corner < len(face_normals) and float(np.linalg.norm(face_normals[corner])) > 1e-8:
+                normal = normal_matrix @ face_normals[corner]
+            elif vertex_index < len(normals):
+                normal = normal_matrix @ normals[vertex_index]
+            else:
+                normal = face_normal
+            length = float(np.linalg.norm(normal))
+            normal = normal / length if length > 1e-8 else face_normal
+            uv = (0.0, 0.0)
+            uv_index = uv_indices[corner]
+            if 0 <= uv_index < len(texcoords):
+                uv = (float(texcoords[uv_index][0]), float(texcoords[uv_index][1]))
+            _append_group(
+                groups, (texture, colour, alpha), position, normal, uv,
+                colour, alpha, texture, skinned, animated,
+            )
+    return groups
+
+
+def prepare_model(model):
+    """Build a :class:`PreparedModel` from a parsed cleanmodels ``Model``."""
+    prepared = PreparedModel()
+    if model is None:
+        return prepared
+
+    roots = list(getattr(model, 'nodes', ()) or ())
+    parents, children = resolve_geom_tree(roots)
+    roots = [node for node in roots if node is not None and node not in parents]
+    seen = set()
+    lower = np.array((float('inf'),) * 3, dtype=np.float32)
+    upper = np.array((float('-inf'),) * 3, dtype=np.float32)
+
+    def visit(node, transform):
+        nonlocal lower, upper
+        if node is None or node in seen:
+            return
+        seen.add(node)
+        matrix = transform @ _node_matrix(node)
+        normal_matrix = matrix[:3, :3]
+        mesh = getattr(node, 'mesh', None)
+        if mesh is not None and getattr(mesh, 'render', 1) and getattr(node, 'aabb', None) is None:
+            groups = _mesh_groups(
+                mesh, matrix, normal_matrix,
+                _texture_resref(getattr(mesh, 'bitmap', None)),
+                anim_mesh=getattr(node, 'anim_mesh', None),
+                skinned=getattr(node, 'skin', None) is not None,
+                animated=getattr(node, 'anim_mesh', None) is not None,
+            )
+            for group in groups.values():
+                positions = np.asarray(group['positions'], dtype=np.float32).reshape(-1, 3)
+                if positions.shape[0] == 0:
+                    continue
+                count = positions.shape[0]
+                prepared.meshes.append(ModelMesh(
+                    vertices=np.ascontiguousarray(positions),
+                    normals=np.ascontiguousarray(group['normals'], dtype=np.float32),
+                    uvs=np.ascontiguousarray(group['uvs'], dtype=np.float32).reshape(-1, 2),
+                    indices=np.arange(count, dtype=np.uint32),
+                    colour=group['colour'],
+                    texture=group['texture'],
+                    alpha=group['alpha'],
+                    skinned=group['skinned'],
+                    animated=group['animated'],
+                ))
+                lower = np.minimum(lower, positions.min(axis=0))
+                upper = np.maximum(upper, positions.max(axis=0))
+        for child in children.get(node, ()):
+            visit(child, matrix)
+
+    for root in roots:
+        visit(root, np.identity(4, dtype=np.float32))
+    # A malformed model can contain nodes the tree resolver could not attach.
+    # Draw those at the origin instead of silently dropping their geometry.
+    for node in getattr(model, 'nodes', ()) or ():
+        if node is not None and node not in seen:
+            visit(node, np.identity(4, dtype=np.float32))
+
+    if not math.isfinite(float(lower[0])):
+        prepared.bounds = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    else:
+        prepared.bounds = tuple(float(value) for value in (*lower, *upper))
+    return prepared

@@ -20,6 +20,7 @@ from neveredit.util import neverglobals
 from neveredit.util.nwn_paths import find_nwn_key
 
 from .archive import is_supported_archive
+from .model_loader import ModelLoader
 from .resource_kinds import ResourceKind, kind_for_extension
 from .strrefs import StrRefResolver
 
@@ -77,6 +78,7 @@ class ResourceLibrary:
         self.erf = None
         self.manager = None
         self.strrefs = StrRefResolver()
+        self.models = ModelLoader(self)
         self._entries = []
 
     @property
@@ -104,6 +106,7 @@ class ResourceLibrary:
         self.erf = None
         self.archive_path = None
         self.strrefs = StrRefResolver()
+        self.models.clear()
         self._entries = []
 
     def attach_game(self, nwn_dir):
@@ -117,6 +120,7 @@ class ResourceLibrary:
         if self.archive_path:
             manager.addMODFile(self.archive_path)
         self.strrefs = StrRefResolver.from_manager(manager)
+        self.models.clear()
         self.manager = manager
         self.game_dir = nwn_dir
         self._rebuild_entries()
@@ -185,6 +189,10 @@ class ResourceLibrary:
         if isinstance(data, str):
             return self.parse_tileset(data)
         return None
+
+    def get_model(self, resref):
+        """Return a parsed MDL model for *resref*, or ``None`` if unavailable."""
+        return self.models.get(resref)
 
     def parse_entry(self, entry):
         """Interpret one resource; unknown types are returned as raw bytes."""

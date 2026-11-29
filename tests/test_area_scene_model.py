@@ -66,6 +66,12 @@ def test_scene_tiles_keep_height_orientation_and_textures():
     assert tile.wall_quads[0][0][2] == 0.0
     assert tile.colour == tile_colour(5)
 
+    assert len(scene.models) == 1
+    instance = scene.models[0]
+    assert instance.resref == 'ttr01_5'
+    assert instance.position == (5.0, 5.0, 10.0)
+    assert instance.bearing == 90.0
+
 
 def test_scene_objects_keep_world_positions_and_kind_colours():
     scene = build_area_scene_model(_model())

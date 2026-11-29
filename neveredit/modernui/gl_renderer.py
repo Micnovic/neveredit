@@ -6,29 +6,74 @@ input. Fixed-function OpenGL 2.1 calls are used to stay compatible with the
 classic macOS wx canvas and with later Windows/Linux ports.
 """
 
+import logging
 import math
+from dataclasses import dataclass
 
 import numpy as np
 from OpenGL.GL import (
-    GL_COLOR_BUFFER_BIT, GL_DEPTH_BUFFER_BIT, GL_DEPTH_TEST, GL_LINES,
-    GL_LINEAR, GL_MODELVIEW, GL_PROJECTION, GL_QUADS, GL_RGBA,
-    GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER,
-    GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE,
-    GL_RENDER, GL_SELECT, GL_UNPACK_ALIGNMENT, GL_UNSIGNED_BYTE,
-    glBegin, glBindTexture, glClear, glClearColor,
-    glColor3f, glColor3fv, glDeleteTextures, glDisable, glEnable, glEnd,
-    glGenTextures, glInitNames, glLoadIdentity, glLoadName, glMatrixMode,
-    glPixelStorei, glPopMatrix, glPushMatrix, glPushName, glRenderMode,
-    glSelectBuffer, glTexCoord2f, glTexImage2D, glTexParameteri, glVertex3f,
-    glViewport,
+    GL_ARRAY_BUFFER, GL_BLEND, GL_COLOR_BUFFER_BIT, GL_DEPTH_BUFFER_BIT,
+    GL_DEPTH_TEST, GL_ELEMENT_ARRAY_BUFFER, GL_FLOAT, GL_LINES, GL_LINEAR,
+    GL_MODELVIEW, GL_ONE_MINUS_SRC_ALPHA, GL_PROJECTION, GL_QUADS, GL_RGBA,
+    GL_SRC_ALPHA, GL_STATIC_DRAW, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+    GL_TEXTURE_MAG_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T,
+    GL_CLAMP_TO_EDGE, GL_RENDER, GL_SELECT, GL_TRIANGLES, GL_UNPACK_ALIGNMENT,
+    GL_UNSIGNED_BYTE, GL_UNSIGNED_INT, GL_VERTEX_ARRAY, GL_NORMAL_ARRAY,
+    GL_TEXTURE_COORD_ARRAY, glBegin, glBindBuffer, glBindTexture,
+    glBufferData, glClear, glClearColor, glColor3f, glColor3fv,
+    glDeleteBuffers, glDeleteTextures, glDisable, glDisableClientState,
+    glDrawElements, glEnable, glEnableClientState, glEnd, glGenBuffers,
+    glGenTextures, glInitNames, glIsEnabled, glLoadIdentity, glLoadName,
+    glMatrixMode, glNormalPointer, glPixelStorei, glPopMatrix, glPushMatrix,
+    glPushName, glRenderMode, glRotatef, glSelectBuffer, glTexCoord2f,
+    glTexCoordPointer, glTexImage2D, glTexParameteri, glTranslatef,
+    glVertex3f, glVertexPointer, glBlendFunc, glViewport,
 )
 from OpenGL.GLU import gluLookAt, gluPerspective, gluPickMatrix
 
 from .area_scene_model import DEFAULT_FOV, TILE_SIZE
+from .model_loader import ModelLoader
+from .model_scene import ModelMesh, prepare_model
 from .tile_textures import TileTextureCache
+
+logger = logging.getLogger('neveredit.modernui')
 
 PICK_SQUARE = 6.0
 PICK_BUFFER_SIZE = 512
+
+
+@dataclass(frozen=True)
+class UploadedMesh:
+    """A model mesh stored in GL buffer objects."""
+
+    mesh: ModelMesh
+    vertices: int
+    normals: int
+    texcoords: int
+    indices: int
+
+    @property
+    def index_count(self):
+        return len(self.mesh.indices)
+
+
+@dataclass
+class UploadedModel:
+    """GL buffers for one prepared model resource."""
+
+    meshes: list = None
+    bounds: tuple = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    centre: tuple = (0.0, 0.0, 0.0)
+    radius: float = 0.0
+
+    def __post_init__(self):
+        if self.meshes is None:
+            self.meshes = []
+        lower = np.asarray(self.bounds[:3], dtype=np.float64)
+        upper = np.asarray(self.bounds[3:], dtype=np.float64)
+        centre = (lower + upper) * 0.5
+        self.centre = tuple(float(value) for value in centre)
+        self.radius = float(np.linalg.norm(upper - centre))
 
 
 def shade(colour, factor):
@@ -77,9 +122,11 @@ def parse_selection_hits(buffer, hits, tile_count, object_count):
 class GLRenderer:
     """Rendering and picking for a read-only area scene."""
 
-    def __init__(self, texture_cache=None):
+    def __init__(self, texture_cache=None, model_loader=None):
         self.texture_cache = texture_cache or TileTextureCache()
+        self.models = model_loader or ModelLoader()
         self._textures = {}
+        self._model_cache = {}
 
     def setup(self):
         """Set persistent GL state; the caller must have a current context."""
@@ -91,11 +138,16 @@ class GLRenderer:
     def resize(self, width, height):
         glViewport(0, 0, max(1, int(width)), max(1, int(height)))
 
-    def render(self, scene, camera, width, height, textures=True):
+    def render(self, scene, camera, width, height, textures=True, models=False):
         """Draw *scene* from *camera* into the current GL context."""
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         self._setup_camera(camera, width, height)
-        self._draw_tiles(scene, textures=textures)
+        if models:
+            self._draw_models(
+                scene, textures=textures, camera=camera, width=width, height=height,
+            )
+        else:
+            self._draw_tiles(scene, textures=textures)
         self._draw_walls(scene)
         self._draw_objects(scene)
 
@@ -145,11 +197,21 @@ class GLRenderer:
         )
 
     def destroy(self):
-        """Release GL textures; call with the context still current."""
+        """Release GL textures and buffers; call with the context current."""
         textures = [texture for texture in self._textures.values() if texture]
         if textures:
             glDeleteTextures(textures)
         self._textures.clear()
+        buffers = []
+        for uploaded in self._model_cache.values():
+            if uploaded is None:
+                continue
+            for mesh in uploaded.meshes:
+                buffers.extend((mesh.vertices, mesh.normals,
+                                mesh.texcoords, mesh.indices))
+        if buffers:
+            glDeleteBuffers(len(buffers), buffers)
+        self._model_cache.clear()
 
     def _setup_camera(self, camera, width, height):
         self.resize(width, height)
@@ -205,6 +267,175 @@ class GLRenderer:
             glBindTexture(GL_TEXTURE_2D, 0)
         self._textures[resref] = texture
         return texture
+
+    @staticmethod
+    def _buffer_id(generated):
+        return int(generated[0]) if hasattr(generated, '__len__') else int(generated)
+
+    def _upload_model(self, prepared):
+        uploaded = UploadedModel(bounds=prepared.bounds)
+        for mesh in prepared.meshes:
+            vertices = self._buffer_id(glGenBuffers(1))
+            glBindBuffer(GL_ARRAY_BUFFER, vertices)
+            glBufferData(GL_ARRAY_BUFFER, mesh.vertices, GL_STATIC_DRAW)
+
+            normals = self._buffer_id(glGenBuffers(1))
+            glBindBuffer(GL_ARRAY_BUFFER, normals)
+            glBufferData(GL_ARRAY_BUFFER, mesh.normals, GL_STATIC_DRAW)
+
+            texcoords = self._buffer_id(glGenBuffers(1))
+            glBindBuffer(GL_ARRAY_BUFFER, texcoords)
+            glBufferData(GL_ARRAY_BUFFER, mesh.uvs, GL_STATIC_DRAW)
+
+            indices = self._buffer_id(glGenBuffers(1))
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices)
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, mesh.indices, GL_STATIC_DRAW)
+            uploaded.meshes.append(UploadedMesh(
+                mesh, vertices, normals, texcoords, indices,
+            ))
+        glBindBuffer(GL_ARRAY_BUFFER, 0)
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0)
+        return uploaded
+
+    def _uploaded_model(self, resref):
+        key = str(resref or '').rstrip('\0').strip().casefold()
+        if not key:
+            return None
+        if key in self._model_cache:
+            return self._model_cache[key]
+
+        uploaded = None
+        try:
+            prepared = prepare_model(self.models.get(key))
+            if not prepared.is_empty:
+                uploaded = self._upload_model(prepared)
+        except Exception:
+            logger.warning('could not prepare model %s', key, exc_info=True)
+        self._model_cache[key] = uploaded
+        return uploaded
+
+    def _draw_uploaded_model(self, uploaded, textures=True):
+        glEnableClientState(GL_VERTEX_ARRAY)
+        glEnableClientState(GL_NORMAL_ARRAY)
+        glEnableClientState(GL_TEXTURE_COORD_ARRAY)
+        blend_was_enabled = bool(glIsEnabled(GL_BLEND))
+        try:
+            for item in uploaded.meshes:
+                mesh = item.mesh
+                texture = self._texture(mesh.texture) if textures and mesh.texture else 0
+                if texture:
+                    glEnable(GL_TEXTURE_2D)
+                    glBindTexture(GL_TEXTURE_2D, texture)
+                    glColor3f(1.0, 1.0, 1.0)
+                else:
+                    glDisable(GL_TEXTURE_2D)
+                    glBindTexture(GL_TEXTURE_2D, 0)
+                    glColor3fv(mesh.colour)
+
+                want_blend = mesh.alpha < 1.0
+                if want_blend and not blend_was_enabled:
+                    glEnable(GL_BLEND)
+                    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+                elif not want_blend and blend_was_enabled:
+                    glDisable(GL_BLEND)
+
+                glBindBuffer(GL_ARRAY_BUFFER, item.vertices)
+                glVertexPointer(3, GL_FLOAT, 0, None)
+                glBindBuffer(GL_ARRAY_BUFFER, item.normals)
+                glNormalPointer(GL_FLOAT, 0, None)
+                glBindBuffer(GL_ARRAY_BUFFER, item.texcoords)
+                glTexCoordPointer(2, GL_FLOAT, 0, None)
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, item.indices)
+                glDrawElements(GL_TRIANGLES, item.index_count, GL_UNSIGNED_INT, None)
+        finally:
+            glBindBuffer(GL_ARRAY_BUFFER, 0)
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0)
+            glDisableClientState(GL_TEXTURE_COORD_ARRAY)
+            glDisableClientState(GL_NORMAL_ARRAY)
+            glDisableClientState(GL_VERTEX_ARRAY)
+            glBindTexture(GL_TEXTURE_2D, 0)
+            glDisable(GL_TEXTURE_2D)
+            if not blend_was_enabled:
+                glDisable(GL_BLEND)
+
+    def _draw_fallback_tile(self, tile, textures=True):
+        texture = self._texture(tile.image_resref) if textures and tile.image_resref else 0
+        if texture:
+            glEnable(GL_TEXTURE_2D)
+            glBindTexture(GL_TEXTURE_2D, texture)
+            glColor3f(1.0, 1.0, 1.0)
+        else:
+            glDisable(GL_TEXTURE_2D)
+            glBindTexture(GL_TEXTURE_2D, 0)
+            glColor3f(*tile.colour)
+        glBegin(GL_QUADS)
+        self._tile_quad(tile)
+        glEnd()
+
+    @staticmethod
+    def _instance_visible(instance, uploaded, camera, aspect):
+        """Conservative bounding-sphere test against the current view."""
+        if camera is None or uploaded.radius <= 0.0:
+            return True
+        eye = np.asarray(camera.eye(), dtype=np.float64)
+        target = np.asarray(
+            (camera.target_x, camera.target_y, camera.target_z), dtype=np.float64,
+        )
+        forward = target - eye
+        distance = float(np.linalg.norm(forward))
+        if distance < 1e-8:
+            return True
+        forward /= distance
+        right = np.cross(forward, (0.0, 0.0, 1.0))
+        right_norm = float(np.linalg.norm(right))
+        right = right / right_norm if right_norm > 1e-8 else np.array((1.0, 0.0, 0.0))
+        up = np.cross(right, forward)
+        up_norm = float(np.linalg.norm(up))
+        up = up / up_norm if up_norm > 1e-8 else np.array((0.0, 0.0, 1.0))
+
+        angle = math.radians(instance.bearing)
+        cos_a, sin_a = math.cos(angle), math.sin(angle)
+        cx, cy, cz = uploaded.centre
+        centre = np.asarray((
+            instance.x + cx * cos_a - cy * sin_a,
+            instance.y + cx * sin_a + cy * cos_a,
+            instance.z + cz,
+        ), dtype=np.float64)
+        offset = centre - eye
+        depth = float(np.dot(offset, forward))
+        if depth < -uploaded.radius:
+            return False
+        half_height = math.tan(math.radians(DEFAULT_FOV) * 0.5) * max(depth, 0.1)
+        half_width = half_height * aspect
+        return (
+            abs(float(np.dot(offset, right))) <= half_width + uploaded.radius
+            and abs(float(np.dot(offset, up))) <= half_height + uploaded.radius
+        )
+
+    def _draw_models(self, scene, textures=True, camera=None, width=0, height=0):
+        instances = {}
+        for instance in getattr(scene, 'models', ()):
+            instances.setdefault(instance.resref, []).append(instance)
+
+        aspect = max(1, width) / max(1, height)
+        for resref, items in instances.items():
+            uploaded = self._uploaded_model(resref)
+            if uploaded is None:
+                for instance in items:
+                    tile = scene.tile_at(instance.x, instance.y)
+                    if tile is not None:
+                        self._draw_fallback_tile(tile, textures=textures)
+                continue
+            for instance in items:
+                if not self._instance_visible(instance, uploaded, camera, aspect):
+                    continue
+                glPushMatrix()
+                glTranslatef(instance.x, instance.y, instance.z)
+                glRotatef(instance.bearing, 0.0, 0.0, 1.0)
+                self._draw_uploaded_model(uploaded, textures=textures)
+                glPopMatrix()
+        glBindTexture(GL_TEXTURE_2D, 0)
+        glDisable(GL_TEXTURE_2D)
 
     def _draw_tiles(self, scene, picking=False, textures=True):
         groups = {}

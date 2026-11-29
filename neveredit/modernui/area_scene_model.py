@@ -117,6 +117,21 @@ class SceneTile:
 
 
 @dataclass(frozen=True)
+class SceneModelInstance:
+    """One tile model placed in world coordinates."""
+
+    resref: str
+    x: float
+    y: float
+    z: float
+    bearing: float
+
+    @property
+    def position(self):
+        return (self.x, self.y, self.z)
+
+
+@dataclass(frozen=True)
 class SceneObject:
     """A placed instance expressed as a marker in world coordinates."""
 
@@ -148,6 +163,7 @@ class AreaSceneModel:
     tileset: str = ''
     tiles: List[SceneTile] = field(default_factory=list)
     objects: List[SceneObject] = field(default_factory=list)
+    models: List[SceneModelInstance] = field(default_factory=list)
 
     @property
     def is_empty(self):
@@ -198,6 +214,17 @@ def build_area_scene_model(area):
                 colour=tile_colour(getattr(cell, 'tile_id', -1)),
             ))
 
+    models = [
+        SceneModelInstance(
+            resref=tile.model_resref,
+            x=tile.centre[0],
+            y=tile.centre[1],
+            z=tile.centre[2],
+            bearing=float(tile.orientation * 90),
+        )
+        for tile in tiles if tile.model_resref
+    ]
+
     objects = []
     for obj in getattr(area, 'objects', []):
         objects.append(SceneObject(
@@ -222,6 +249,7 @@ def build_area_scene_model(area):
         tileset=str(getattr(area, 'tileset', '') or ''),
         tiles=tiles,
         objects=objects,
+        models=models,
     )
 
 

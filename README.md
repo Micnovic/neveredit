@@ -26,7 +26,7 @@ Note that this used an external open source Neverwinter Nights script compiler w
 
 - Read-only semantic property pages for GFF resources, grouped by section, plus the GFF tree and a hex dump at the end.
 - DLG: conversation tree with NPC/PC/link nodes and a word-wrapped detail pane.
-- ARE/GIT: read-only 3D area view with stepped tile heights, textured tiles, object markers, orbit/pan/zoom, picking and a detail pane, followed by the existing 2D map with 1–16x zoom, scrollbars and middle-button panning.
+- ARE/GIT: read-only 3D area view with stepped tile heights, textured tiles, real tile models (toggleable, smooth-shaded and frustum-culled), object markers, orbit/pan/zoom, picking and a detail pane, followed by the existing 2D map with 1–16x zoom, scrollbars and middle-button panning.
 - 2DA grid; TLK string list (currently the first 1000 entries only); text view for NSS, TXT, INI, TXI, MDL, SET and PLT; images; hex fallback.
 - All-black TGA textures fall back to the base tile colour.
 
@@ -62,7 +62,7 @@ Priority order:
 3. **SET tilesets** — a visual grid of all tiles with IDs and TGA names instead of plain text; this fits well with the area map.
 4. **TLK** — a full virtualized table with search and pagination, without the 1000-entry limit; show both `dialog.tlk` and custom module TLK files.
 5. **Walkmeshes (`WOK`, `DWK`, `PWK`)** — parse into a wx-free model and overlay a 2D triangle/edge view on the area map; 3D later.
-6. **MDL/MDX** — instead of plain text: a node/mesh/animation tree via `MDLFile`, then a 3D viewport if needed.
+6. **MDL viewer** — area tile models are now parsed with vendored `cleanmodels` and drawn in the 3D map; a standalone node/mesh/animation tree viewer is still pending.
 7. **NCS/NSS** — an NCS bytecode disassembler and NWScript syntax highlighting for NSS.
 8. **Small gaps** — classify `DFT`, `LTR` and `NDB` as `TEXT`; show `ITP`/`PTM`/`PTT` palettes and `GIC` as tables/grids.
 9. **Archives (`KEY`/`BIF`/`ERF`)** — an inspector for installed data and module contents.

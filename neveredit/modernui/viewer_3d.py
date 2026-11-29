@@ -13,6 +13,7 @@ from .area_scene_model import (
     build_area_scene_model,
 )
 from .gl_renderer import GLRenderer
+from .model_loader import ModelLoader
 from .tile_textures import TileTextureCache
 
 logger = logging.getLogger('neveredit.modernui')
@@ -30,8 +31,10 @@ class Area3DViewer(wx.Panel):
         self.scene = build_area_scene_model(model)
         self.camera = SceneCamera.for_model(self.scene)
         self.textures = TileTextureCache(resources)
-        self.renderer = GLRenderer(self.textures)
+        self.models = ModelLoader(resources)
+        self.renderer = GLRenderer(self.textures, self.models)
         self._textures_enabled = True
+        self._models_enabled = True
         self._selection = None
         self._drag = None
         self._gl_ready = False
@@ -56,6 +59,8 @@ class Area3DViewer(wx.Panel):
         self.top_button = wx.Button(self, -1, 'Top view')
         self.texture_button = wx.ToggleButton(self, -1, 'Textures')
         self.texture_button.SetValue(True)
+        self.model_button = wx.ToggleButton(self, -1, 'Models')
+        self.model_button.SetValue(True)
         self.hint = wx.StaticText(
             self, -1, 'LMB: orbit  MMB/RMB: pan  wheel: zoom',
         )
@@ -64,6 +69,7 @@ class Area3DViewer(wx.Panel):
         toolbar.Add(self.reset_button, 0, wx.ALL, 2)
         toolbar.Add(self.top_button, 0, wx.ALL, 2)
         toolbar.Add(self.texture_button, 0, wx.ALL, 2)
+        toolbar.Add(self.model_button, 0, wx.ALL, 2)
         toolbar.AddStretchSpacer(1)
         toolbar.Add(self.hint, 0, wx.ALIGN_CENTER_VERTICAL | wx.ALL, 4)
 
@@ -97,6 +103,7 @@ class Area3DViewer(wx.Panel):
         self.reset_button.Bind(wx.EVT_BUTTON, self.on_reset)
         self.top_button.Bind(wx.EVT_BUTTON, self.on_top)
         self.texture_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_textures)
+        self.model_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_models)
         self.Bind(wx.EVT_WINDOW_DESTROY, self.on_destroy)
 
     def _ensure_context(self):
@@ -140,6 +147,7 @@ class Area3DViewer(wx.Panel):
             self.renderer.render(
                 self.scene, self.camera, width, height,
                 textures=self._textures_enabled,
+                models=self._models_enabled,
             )
             self.canvas.SwapBuffers()
         event.Skip()
@@ -180,6 +188,11 @@ class Area3DViewer(wx.Panel):
 
     def on_textures(self, event):
         self._textures_enabled = bool(self.texture_button.GetValue())
+        self.canvas.Refresh()
+        event.Skip()
+
+    def on_models(self, event):
+        self._models_enabled = bool(self.model_button.GetValue())
         self.canvas.Refresh()
         event.Skip()
 

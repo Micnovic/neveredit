@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "neveredit-core"
 version = "0.8.2b2"
 description = "Python 3 port of neveredit's Neverwinter Nights file-format core"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = ["numpy", "Pillow"]
 
 [project.optional-dependencies]
@@ -24,6 +24,8 @@ packages = [
     "neveredit.modernui",
     "neveredit.openglcontext",
     "neveredit.util",
+    "neveredit.vendor",
+    "neveredit.vendor.cleanmodels",
 ]
 
 [tool.pytest.ini_options]

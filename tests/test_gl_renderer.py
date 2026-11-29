@@ -1,7 +1,10 @@
 """Tests for GL-independent helpers in the OpenGL renderer."""
 
+from types import SimpleNamespace
+
 from neveredit.modernui.gl_renderer import (
     GLRenderer,
+    UploadedModel,
     decode_pick_name,
     encode_pick_name,
     parse_selection_hits,
@@ -46,3 +49,25 @@ def test_renderer_keeps_an_injected_texture_cache():
 
     assert renderer.texture_cache is cache
     assert renderer._textures == {}
+
+
+def test_renderer_keeps_an_injected_model_loader():
+    loader = object()
+
+    renderer = GLRenderer(model_loader=loader)
+
+    assert renderer.models is loader
+    assert renderer._model_cache == {}
+
+
+def test_model_instances_are_culled_outside_the_view():
+    camera = SimpleNamespace(
+        eye=lambda: (0.0, 0.0, 50.0),
+        target_x=0.0, target_y=0.0, target_z=0.0,
+    )
+    uploaded = UploadedModel(bounds=(0.0, 0.0, 0.0, 10.0, 10.0, 0.0))
+    near = SimpleNamespace(x=5.0, y=5.0, z=0.0, bearing=0.0)
+    far = SimpleNamespace(x=10000.0, y=10000.0, z=0.0, bearing=0.0)
+
+    assert GLRenderer._instance_visible(near, uploaded, camera, 1.0) is True
+    assert GLRenderer._instance_visible(far, uploaded, camera, 1.0) is False
