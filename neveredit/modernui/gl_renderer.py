@@ -13,21 +13,23 @@ from dataclasses import dataclass
 import numpy as np
 from OpenGL.GL import (
     GL_ARRAY_BUFFER, GL_BLEND, GL_COLOR_BUFFER_BIT, GL_DEPTH_BUFFER_BIT,
-    GL_DEPTH_TEST, GL_ELEMENT_ARRAY_BUFFER, GL_FLOAT, GL_LINES, GL_LINEAR,
-    GL_MODELVIEW, GL_ONE_MINUS_SRC_ALPHA, GL_PROJECTION, GL_QUADS, GL_RGBA,
-    GL_SRC_ALPHA, GL_STATIC_DRAW, GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
-    GL_TEXTURE_MAG_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T,
-    GL_REPEAT, GL_RENDER, GL_SELECT, GL_TRIANGLES, GL_UNPACK_ALIGNMENT,
-    GL_UNSIGNED_BYTE, GL_UNSIGNED_INT, GL_VERTEX_ARRAY, GL_NORMAL_ARRAY,
-    GL_TEXTURE_COORD_ARRAY, glBegin, glBindBuffer, glBindTexture,
-    glBufferData, glClear, glClearColor, glColor3f, glColor3fv,
-    glDeleteBuffers, glDeleteTextures, glDisable, glDisableClientState,
-    glDrawElements, glEnable, glEnableClientState, glEnd, glGenBuffers,
-    glGenTextures, glInitNames, glIsEnabled, glLoadIdentity, glLoadName,
-    glMatrixMode, glNormalPointer, glPixelStorei, glPopMatrix, glPushMatrix,
-    glPushName, glRenderMode, glRotatef, glSelectBuffer, glTexCoord2f,
-    glTexCoordPointer, glTexImage2D, glTexParameteri, glTranslatef,
-    glVertex3f, glVertexPointer, glBlendFunc, glViewport,
+    GL_DEPTH_TEST, GL_DEPTH_WRITEMASK, GL_ELEMENT_ARRAY_BUFFER, GL_FLOAT,
+    GL_LINES, GL_LINEAR, GL_MODELVIEW, GL_ONE_MINUS_SRC_ALPHA, GL_PROJECTION,
+    GL_FALSE, GL_QUADS, GL_REPEAT, GL_RENDER, GL_RGBA, GL_SELECT,
+    GL_SRC_ALPHA, GL_STATIC_DRAW, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER,
+    GL_TEXTURE_MIN_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TRIANGLES,
+    GL_TRUE, GL_UNPACK_ALIGNMENT, GL_UNSIGNED_BYTE, GL_UNSIGNED_INT,
+    GL_VERTEX_ARRAY,
+    GL_NORMAL_ARRAY, GL_TEXTURE_COORD_ARRAY, glBegin, glBindBuffer,
+    glBindTexture, glBlendFunc, glBufferData, glClear, glClearColor,
+    glColor3f, glColor3fv, glDeleteBuffers, glDeleteTextures, glDepthMask,
+    glDisable, glDisableClientState, glDrawElements, glEnable,
+    glEnableClientState, glEnd, glGenBuffers, glGenTextures, glGetBoolean,
+    glInitNames, glIsEnabled, glLoadIdentity, glLoadName, glMatrixMode,
+    glNormalPointer, glPixelStorei, glPopMatrix, glPushMatrix, glPushName,
+    glRenderMode, glRotatef, glSelectBuffer, glTexCoord2f, glTexCoordPointer,
+    glTexImage2D, glTexParameteri, glTranslatef, glVertex3f, glVertexPointer,
+    glViewport,
 )
 from OpenGL.GLU import gluLookAt, gluPerspective, gluPickMatrix
 
@@ -126,6 +128,7 @@ class GLRenderer:
         self.texture_cache = texture_cache or TileTextureCache()
         self.models = model_loader or ModelLoader()
         self._textures = {}
+        self._texture_alpha = {}
         self._model_cache = {}
 
     def setup(self):
@@ -202,6 +205,7 @@ class GLRenderer:
         if textures:
             glDeleteTextures(textures)
         self._textures.clear()
+        self._texture_alpha.clear()
         buffers = []
         for uploaded in self._model_cache.values():
             if uploaded is None:
@@ -250,10 +254,12 @@ class GLRenderer:
             return self._textures[key]
         image = self.texture_cache.get(resref, allow_blank=allow_blank)
         texture = 0
+        has_alpha = False
         if image is not None:
             rgba = np.frombuffer(
                 image.convert('RGBA').tobytes(), dtype=np.uint8,
             )
+            has_alpha = bool(np.any(rgba[3::4] < 255))
             generated = glGenTextures(1)
             texture = int(generated[0]) if hasattr(generated, '__len__') else int(generated)
             glBindTexture(GL_TEXTURE_2D, texture)
@@ -267,6 +273,7 @@ class GLRenderer:
             )
             glBindTexture(GL_TEXTURE_2D, 0)
         self._textures[key] = texture
+        self._texture_alpha[key] = has_alpha
         return texture
 
     @staticmethod
@@ -320,12 +327,26 @@ class GLRenderer:
         glEnableClientState(GL_NORMAL_ARRAY)
         glEnableClientState(GL_TEXTURE_COORD_ARRAY)
         blend_was_enabled = bool(glIsEnabled(GL_BLEND))
+        depth_mask_was_enabled = bool(glGetBoolean(GL_DEPTH_WRITEMASK))
         try:
+            draws = []
             for item in uploaded.meshes:
                 mesh = item.mesh
                 texture = self._texture(
                     mesh.texture, allow_blank=True,
                 ) if textures and mesh.texture else 0
+                texture_alpha = bool(
+                    texture and self._texture_alpha.get((mesh.texture, True), False)
+                )
+                transparent = mesh.alpha < 1.0 or texture_alpha
+                draws.append((transparent, item, texture))
+
+            # Draw opaque geometry first, then alpha gradients/decals. Transparent
+            # fragments must not write depth or they would hide what is behind
+            # them even where their texture alpha is zero.
+            draws.sort(key=lambda draw: draw[0])
+            for transparent, item, texture in draws:
+                mesh = item.mesh
                 if texture:
                     glEnable(GL_TEXTURE_2D)
                     glBindTexture(GL_TEXTURE_2D, texture)
@@ -335,12 +356,13 @@ class GLRenderer:
                     glBindTexture(GL_TEXTURE_2D, 0)
                     glColor3fv(mesh.colour)
 
-                want_blend = mesh.alpha < 1.0
-                if want_blend and not blend_was_enabled:
+                if transparent:
                     glEnable(GL_BLEND)
                     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-                elif not want_blend and blend_was_enabled:
+                    glDepthMask(GL_FALSE)
+                else:
                     glDisable(GL_BLEND)
+                    glDepthMask(GL_TRUE)
 
                 glBindBuffer(GL_ARRAY_BUFFER, item.vertices)
                 glVertexPointer(3, GL_FLOAT, 0, None)
@@ -358,6 +380,7 @@ class GLRenderer:
             glDisableClientState(GL_VERTEX_ARRAY)
             glBindTexture(GL_TEXTURE_2D, 0)
             glDisable(GL_TEXTURE_2D)
+            glDepthMask(GL_TRUE if depth_mask_was_enabled else GL_FALSE)
             if not blend_was_enabled:
                 glDisable(GL_BLEND)
 

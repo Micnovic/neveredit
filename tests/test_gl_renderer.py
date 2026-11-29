@@ -1,5 +1,6 @@
 """Tests for GL-independent helpers in the OpenGL renderer."""
 
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -8,6 +9,7 @@ from PIL import Image
 
 from neveredit.modernui.gl_renderer import (
     GLRenderer,
+    UploadedMesh,
     UploadedModel,
     decode_pick_name,
     encode_pick_name,
@@ -65,7 +67,7 @@ def test_renderer_keeps_an_injected_model_loader():
 
 
 def test_model_textures_keep_blank_images_with_a_separate_cache_key():
-    image = Image.new('RGB', (2, 2), (0, 0, 0))
+    image = Image.new('RGBA', (2, 2), (0, 0, 0, 0))
     calls = []
 
     def get(resref, allow_blank=False):
@@ -88,8 +90,57 @@ def test_model_textures_keep_blank_images_with_a_separate_cache_key():
 
     assert calls == [('black', True), ('black', False)]
     assert set(renderer._textures) == {('black', True), ('black', False)}
+    assert renderer._texture_alpha[('black', True)] is True
+    assert renderer._texture_alpha[('black', False)] is False
     assert (GL_TEXTURE_WRAP_S, GL_REPEAT) in wrap_calls
     assert (GL_TEXTURE_WRAP_T, GL_REPEAT) in wrap_calls
+
+
+def test_alpha_textures_are_drawn_last_without_depth_writes():
+    fade = SimpleNamespace(
+        texture='fade', alpha=1.0, colour=(1.0, 1.0, 1.0),
+        indices=[0, 1, 2, 0, 2, 3],
+    )
+    solid = SimpleNamespace(
+        texture='solid', alpha=1.0, colour=(1.0, 1.0, 1.0),
+        indices=[0, 1, 2],
+    )
+    uploaded = UploadedModel(meshes=[
+        UploadedMesh(fade, 1, 2, 3, 4),
+        UploadedMesh(solid, 5, 6, 7, 8),
+    ])
+    renderer = GLRenderer()
+    renderer._textures = {('fade', True): 12, ('solid', True): 11}
+    renderer._texture_alpha = {('fade', True): True, ('solid', True): False}
+    drawn = []
+    depth_writes = []
+
+    with ExitStack() as stack:
+        for name in (
+            'glEnableClientState', 'glDisableClientState', 'glBindTexture',
+            'glColor3f', 'glColor3fv', 'glBindBuffer', 'glVertexPointer',
+            'glNormalPointer', 'glTexCoordPointer', 'glEnable', 'glDisable',
+            'glBlendFunc',
+        ):
+            stack.enter_context(patch('neveredit.modernui.gl_renderer.' + name))
+        stack.enter_context(patch(
+            'neveredit.modernui.gl_renderer.glIsEnabled', return_value=False,
+        ))
+        stack.enter_context(patch(
+            'neveredit.modernui.gl_renderer.glGetBoolean', return_value=True,
+        ))
+        stack.enter_context(patch(
+            'neveredit.modernui.gl_renderer.glDrawElements',
+            side_effect=lambda mode, count, type_, offset: drawn.append(count),
+        ))
+        stack.enter_context(patch(
+            'neveredit.modernui.gl_renderer.glDepthMask',
+            side_effect=depth_writes.append,
+        ))
+        renderer._draw_uploaded_model(uploaded)
+
+    assert drawn == [3, 6]
+    assert depth_writes == [True, False, True]
 
 
 def test_empty_model_instances_do_not_draw_flat_fallback_tiles():
