@@ -1,5 +1,7 @@
 """Headless tests for MDL to render-geometry conversion."""
 
+import math
+
 import numpy as np
 
 from neveredit.modernui.model_loader import ModelLoader
@@ -43,6 +45,18 @@ def test_prepare_model_applies_parent_transforms():
 
     assert len(prepared.meshes) == 1
     assert np.allclose(prepared.meshes[0].vertices[0], (10.0, 0.0, 0.0))
+
+
+def test_orientation_is_axis_angle_not_quaternion():
+    model, node, _ = _synthetic_model()
+    node.orientation = (0.0, 0.0, 1.0, math.pi / 2.0)
+
+    vertices = prepare_model(model).meshes[0].vertices
+
+    # A 90-degree rotation around Z sends +X to +Y. Reading the same values as
+    # a quaternion treated ``0 0 1 pi/2`` as a tiny/invalid rotation instead.
+    assert np.allclose(vertices[0], (0.0, 0.0, 0.0))
+    assert np.allclose(vertices[1], (0.0, 1.0, 0.0), atol=1e-5)
 
 
 def test_prepare_model_handles_empty_and_untextured_models():

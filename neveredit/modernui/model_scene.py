@@ -15,6 +15,7 @@ import numpy as np
 
 from neveredit.vendor.cleanmodels.compiler_normals import generate_normals
 from neveredit.vendor.cleanmodels.compiler_tree import resolve_geom_tree
+from neveredit.vendor.cleanmodels.vec import rotation_matrix
 
 Vec3 = Tuple[float, float, float]
 Bounds = Tuple[float, float, float, float, float, float]
@@ -83,23 +84,25 @@ def _texture_resref(value):
 
 
 def _node_matrix(node):
-    """Compose a node's position, orientation quaternion and scale."""
+    """Compose a node's position, axis-angle orientation and scale.
+
+    NWN MDL ``orientation`` values are axis/angle (x, y, z, angle), not a
+    quaternion. Interpreting them as a quaternion rotated every mesh whose
+    orientation was ``0 0 1 0`` by 180 degrees, shifting faces away from their
+    tile. Use cleanmodels' game-accurate axis-angle matrix instead.
+    """
     matrix = np.identity(4, dtype=np.float32)
     position = np.asarray(getattr(node, 'position', (0.0, 0.0, 0.0)), dtype=np.float32)
     if position.shape == (3,):
         matrix[:3, 3] = position
-    orientation = tuple(getattr(node, 'orientation', None) or (0.0, 0.0, 0.0, 1.0))
-    qx, qy, qz, qw = (float(value) for value in (orientation + (0.0, 0.0, 0.0, 1.0))[:4])
-    length = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
-    if length > 0.0:
-        qx, qy, qz, qw = qx / length, qy / length, qz / length, qw / length
-    rotation = np.array([
-        [1.0 - 2.0 * (qy * qy + qz * qz), 2.0 * (qx * qy - qz * qw), 2.0 * (qx * qz + qy * qw)],
-        [2.0 * (qx * qy + qz * qw), 1.0 - 2.0 * (qx * qx + qz * qz), 2.0 * (qy * qz - qx * qw)],
-        [2.0 * (qx * qz - qy * qw), 2.0 * (qy * qz + qx * qw), 1.0 - 2.0 * (qx * qx + qy * qy)],
-    ], dtype=np.float32)
+    orientation = tuple(float(value) for value in (
+        getattr(node, 'orientation', None) or (0.0, 0.0, 1.0, 0.0)
+    )[:4])
+    rotation = rotation_matrix(list(orientation))
+    if rotation is not None:
+        matrix[:3, :3] = np.asarray(rotation, dtype=np.float32).reshape(3, 3)
     scale = float(getattr(node, 'scale', 1.0) or 1.0)
-    matrix[:3, :3] = rotation * scale
+    matrix[:3, :3] *= scale
     return matrix
 
 

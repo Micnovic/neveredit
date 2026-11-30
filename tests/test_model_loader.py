@@ -9,7 +9,7 @@ beginmodelgeom test
 node trimesh testmesh
   parent NULL
   position 1 2 3
-  orientation 0 0 0 1
+  orientation 0 0 1 0
   scale 1
   verts 3
     0 0 0
