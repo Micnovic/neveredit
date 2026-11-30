@@ -11,6 +11,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+from PIL import Image
 from OpenGL.GL import (
     GL_ARRAY_BUFFER, GL_BLEND, GL_COLOR_BUFFER_BIT, GL_DEPTH_BUFFER_BIT,
     GL_DEPTH_TEST, GL_DEPTH_WRITEMASK, GL_ELEMENT_ARRAY_BUFFER, GL_FLOAT,
@@ -256,9 +257,13 @@ class GLRenderer:
         texture = 0
         has_alpha = False
         if image is not None:
-            rgba = np.frombuffer(
-                image.convert('RGBA').tobytes(), dtype=np.uint8,
+            # TGA rows run top-to-bottom, GL texture rows run bottom-to-top.
+            # Flip on upload so authored V coordinates sample the same pixels
+            # as the game and the legacy GL viewer.
+            rgba_image = image.convert('RGBA').transpose(
+                Image.Transpose.FLIP_TOP_BOTTOM
             )
+            rgba = np.frombuffer(rgba_image.tobytes(), dtype=np.uint8)
             has_alpha = bool(np.any(rgba[3::4] < 255))
             generated = glGenTextures(1)
             texture = int(generated[0]) if hasattr(generated, '__len__') else int(generated)

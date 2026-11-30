@@ -97,6 +97,23 @@ def test_model_textures_keep_blank_images_with_a_separate_cache_key():
     assert (GL_TEXTURE_WRAP_T, GL_REPEAT) in wrap_calls
 
 
+def test_textures_are_uploaded_bottom_row_first():
+    image = Image.new('RGBA', (1, 2), (10, 20, 30, 255))
+    image.putpixel((0, 0), (100, 110, 120, 255))  # top
+    image.putpixel((0, 1), (200, 210, 220, 255))  # bottom
+    uploads = []
+
+    renderer = GLRenderer(SimpleNamespace(get=lambda *args, **kwargs: image))
+    with patch('neveredit.modernui.gl_renderer.glGenTextures', return_value=(7,)), \
+            patch('neveredit.modernui.gl_renderer.glBindTexture'), \
+            patch('neveredit.modernui.gl_renderer.glTexParameteri'), \
+            patch('neveredit.modernui.gl_renderer.glTexImage2D',
+                  side_effect=lambda *args: uploads.append(args)):
+        renderer._texture('ground')
+
+    assert bytes(uploads[0][-1]) == bytes((200, 210, 220, 255, 100, 110, 120, 255))
+
+
 def test_floor_geometry_marks_covered_tiles():
     scene = SimpleNamespace(width=2, height=2)
     mesh = SimpleNamespace(vertices=np.array([
