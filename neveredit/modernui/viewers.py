@@ -331,9 +331,12 @@ class AreaMapViewer(wx.Panel):
     MAX_DETAIL_HEIGHT = 180
     ZOOM_STEP = 1.25
     MAX_ZOOM = 16.0
-    # Experimental: mirror the whole 2D map horizontally. This affects tile
-    # placement and object positions, not the individual tile bitmaps (those
-    # come from TileTextureCache.rotated()).
+    # Experimental and empirical: mirror the whole 2D map horizontally. This
+    # affects tile placement and object positions, not the individual tile
+    # bitmaps (those come from TileTextureCache.rotated()). We do not yet
+    # understand why the 2D view needs X reversed, but with it the 2D and 3D
+    # views visibly agree on where every tile sits, so keep it documented
+    # rather than pretending this is a known game convention.
     MIRROR_X = True
 
     def __init__(self, parent, model, resources=None):
@@ -418,19 +421,32 @@ class AreaMapViewer(wx.Panel):
         return _wx_rgb(scene_tile_colour(tile_id))
 
     def _display_tile_x(self, tile_x):
-        """Column where model column *tile_x* is drawn in the 2D map."""
+        """Column where model column *tile_x* is drawn in the 2D map.
+
+        Empirical mirror: ``width - 1 - tile_x``. The reason it is required is
+        not understood; it is here because it makes 2D tile placement match
+        the 3D scene.
+        """
         if not self.MIRROR_X:
             return tile_x
         return self.model.width - 1 - int(tile_x)
 
     def _model_tile_x(self, display_x):
-        """Inverse of :meth:`_display_tile_x` for hit-testing."""
+        """Inverse of :meth:`_display_tile_x` for hit-testing.
+
+        Mirrors back into model coordinates so clicking a displayed tile still
+        reports the tile the 3D view shows at that position.
+        """
         if not self.MIRROR_X:
             return display_x
         return self.model.width - 1 - int(display_x)
 
     def _display_world_x(self, world_x):
-        """World X mapped into the horizontally mirrored 2D view."""
+        """World X mapped into the horizontally mirrored 2D view.
+
+        Same unexplained mirror as the tile grid, applied to continuous object
+        positions so objects stay aligned with their tiles.
+        """
         if not self.MIRROR_X:
             return world_x
         return self.model.width * TILE_SIZE - float(world_x)
@@ -582,6 +598,8 @@ class AreaMapViewer(wx.Panel):
                     self.model.tiles[index]
                     if index < len(self.model.tiles) else None
                 )
+                # Empirical X mirror; see MIRROR_X. Why the 2D view needs it
+                # is unknown, but it matches the 3D tile arrangement.
                 left = offset_x + self._display_tile_x(x) * size
                 top = offset_y + y * size
                 bitmap = self._bitmap(
@@ -605,6 +623,8 @@ class AreaMapViewer(wx.Panel):
         return max(3, min(8, int(cell / 3)))
 
     def _object_position(self, obj, cell, offset_x, offset_y):
+        # Keep objects under the empirically mirrored tile grid. The reason
+        # the mirror helps is still unknown; see MIRROR_X.
         return (
             offset_x + self._display_world_x(obj.x) / TILE_SIZE * cell,
             offset_y + obj.y / TILE_SIZE * cell,

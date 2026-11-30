@@ -17,7 +17,10 @@ logger = logging.getLogger('neveredit.modernui')
 # NWN's Tile_Orientation rotates a tile counter-clockwise on the 2D map:
 # orientation 1 puts the source's top-right corner at the displayed top-left.
 _ROTATE_90_CCW = getattr(Image, 'Transpose', Image).ROTATE_90
-# Experimental: the 2D map needs its tile images mirrored on both axes.
+# Experimental and empirical: both flips are applied even though we do not yet
+# understand why they are needed. Together they make the 2D minimap visibly
+# agree with the 3D view on tile placement. Only the 2D path uses them; the 3D
+# renderer reads the untouched source image through TileTextureCache.get().
 _FLIP_VERTICAL = getattr(Image, 'Transpose', Image).FLIP_TOP_BOTTOM
 _FLIP_HORIZONTAL = getattr(Image, 'Transpose', Image).FLIP_LEFT_RIGHT
 
@@ -59,9 +62,11 @@ class TileTextureCache:
         """Return the 2D-map variant of *resref* for ``orientation``.
 
         The image is rotated counter-clockwise by ``orientation`` quarters,
-        then mirrored vertically and horizontally.  Only this 2D path is
-        flipped; :meth:`get` still returns the source image unchanged for the
-        3D renderer.
+        then mirrored vertically and horizontally. The two mirrors are an
+        unexplained empirical fix: we do not know why they are required, but
+        with them the 2D and 3D views match externally on tile placement.
+        Only this 2D path is flipped; :meth:`get` still returns the source
+        image unchanged for the 3D renderer.
         """
         quarters = int(orientation or 0) % 4
         key = (resref, quarters)

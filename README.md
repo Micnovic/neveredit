@@ -6,6 +6,8 @@ This is an import of an old sourceforge project. Neveredit is an editor for Biow
 
 It also includes all the low level libraries and a command line tool to read and write the binary format files that the game uses.
 
+The modern viewer renders NWN areas in **3D** using the game's own tile models and textures, alongside the classic 2D top-down map.
+
 Note that this used an external open source Neverwinter Nights script compiler written in C - not included here.
 
 ![image](https://user-images.githubusercontent.com/9730025/150209168-d003adc6-a10b-47c4-8bb3-4c579e344e96.png)
@@ -43,7 +45,7 @@ Note that this used an external open source Neverwinter Nights script compiler w
 | Group | Extensions | Status |
 | --- | --- | --- |
 | GFF objects | IFO, BIC, UTC, UTI, UTD, UTP, UTW, UTT, UTS, UTE, UTM, FAC, JRL, GUI, ITP, PTM, PTT, GFF, GIC | Properties + GFF tree |
-| Maps | ARE, GIT | Map + properties + GFF |
+| Maps | ARE, GIT | 3D + 2D maps + properties + GFF |
 | Dialogs | DLG | Conversation + properties |
 | Tables | 2DA | Grid |
 | Images | BMP, TGA, DDS, PNG, JPG, JPEG | Image |
