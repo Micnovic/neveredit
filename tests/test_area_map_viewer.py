@@ -44,14 +44,15 @@ def test_area_map_viewer_renders_and_expands_tile_and_object():
         cell, offset_x, offset_y = viewer._metrics()
         _click(viewer, offset_x + 5, offset_y + 5)
         assert viewer.detail.IsShown()
-        assert 'Tile (0, 0)' in viewer.detail.GetValue()
-        assert 'Tile ID: 5' in viewer.detail.GetValue()
+        # Display column 0 holds model column 1 in the mirrored 2D map.
+        assert 'Tile (1, 0)' in viewer.detail.GetValue()
+        assert 'Tile ID: 6' in viewer.detail.GetValue()
 
         # The detail pane changes the canvas size, so recompute the mapping.
         cell, offset_x, offset_y = viewer._metrics()
         _click(
             viewer,
-            offset_x + 15.0 / 10.0 * cell,
+            offset_x + 5.0 / 10.0 * cell,
             offset_y + 5.0 / 10.0 * cell,
         )
         assert 'Creature: Goblin' in viewer.detail.GetValue()
@@ -59,6 +60,41 @@ def test_area_map_viewer_renders_and_expands_tile_and_object():
 
         viewer.canvas.Refresh()
         wx.Yield()
+        assert app.IsMainLoopRunning() is False
+    finally:
+        frame.Destroy()
+
+
+def test_tile_layout_is_mirrored_horizontally():
+    app = wx.App(False)
+    frame = wx.Frame(None, size=(640, 480))
+    try:
+        model = AreaMapModel(
+            name='demo', width=3, height=1, tileset='ttr01',
+            tiles=[TileCell(10), TileCell(11), TileCell(12)],
+        )
+        viewer = AreaMapViewer(frame, model)
+
+        assert [viewer._display_tile_x(x) for x in range(3)] == [2, 1, 0]
+        assert [viewer._model_tile_x(x) for x in range(3)] == [2, 1, 0]
+
+        obj = MapObject(
+            'creature', 'Goblin', 'GOB', 'nw_goblin',
+            5.0, 5.0, 0.0, tile_x=0, tile_y=0,
+        )
+        cell, offset_x, offset_y = viewer._metrics()
+        px, _ = viewer._object_position(obj, cell, offset_x, offset_y)
+        assert px == offset_x + 25.0 / 10.0 * cell
+
+        for display_x, expected_id in enumerate((12, 11, 10)):
+            cell, offset_x, offset_y = viewer._metrics()
+            _click(
+                viewer,
+                offset_x + (display_x + 0.5) * cell,
+                offset_y + 0.5 * cell,
+            )
+            assert 'Tile ID: {}'.format(expected_id) in viewer.detail.GetValue()
+
         assert app.IsMainLoopRunning() is False
     finally:
         frame.Destroy()
@@ -196,7 +232,7 @@ def test_zoomed_map_pans_with_middle_button_and_clicks_use_scrolled_coords():
         click.SetPosition(screen)
         before_click = viewer._view_start()
         viewer.on_click(click)
-        assert 'Tile (2, 1)' in viewer.detail.GetValue()
+        assert 'Tile (5, 1)' in viewer.detail.GetValue()
         assert viewer._view_start() == before_click
         assert app.IsMainLoopRunning() is False
     finally:

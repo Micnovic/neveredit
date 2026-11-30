@@ -331,6 +331,10 @@ class AreaMapViewer(wx.Panel):
     MAX_DETAIL_HEIGHT = 180
     ZOOM_STEP = 1.25
     MAX_ZOOM = 16.0
+    # Experimental: mirror the whole 2D map horizontally. This affects tile
+    # placement and object positions, not the individual tile bitmaps (those
+    # come from TileTextureCache.rotated()).
+    MIRROR_X = True
 
     def __init__(self, parent, model, resources=None):
         super().__init__(parent)
@@ -412,6 +416,24 @@ class AreaMapViewer(wx.Panel):
     @staticmethod
     def _tile_colour(tile_id):
         return _wx_rgb(scene_tile_colour(tile_id))
+
+    def _display_tile_x(self, tile_x):
+        """Column where model column *tile_x* is drawn in the 2D map."""
+        if not self.MIRROR_X:
+            return tile_x
+        return self.model.width - 1 - int(tile_x)
+
+    def _model_tile_x(self, display_x):
+        """Inverse of :meth:`_display_tile_x` for hit-testing."""
+        if not self.MIRROR_X:
+            return display_x
+        return self.model.width - 1 - int(display_x)
+
+    def _display_world_x(self, world_x):
+        """World X mapped into the horizontally mirrored 2D view."""
+        if not self.MIRROR_X:
+            return world_x
+        return self.model.width * TILE_SIZE - float(world_x)
 
     def _fit_cell(self, width, height):
         """Pixel size of one tile when the whole map is fitted into the view."""
@@ -560,7 +582,7 @@ class AreaMapViewer(wx.Panel):
                     self.model.tiles[index]
                     if index < len(self.model.tiles) else None
                 )
-                left = offset_x + x * size
+                left = offset_x + self._display_tile_x(x) * size
                 top = offset_y + y * size
                 bitmap = self._bitmap(
                     tile.image_resref, tile.orientation, size,
@@ -584,7 +606,7 @@ class AreaMapViewer(wx.Panel):
 
     def _object_position(self, obj, cell, offset_x, offset_y):
         return (
-            offset_x + obj.x / TILE_SIZE * cell,
+            offset_x + self._display_world_x(obj.x) / TILE_SIZE * cell,
             offset_y + obj.y / TILE_SIZE * cell,
         )
 
@@ -606,7 +628,8 @@ class AreaMapViewer(wx.Panel):
         if kind == 'tile':
             x, y = value
             dc.DrawRectangle(
-                offset_x + x * size, offset_y + y * size, size, size,
+                offset_x + self._display_tile_x(x) * size,
+                offset_y + y * size, size, size,
             )
         elif kind == 'object' and value < len(self.model.objects):
             obj = self.model.objects[value]
@@ -660,7 +683,8 @@ class AreaMapViewer(wx.Panel):
             self._show_detail(object_detail(self.model.objects[obj_index]))
         else:
             size = max(1, int(round(cell)))
-            tile_x = int((position.x - offset_x) // size)
+            display_x = int((position.x - offset_x) // size)
+            tile_x = self._model_tile_x(display_x)
             tile_y = int((position.y - offset_y) // size)
             if 0 <= tile_x < self.model.width and 0 <= tile_y < self.model.height:
                 self._selection = ('tile', (tile_x, tile_y))
