@@ -44,17 +44,22 @@ def test_blank_images_can_be_kept_for_model_textures():
     assert resources.lookups == [('black', 'TGA'), ('black', 'TGA')]
 
 
-def test_rotated_textures_match_clockwise_orientation_and_are_cached():
-    image = Image.new('RGBA', (2, 1))
-    image.putpixel((0, 0), (255, 0, 0, 255))
-    image.putpixel((1, 0), (0, 0, 255, 255))
+def test_rotated_textures_match_tile_orientation_and_are_cached():
+    # NWN maps displayed corner i to source corner (i + orientation) % 4,
+    # so orientation 1 moves the source's top-right pixel to the top-left.
+    image = Image.new('RGBA', (2, 2))
+    image.putpixel((0, 0), (255, 0, 0, 255))    # source top-left
+    image.putpixel((1, 0), (0, 255, 0, 255))    # source top-right
+    image.putpixel((0, 1), (0, 0, 255, 255))    # source bottom-left
+    image.putpixel((1, 1), (255, 255, 0, 255))  # source bottom-right
     cache = TileTextureCache(StubResources({'ok': image}))
 
     rotated = cache.rotated('ok', 1)
 
-    assert rotated.size == (1, 2)
-    assert rotated.getpixel((0, 0))[:3] == (255, 0, 0)
-    assert rotated.getpixel((0, 1))[:3] == (0, 0, 255)
+    assert rotated.getpixel((0, 0))[:3] == (0, 255, 0)
+    assert rotated.getpixel((1, 0))[:3] == (255, 255, 0)
+    assert rotated.getpixel((0, 1))[:3] == (255, 0, 0)
+    assert rotated.getpixel((1, 1))[:3] == (0, 0, 255)
     assert cache.rotated('ok', 1) is rotated
     assert cache.rotated('ok', 0) is image
     assert cache.rotated('ok', 4) is image

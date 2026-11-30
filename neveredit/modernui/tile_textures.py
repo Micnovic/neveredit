@@ -14,7 +14,9 @@ from .resource_model import is_blank_image
 
 logger = logging.getLogger('neveredit.modernui')
 
-_ROTATE_90_CW = getattr(Image, 'Transpose', Image).ROTATE_270
+# NWN's Tile_Orientation rotates a tile counter-clockwise on the 2D map:
+# orientation 1 puts the source's top-right corner at the displayed top-left.
+_ROTATE_90_CCW = getattr(Image, 'Transpose', Image).ROTATE_90
 
 
 class TileTextureCache:
@@ -51,7 +53,7 @@ class TileTextureCache:
         return image
 
     def rotated(self, resref, orientation=0):
-        """Return *resref* rotated clockwise by ``orientation`` quarters."""
+        """Return *resref* rotated counter-clockwise by ``orientation`` quarters."""
         quarters = int(orientation or 0) % 4
         key = (resref, quarters)
         if key in self._rotated:
@@ -59,6 +61,6 @@ class TileTextureCache:
         image = self.get(resref)
         if image is not None:
             for _ in range(quarters):
-                image = image.transpose(_ROTATE_90_CW)
+                image = image.transpose(_ROTATE_90_CCW)
         self._rotated[key] = image
         return image
