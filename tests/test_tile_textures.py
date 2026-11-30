@@ -47,7 +47,7 @@ def test_blank_images_can_be_kept_for_model_textures():
 def test_rotated_textures_match_tile_orientation_and_are_cached():
     # NWN maps displayed corner i to source corner (i + orientation) % 4.
     # The experimental 2D path rotates counter-clockwise and then mirrors the
-    # result vertically; get() must still expose the unmodified source image.
+    # result on both axes; get() must still expose the unmodified source image.
     image = Image.new('RGBA', (2, 2))
     image.putpixel((0, 0), (255, 0, 0, 255))    # source top-left
     image.putpixel((1, 0), (0, 255, 0, 255))    # source top-right
@@ -57,18 +57,19 @@ def test_rotated_textures_match_tile_orientation_and_are_cached():
 
     rotated = cache.rotated('ok', 1)
 
-    # CCW gives green/yellow over red/blue; the vertical flip swaps the rows.
-    assert rotated.getpixel((0, 0))[:3] == (255, 0, 0)
-    assert rotated.getpixel((1, 0))[:3] == (0, 0, 255)
-    assert rotated.getpixel((0, 1))[:3] == (0, 255, 0)
-    assert rotated.getpixel((1, 1))[:3] == (255, 255, 0)
+    # CCW gives green/yellow over red/blue; both flips turn that into
+    # blue/red over yellow/green.
+    assert rotated.getpixel((0, 0))[:3] == (0, 0, 255)
+    assert rotated.getpixel((1, 0))[:3] == (255, 0, 0)
+    assert rotated.getpixel((0, 1))[:3] == (255, 255, 0)
+    assert rotated.getpixel((1, 1))[:3] == (0, 255, 0)
     assert cache.rotated('ok', 1) is rotated
 
     unrotated = cache.rotated('ok', 0)
-    assert unrotated.getpixel((0, 0))[:3] == (0, 0, 255)
-    assert unrotated.getpixel((1, 0))[:3] == (255, 255, 0)
-    assert unrotated.getpixel((0, 1))[:3] == (255, 0, 0)
-    assert unrotated.getpixel((1, 1))[:3] == (0, 255, 0)
+    assert unrotated.getpixel((0, 0))[:3] == (255, 255, 0)
+    assert unrotated.getpixel((1, 0))[:3] == (0, 0, 255)
+    assert unrotated.getpixel((0, 1))[:3] == (0, 255, 0)
+    assert unrotated.getpixel((1, 1))[:3] == (255, 0, 0)
     assert cache.rotated('ok', 4) is unrotated
 
     # The 3D path keeps the original pixels.
