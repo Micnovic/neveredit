@@ -202,6 +202,47 @@ def test_alpha_textures_are_drawn_last_without_depth_writes():
     assert depth_writes == [True, False, True]
 
 
+def test_transparent_meshes_are_sorted_back_to_front_across_instances():
+    camera = SimpleNamespace(
+        eye=lambda: (0.0, 0.0, 100.0),
+        target_x=0.0, target_y=0.0, target_z=0.0,
+    )
+    mesh = SimpleNamespace(vertices=np.array([
+        (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0),
+    ], dtype=np.float32))
+    opaque_item = UploadedMesh(mesh, 0, 0, 0, 3, (0.0, 0.0, 0.0))
+    far_item = UploadedMesh(mesh, 1, 2, 3, 4, (0.0, 0.0, 0.0))
+    near_item = UploadedMesh(mesh, 5, 6, 7, 8, (0.0, 0.0, 0.0))
+    far = UploadedModel(
+        meshes=[opaque_item, far_item],
+        bounds=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+    )
+    near = UploadedModel(meshes=[near_item], bounds=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+    scene = SimpleNamespace(models=[
+        SimpleNamespace(resref='near', x=0.0, y=0.0, z=50.0, bearing=0.0),
+        SimpleNamespace(resref='far', x=0.0, y=0.0, z=0.0, bearing=0.0),
+    ])
+    renderer = GLRenderer()
+    renderer._uploaded_model = lambda resref: far if resref == 'far' else near
+    renderer._mesh_transparency = lambda item, textures=True: (
+        item is not opaque_item, 0,
+    )
+    renderer._instance_visible = lambda *args: True
+    drawn = []
+
+    with patch.object(renderer, '_draw_uploaded_model',
+                      side_effect=lambda uploaded, textures=True, items=None: drawn.append(items[0])), \
+            patch('neveredit.modernui.gl_renderer.glPushMatrix'), \
+            patch('neveredit.modernui.gl_renderer.glPopMatrix'), \
+            patch('neveredit.modernui.gl_renderer.glTranslatef'), \
+            patch('neveredit.modernui.gl_renderer.glRotatef'), \
+            patch('neveredit.modernui.gl_renderer.glBindTexture'), \
+            patch('neveredit.modernui.gl_renderer.glDisable'):
+        renderer._draw_models(scene, camera=camera, width=100, height=100)
+
+    assert drawn == [opaque_item, far_item, near_item]
+
+
 def test_empty_model_instances_do_not_draw_flat_fallback_tiles():
     scene = SimpleNamespace(models=[
         SimpleNamespace(resref='empty', x=5.0, y=5.0, z=0.0, bearing=0.0),

@@ -54,6 +54,7 @@ class UploadedMesh:
     normals: int
     texcoords: int
     indices: int
+    centre: tuple = (0.0, 0.0, 0.0)
 
     @property
     def index_count(self):
@@ -303,8 +304,11 @@ class GLRenderer:
             indices = self._buffer_id(glGenBuffers(1))
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices)
             glBufferData(GL_ELEMENT_ARRAY_BUFFER, mesh.indices, GL_STATIC_DRAW)
+            lower = mesh.vertices.min(axis=0)
+            upper = mesh.vertices.max(axis=0)
             uploaded.meshes.append(UploadedMesh(
                 mesh, vertices, normals, texcoords, indices,
+                tuple(float(value) for value in (lower + upper) * 0.5),
             ))
         glBindBuffer(GL_ARRAY_BUFFER, 0)
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0)
@@ -327,29 +331,24 @@ class GLRenderer:
         self._model_cache[key] = uploaded
         return uploaded
 
-    def _draw_uploaded_model(self, uploaded, textures=True):
+    def _mesh_transparency(self, item, textures=True):
+        """Return ``(is_transparent, texture_id)`` for one uploaded mesh."""
+        mesh = item.mesh
+        texture = self._texture(
+            mesh.texture, allow_blank=True,
+        ) if textures and mesh.texture else 0
+        texture_alpha = bool(
+            texture and self._texture_alpha.get((mesh.texture, True), False)
+        )
+        return (mesh.alpha < 1.0 or texture_alpha), texture
+
+    def _draw_uploaded_meshes(self, draws):
         glEnableClientState(GL_VERTEX_ARRAY)
         glEnableClientState(GL_NORMAL_ARRAY)
         glEnableClientState(GL_TEXTURE_COORD_ARRAY)
         blend_was_enabled = bool(glIsEnabled(GL_BLEND))
         depth_mask_was_enabled = bool(glGetBoolean(GL_DEPTH_WRITEMASK))
         try:
-            draws = []
-            for item in uploaded.meshes:
-                mesh = item.mesh
-                texture = self._texture(
-                    mesh.texture, allow_blank=True,
-                ) if textures and mesh.texture else 0
-                texture_alpha = bool(
-                    texture and self._texture_alpha.get((mesh.texture, True), False)
-                )
-                transparent = mesh.alpha < 1.0 or texture_alpha
-                draws.append((transparent, item, texture))
-
-            # Draw opaque geometry first, then alpha gradients/decals. Transparent
-            # fragments must not write depth or they would hide what is behind
-            # them even where their texture alpha is zero.
-            draws.sort(key=lambda draw: draw[0])
             for transparent, item, texture in draws:
                 mesh = item.mesh
                 if texture:
@@ -388,6 +387,15 @@ class GLRenderer:
             glDepthMask(GL_TRUE if depth_mask_was_enabled else GL_FALSE)
             if not blend_was_enabled:
                 glDisable(GL_BLEND)
+
+    def _draw_uploaded_model(self, uploaded, textures=True, items=None):
+        """Draw one model instance, opaque meshes before transparent ones."""
+        draws = []
+        for item in (uploaded.meshes if items is None else items):
+            transparent, texture = self._mesh_transparency(item, textures)
+            draws.append((transparent, item, texture))
+        draws.sort(key=lambda draw: draw[0])
+        self._draw_uploaded_meshes(draws)
 
     @staticmethod
     def _instance_visible(instance, uploaded, camera, aspect):
@@ -501,19 +509,75 @@ class GLRenderer:
                 self._draw_tiles(scene, textures=True, indices=backdrop)
                 glPopMatrix()
 
+        transparency = {}
+        for resref, uploaded in uploaded_by_resref.items():
+            if uploaded is not None:
+                transparency[resref] = [
+                    self._mesh_transparency(item, textures)[0]
+                    for item in uploaded.meshes
+                ]
+
+        if camera is not None:
+            eye = np.asarray(camera.eye(), dtype=np.float64)
+            target = np.asarray(
+                (camera.target_x, camera.target_y, camera.target_z),
+                dtype=np.float64,
+            )
+            forward = target - eye
+            distance = float(np.linalg.norm(forward))
+            forward = forward / distance if distance > 1e-8 else np.zeros(3)
+        else:
+            eye = np.zeros(3)
+            forward = np.zeros(3)
+
         aspect = max(1, width) / max(1, height)
+        transparent_draws = []
         for resref, items in instances.items():
             uploaded = uploaded_by_resref[resref]
             if uploaded is None:
                 continue
+            flags = transparency[resref]
+            opaque = [
+                item for item, is_transparent in zip(uploaded.meshes, flags)
+                if not is_transparent
+            ]
             for instance in items:
                 if not self._instance_visible(instance, uploaded, camera, aspect):
                     continue
-                glPushMatrix()
-                glTranslatef(instance.x, instance.y, instance.z)
-                glRotatef(instance.bearing, 0.0, 0.0, 1.0)
-                self._draw_uploaded_model(uploaded, textures=textures)
-                glPopMatrix()
+                if opaque:
+                    glPushMatrix()
+                    glTranslatef(instance.x, instance.y, instance.z)
+                    glRotatef(instance.bearing, 0.0, 0.0, 1.0)
+                    self._draw_uploaded_model(
+                        uploaded, textures=textures, items=opaque,
+                    )
+                    glPopMatrix()
+
+                angle = math.radians(instance.bearing)
+                cos_a, sin_a = math.cos(angle), math.sin(angle)
+                for item, is_transparent in zip(uploaded.meshes, flags):
+                    if not is_transparent:
+                        continue
+                    cx, cy, cz = item.centre
+                    centre = np.asarray((
+                        instance.x + cx * cos_a - cy * sin_a,
+                        instance.y + cx * sin_a + cy * cos_a,
+                        instance.z + cz,
+                    ), dtype=np.float64)
+                    depth = float(np.dot(centre - eye, forward))
+                    transparent_draws.append((depth, instance, uploaded, item))
+
+        # Transparent surfaces do not write depth, so their draw order decides
+        # what blends over what. Sort every transparent mesh in the whole scene
+        # back-to-front; otherwise overlapping water tiles change appearance
+        # as the camera rotates.
+        transparent_draws.sort(key=lambda draw: draw[0], reverse=True)
+        for _, instance, uploaded, item in transparent_draws:
+            glPushMatrix()
+            glTranslatef(instance.x, instance.y, instance.z)
+            glRotatef(instance.bearing, 0.0, 0.0, 1.0)
+            self._draw_uploaded_model(uploaded, textures=textures, items=[item])
+            glPopMatrix()
         glBindTexture(GL_TEXTURE_2D, 0)
         glDisable(GL_TEXTURE_2D)
 
