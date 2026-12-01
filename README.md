@@ -6,7 +6,7 @@ This is an import of an old sourceforge project. Neveredit is an editor for Biow
 
 It also includes all the low level libraries and a command line tool to read and write the binary format files that the game uses.
 
-The modern viewer renders NWN areas in **3D** using the game's own tile models and textures, alongside the classic 2D top-down map.
+The modern viewer renders NWN areas in **3D** using the game's own tile models, object models and textures, alongside the classic 2D top-down map.
 
 Note that this used an external open source Neverwinter Nights script compiler written in C - not included here.
 
@@ -28,7 +28,7 @@ Note that this used an external open source Neverwinter Nights script compiler w
 
 - Read-only semantic property pages for GFF resources, grouped by section, plus the GFF tree and a hex dump at the end.
 - DLG: conversation tree with NPC/PC/link nodes and a word-wrapped detail pane.
-- ARE/GIT: read-only 3D area view with stepped tile heights, textured tiles, real tile models (toggleable, smooth-shaded and frustum-culled), object markers, orbit/pan/zoom, picking and a detail pane, followed by the existing 2D map with 1–16x zoom, scrollbars and middle-button panning.
+- ARE/GIT: read-only 3D area view with stepped tile heights, textured tiles, real tile and object models (toggleable, smooth-shaded and frustum-culled), orbit/pan/zoom, picking and a detail pane, followed by the existing 2D map with 1–16x zoom, scrollbars and middle-button panning. Objects without an available model, including part-based creatures for now, keep coloured markers as a fallback.
 - 2DA grid; TLK string list (currently the first 1000 entries only); text view for NSS, TXT, INI, TXI, MDL, SET and PLT; images; hex fallback.
 - All-black TGA textures fall back to the base tile colour.
 

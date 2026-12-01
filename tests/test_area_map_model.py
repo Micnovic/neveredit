@@ -1,5 +1,7 @@
 """Tests for the wx-free 2D area map model."""
 
+import math
+
 from neveredit.file.GFFFile import GFFFile, GFFStruct
 from neveredit.modernui.area_map_model import (
     build_area_map_model,
@@ -199,3 +201,44 @@ def test_object_labels_resolve_strrefs_through_resolver():
     model = build_area_map_model(are, git, resolver=resolver)
 
     assert model.objects[0].label == 'Strref Name'
+
+
+def test_object_bearings_become_degrees_and_models_are_resolved():
+    are = make_are(2, 1, [tile(1), tile(2)])
+
+    door = GFFStruct()
+    for label, value, type_name in (
+            ('XPosition', 15.0, 'FLOAT'), ('YPosition', 5.0, 'FLOAT'),
+            ('ZPosition', 0.0, 'FLOAT'), ('Tag', 'DOOR', 'CExoString'),
+            ('TemplateResRef', 'nw_door', 'ResRef'),
+            ('Bearing', math.pi / 2, 'FLOAT')):
+        door.add(label, value, type_name)
+
+    creature = GFFStruct()
+    for label, value, type_name in (
+            ('XPosition', 5.0, 'FLOAT'), ('YPosition', 5.0, 'FLOAT'),
+            ('ZPosition', 0.0, 'FLOAT'), ('Tag', 'NPC', 'CExoString'),
+            ('TemplateResRef', 'nw_goblin', 'ResRef'),
+            ('XOrientation', 0.0, 'FLOAT'), ('YOrientation', 1.0, 'FLOAT')):
+        creature.add(label, value, type_name)
+
+    class StubObjectModels:
+        def resolve_models(self, kind, struct, template):
+            model = {
+                'door': 't_door01', 'creature': 'nw_goblin',
+            }.get(kind)
+            return (model,) if model else ()
+
+    model = build_area_map_model(
+        are, make_git(**{
+            'Door List': [door], 'Creature List': [creature],
+        }), object_models=StubObjectModels(),
+    )
+
+    assert [obj.bearing for obj in model.objects] == [90.0, 90.0]
+    assert [obj.model_resref for obj in model.objects] == [
+        'nw_goblin', 't_door01',
+    ]
+    assert [obj.model_resrefs for obj in model.objects] == [
+        ('nw_goblin',), ('t_door01',),
+    ]

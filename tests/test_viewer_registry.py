@@ -113,8 +113,12 @@ def test_area_factory_uses_injected_sibling_resources(monkeypatch):
 
     class StubResources:
         def get_parsed_resource(self, resref, ext):
-            assert resref == 'demo'
+            if resref != 'demo':
+                return None
             return {'ARE': are, 'GIT': git}.get(ext.upper())
+
+        def find_entry(self, resref, ext):
+            return None
 
         def get_tileset(self, resref):
             assert resref == 'ttr01'

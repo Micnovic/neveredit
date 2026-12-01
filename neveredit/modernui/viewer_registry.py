@@ -166,6 +166,7 @@ def _make_area(parent, model, resources=None):
 def _area_factory(parent, entry, parsed, resolver=None, resources=None):
     """Open 3D/2D maps first, then the file's properties and GFF."""
     from .area_map_model import build_area_map_model, tileset_resref
+    from .object_models import ObjectModelResolver
 
     ext = str(getattr(entry, 'ext', '')).upper()
     if not isinstance(parsed, GFFFile):
@@ -191,6 +192,7 @@ def _area_factory(parent, entry, parsed, resolver=None, resources=None):
     name = getattr(entry, 'name', '') or resref
     model = build_area_map_model(
         are, git, tileset, name=name, resref=resref, resolver=resolver,
+        object_models=ObjectModelResolver(resources),
     )
     return [
         _make_area_3d(parent, model, resources),

@@ -256,6 +256,70 @@ def test_empty_model_instances_do_not_draw_flat_fallback_tiles():
     begin.assert_not_called()
 
 
+def test_object_models_get_pick_names_and_are_reported_as_drawn():
+    mesh = SimpleNamespace(
+        vertices=np.array([(0.0, 0.0, 0.0)], dtype=np.float32),
+    )
+    item = UploadedMesh(mesh, 1, 2, 3, 4)
+    uploaded = UploadedModel(meshes=[item])
+    scene = SimpleNamespace(
+        tiles=[],
+        models=[SimpleNamespace(
+            resref='plc_wagon', x=5.0, y=5.0, z=0.0, bearing=90.0,
+            object_index=3,
+        )],
+    )
+    renderer = GLRenderer()
+    renderer._uploaded_model = lambda resref: uploaded
+    renderer._instance_visible = lambda *args: True
+    names = []
+    drawn = []
+
+    with patch.object(
+        renderer, '_draw_uploaded_model',
+        side_effect=lambda uploaded, textures=True, items=None: drawn.append(items),
+    ), patch(
+        'neveredit.modernui.gl_renderer.glLoadName', side_effect=names.append,
+    ), patch('neveredit.modernui.gl_renderer.glPushMatrix'), \
+            patch('neveredit.modernui.gl_renderer.glPopMatrix'), \
+            patch('neveredit.modernui.gl_renderer.glTranslatef'), \
+            patch('neveredit.modernui.gl_renderer.glRotatef'), \
+            patch('neveredit.modernui.gl_renderer.glBindTexture'), \
+            patch('neveredit.modernui.gl_renderer.glDisable'):
+        result = renderer._draw_models(
+            scene, textures=False, picking=True,
+        )
+
+    assert result == {3}
+    assert names == [encode_pick_name('object', 3, 0)]
+    assert drawn == [[item]]
+
+
+def test_markers_are_skipped_for_objects_drawn_as_models():
+    scene = SimpleNamespace(
+        tiles=[],
+        objects=[
+            SimpleNamespace(
+                x=float(index), y=0.0, z=0.0, bearing=0.0,
+                colour=(1.0, 1.0, 1.0),
+            )
+            for index in range(2)
+        ],
+    )
+    renderer = GLRenderer()
+    names = []
+
+    with patch('neveredit.modernui.gl_renderer.glLoadName', side_effect=names.append), \
+            patch('neveredit.modernui.gl_renderer.glDisable'), \
+            patch('neveredit.modernui.gl_renderer.glColor3fv'), \
+            patch('neveredit.modernui.gl_renderer.glBegin'), \
+            patch('neveredit.modernui.gl_renderer.glEnd'), \
+            patch('neveredit.modernui.gl_renderer.glVertex3f'):
+        renderer._draw_objects(scene, picking=True, skip={0})
+
+    assert names == [encode_pick_name('object', 1, 0)]
+
+
 def test_model_instances_are_culled_outside_the_view():
     camera = SimpleNamespace(
         eye=lambda: (0.0, 0.0, 50.0),

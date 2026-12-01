@@ -113,6 +113,7 @@ def pyinstaller_command(args):
         # otherwise be dropped from the frozen bundle.
         '--hidden-import', 'neveredit.modernui.area_scene_model',
         '--hidden-import', 'neveredit.modernui.gl_renderer',
+        '--hidden-import', 'neveredit.modernui.object_models',
         '--hidden-import', 'neveredit.modernui.tile_textures',
         '--hidden-import', 'neveredit.modernui.viewer_3d',
     ]

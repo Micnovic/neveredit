@@ -118,13 +118,18 @@ class SceneTile:
 
 @dataclass(frozen=True)
 class SceneModelInstance:
-    """One tile model placed in world coordinates."""
+    """One MDL instance placed in world coordinates.
+
+    ``object_index`` is ``None`` for tile models and refers to
+    ``AreaSceneModel.objects`` for placed objects.
+    """
 
     resref: str
     x: float
     y: float
     z: float
     bearing: float
+    object_index: Optional[int] = None
 
     @property
     def position(self):
@@ -133,7 +138,7 @@ class SceneModelInstance:
 
 @dataclass(frozen=True)
 class SceneObject:
-    """A placed instance expressed as a marker in world coordinates."""
+    """A placed instance in world coordinates, with optional MDL geometry."""
 
     kind: str
     label: str
@@ -146,6 +151,12 @@ class SceneObject:
     tile_x: int
     tile_y: int
     colour: Tuple[float, float, float]
+    model_resrefs: Tuple[str, ...] = ()
+
+    @property
+    def model_resref(self):
+        """First MDL resref, for callers that only need a single model."""
+        return self.model_resrefs[0] if self.model_resrefs else None
 
     @property
     def position(self):
@@ -226,20 +237,35 @@ def build_area_scene_model(area):
     ]
 
     objects = []
-    for obj in getattr(area, 'objects', []):
+    for index, obj in enumerate(getattr(area, 'objects', [])):
+        x = float(getattr(obj, 'x', 0.0))
+        y = float(getattr(obj, 'y', 0.0))
+        z = float(getattr(obj, 'z', 0.0))
+        bearing = float(getattr(obj, 'bearing', 0.0))
+        model_resrefs = tuple(getattr(obj, 'model_resrefs', ()) or ())
         objects.append(SceneObject(
             kind=str(getattr(obj, 'kind', '')),
             label=str(getattr(obj, 'label', '')),
             tag=str(getattr(obj, 'tag', '')),
             template=str(getattr(obj, 'template', '')),
-            x=float(getattr(obj, 'x', 0.0)),
-            y=float(getattr(obj, 'y', 0.0)),
-            z=float(getattr(obj, 'z', 0.0)),
-            bearing=float(getattr(obj, 'bearing', 0.0)),
+            x=x,
+            y=y,
+            z=z,
+            bearing=bearing,
             tile_x=int(getattr(obj, 'tile_x', 0)),
             tile_y=int(getattr(obj, 'tile_y', 0)),
             colour=object_colour(getattr(obj, 'kind', '')),
+            model_resrefs=model_resrefs,
         ))
+        for resref in model_resrefs:
+            models.append(SceneModelInstance(
+                resref=resref,
+                x=x,
+                y=y,
+                z=z,
+                bearing=bearing,
+                object_index=index,
+            ))
 
     return AreaSceneModel(
         name=str(getattr(area, 'name', '') or ''),

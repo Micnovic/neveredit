@@ -147,16 +147,17 @@ class GLRenderer:
         """Draw *scene* from *camera* into the current GL context."""
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         self._setup_camera(camera, width, height)
+        drawn_objects = set()
         if models:
-            self._draw_models(
+            drawn_objects = self._draw_models(
                 scene, textures=textures, camera=camera, width=width, height=height,
             )
         else:
             self._draw_tiles(scene, textures=textures)
         self._draw_walls(scene)
-        self._draw_objects(scene)
+        self._draw_objects(scene, skip=drawn_objects)
 
-    def pick(self, scene, camera, x, y, width, height):
+    def pick(self, scene, camera, x, y, width, height, models=False):
         """Return ``('tile'|'object', index)`` under a top-left pixel."""
         if scene is None or scene.is_empty or width <= 0 or height <= 0:
             return None
@@ -183,7 +184,13 @@ class GLRenderer:
 
         glDisable(GL_TEXTURE_2D)
         self._draw_tiles(scene, picking=True)
-        self._draw_objects(scene, picking=True)
+        drawn_objects = set()
+        if models:
+            drawn_objects = self._draw_models(
+                scene, textures=False, picking=True, camera=camera,
+                width=width, height=height,
+            )
+        self._draw_objects(scene, picking=True, skip=drawn_objects)
 
         glMatrixMode(GL_PROJECTION)
         glPopMatrix()
@@ -473,20 +480,31 @@ class GLRenderer:
                         covered.add(tile_y * scene.width + tile_x)
         return covered
 
-    def _draw_models(self, scene, textures=True, camera=None, width=0, height=0):
-        instances = {}
-        for instance in getattr(scene, 'models', ()):
-            instances.setdefault(instance.resref, []).append(instance)
-
-        uploaded_by_resref = {
-            resref: self._uploaded_model(resref) for resref in instances
-        }
-        covered = set()
-        for resref, items in instances.items():
-            uploaded = uploaded_by_resref[resref]
-            if uploaded is None:
+    def _draw_models(self, scene, textures=True, camera=None, width=0, height=0,
+                     picking=False):
+        """Draw all MDL instances; return indices of drawn placed objects."""
+        instances = []
+        for instance in getattr(scene, 'models', ()) or ():
+            object_index = getattr(instance, 'object_index', None)
+            # Tile picking still uses the flat quads; only objects need names.
+            if picking and object_index is None:
                 continue
-            for instance in items:
+            instances.append(instance)
+
+        uploaded_by_resref = {}
+        for instance in instances:
+            resref = instance.resref
+            if resref not in uploaded_by_resref:
+                uploaded_by_resref[resref] = self._uploaded_model(resref)
+
+        tile_instances = [
+            instance for instance in instances
+            if getattr(instance, 'object_index', None) is None
+        ]
+        covered = set()
+        for instance in tile_instances:
+            uploaded = uploaded_by_resref.get(instance.resref)
+            if uploaded is not None:
                 covered.update(
                     self._covered_tile_indices(scene, instance, uploaded)
                 )
@@ -494,16 +512,15 @@ class GLRenderer:
         # Tile models frequently leave small gaps in their floor geometry. A
         # flat tile image under those gaps gives alpha decals something real to
         # blend over. Tiles already covered by 3D floors stay untouched, so
-        # null meshes remain holes.
-        # We need to draw the tile's ground texture here, but we don't yet know
-        # where to get it. For now, use the flat tile image.
-        if textures:
+        # null meshes remain holes. Placed objects must not suppress backdrops.
+        if textures and not picking and tile_instances:
             backdrop = [
-                index for index, tile in enumerate(getattr(scene, 'tiles', ()))
+                index for index, tile in enumerate(getattr(scene, 'tiles', ()) or ())
                 if index not in covered and tile.image_resref
                 and self._texture(tile.image_resref)
             ]
             if backdrop:
+                drawn_any = True
                 glPushMatrix()
                 glTranslatef(0.0, 0.0, -0.05)
                 self._draw_tiles(scene, textures=True, indices=backdrop)
@@ -513,11 +530,13 @@ class GLRenderer:
         for resref, uploaded in uploaded_by_resref.items():
             if uploaded is not None:
                 transparency[resref] = [
-                    self._mesh_transparency(item, textures)[0]
+                    False if picking else self._mesh_transparency(
+                        item, textures,
+                    )[0]
                     for item in uploaded.meshes
                 ]
 
-        if camera is not None:
+        if camera is not None and not picking:
             eye = np.asarray(camera.eye(), dtype=np.float64)
             target = np.asarray(
                 (camera.target_x, camera.target_y, camera.target_z),
@@ -531,55 +550,78 @@ class GLRenderer:
             forward = np.zeros(3)
 
         aspect = max(1, width) / max(1, height)
+        tile_count = len(getattr(scene, 'tiles', ()) or ())
+        drawn_objects = set()
+        drawn_any = False
         transparent_draws = []
-        for resref, items in instances.items():
-            uploaded = uploaded_by_resref[resref]
+        for instance in instances:
+            uploaded = uploaded_by_resref.get(instance.resref)
             if uploaded is None:
                 continue
-            flags = transparency[resref]
+            if not self._instance_visible(instance, uploaded, camera, aspect):
+                continue
+            object_index = getattr(instance, 'object_index', None)
+            flags = transparency[instance.resref]
             opaque = [
                 item for item, is_transparent in zip(uploaded.meshes, flags)
                 if not is_transparent
             ]
-            for instance in items:
-                if not self._instance_visible(instance, uploaded, camera, aspect):
-                    continue
-                if opaque:
-                    glPushMatrix()
-                    glTranslatef(instance.x, instance.y, instance.z)
-                    glRotatef(instance.bearing, 0.0, 0.0, 1.0)
-                    self._draw_uploaded_model(
-                        uploaded, textures=textures, items=opaque,
-                    )
-                    glPopMatrix()
+            if opaque:
+                glPushMatrix()
+                glTranslatef(instance.x, instance.y, instance.z)
+                glRotatef(instance.bearing, 0.0, 0.0, 1.0)
+                if picking and object_index is not None:
+                    glLoadName(encode_pick_name(
+                        'object', object_index, tile_count,
+                    ))
+                drawn_any = True
+                self._draw_uploaded_model(
+                    uploaded, textures=textures and not picking, items=opaque,
+                )
+                glPopMatrix()
+                if object_index is not None:
+                    drawn_objects.add(object_index)
 
-                angle = math.radians(instance.bearing)
-                cos_a, sin_a = math.cos(angle), math.sin(angle)
-                for item, is_transparent in zip(uploaded.meshes, flags):
-                    if not is_transparent:
-                        continue
-                    cx, cy, cz = item.centre
-                    centre = np.asarray((
-                        instance.x + cx * cos_a - cy * sin_a,
-                        instance.y + cx * sin_a + cy * cos_a,
-                        instance.z + cz,
-                    ), dtype=np.float64)
-                    depth = float(np.dot(centre - eye, forward))
-                    transparent_draws.append((depth, instance, uploaded, item))
+            angle = math.radians(instance.bearing)
+            cos_a, sin_a = math.cos(angle), math.sin(angle)
+            for item, is_transparent in zip(uploaded.meshes, flags):
+                if not is_transparent:
+                    continue
+                cx, cy, cz = item.centre
+                centre = np.asarray((
+                    instance.x + cx * cos_a - cy * sin_a,
+                    instance.y + cx * sin_a + cy * cos_a,
+                    instance.z + cz,
+                ), dtype=np.float64)
+                depth = float(np.dot(centre - eye, forward))
+                transparent_draws.append((
+                    depth, instance, uploaded, item, object_index,
+                ))
 
         # Transparent surfaces do not write depth, so their draw order decides
         # what blends over what. Sort every transparent mesh in the whole scene
         # back-to-front; otherwise overlapping water tiles change appearance
         # as the camera rotates.
         transparent_draws.sort(key=lambda draw: draw[0], reverse=True)
-        for _, instance, uploaded, item in transparent_draws:
+        for _, instance, uploaded, item, object_index in transparent_draws:
             glPushMatrix()
             glTranslatef(instance.x, instance.y, instance.z)
             glRotatef(instance.bearing, 0.0, 0.0, 1.0)
-            self._draw_uploaded_model(uploaded, textures=textures, items=[item])
+            if picking and object_index is not None:
+                glLoadName(encode_pick_name(
+                    'object', object_index, tile_count,
+                ))
+            drawn_any = True
+            self._draw_uploaded_model(
+                uploaded, textures=textures and not picking, items=[item],
+            )
             glPopMatrix()
-        glBindTexture(GL_TEXTURE_2D, 0)
-        glDisable(GL_TEXTURE_2D)
+            if object_index is not None:
+                drawn_objects.add(object_index)
+        if drawn_any:
+            glBindTexture(GL_TEXTURE_2D, 0)
+            glDisable(GL_TEXTURE_2D)
+        return drawn_objects
 
     def _draw_tiles(self, scene, picking=False, textures=True, indices=None):
         groups = {}
@@ -640,11 +682,14 @@ class GLRenderer:
                     glVertex3f(x, y, z)
             glEnd()
 
-    def _draw_objects(self, scene, picking=False):
+    def _draw_objects(self, scene, picking=False, skip=None):
         size = TILE_SIZE * 0.18
         height = TILE_SIZE * 0.35
+        skip = skip or set()
         glDisable(GL_TEXTURE_2D)
         for index, obj in enumerate(scene.objects):
+            if index in skip:
+                continue
             if picking:
                 glLoadName(encode_pick_name(
                     'object', index, len(scene.tiles),

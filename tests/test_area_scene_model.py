@@ -1,6 +1,7 @@
 """Headless tests for the wx-free 3D area scene model."""
 
 import math
+from dataclasses import replace
 
 from neveredit.modernui.area_map_model import AreaMapModel, MapObject, TileCell
 from neveredit.modernui.area_scene_model import (
@@ -84,6 +85,25 @@ def test_scene_objects_keep_world_positions_and_kind_colours():
     )
     assert obj.bearing == 90.0
     assert obj.colour == object_colour('creature')
+
+
+def test_object_models_become_instances_at_the_object_transform():
+    area = _model()
+    area.objects = [replace(
+        area.objects[0], model_resrefs=('nw_goblin', 'nw_goblin_head'),
+    )]
+
+    scene = build_area_scene_model(area)
+
+    assert len(scene.models) == 3
+    assert scene.objects[0].model_resref == 'nw_goblin'
+    for instance in scene.models[1:]:
+        assert instance.object_index == 0
+        assert instance.position == (15.0, 5.0, 1.5)
+        assert instance.bearing == 90.0
+    assert [instance.resref for instance in scene.models[1:]] == [
+        'nw_goblin', 'nw_goblin_head',
+    ]
 
 
 def test_tile_lookup_uses_world_coordinates():

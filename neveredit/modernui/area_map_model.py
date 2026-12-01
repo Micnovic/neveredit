@@ -8,7 +8,7 @@ ARE/GIT GFFs directly and keeps the result plain and inert.
 
 import math
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from neveredit.file.GFFFile import GFFFile
 
@@ -57,6 +57,14 @@ class MapObject:
     bearing: float = 0.0
     tile_x: int = 0
     tile_y: int = 0
+    # A tuple keeps room for part-based creatures, which will expand to several
+    # body-part MDLs without changing the scene or renderer.
+    model_resrefs: Tuple[str, ...] = ()
+
+    @property
+    def model_resref(self):
+        """The first MDL resref, or ``None`` for marker-only objects."""
+        return self.model_resrefs[0] if self.model_resrefs else None
 
 
 @dataclass
@@ -215,6 +223,23 @@ def _position(struct):
     return _as_float(x), _as_float(y), _as_float(z)
 
 
+def _bearing(struct):
+    """Return an object bearing in degrees.
+
+    NWN stores situated-object ``Bearing`` in radians and creatures/waypoints
+    as an ``XOrientation``/``YOrientation`` unit vector. Normalising here keeps
+    the 2D detail text and both 3D markers and models consistent.
+    """
+    bearing = _field(struct, 'Bearing')
+    if bearing is not None:
+        return math.degrees(_as_float(bearing))
+    x = _field(struct, 'XOrientation')
+    y = _field(struct, 'YOrientation')
+    if x is not None or y is not None:
+        return math.degrees(math.atan2(_as_float(y), _as_float(x)))
+    return 0.0
+
+
 def _object_label(struct, kind, tag, template, resolver):
     def label_field(name):
         return _text(_field(struct, name), resolver)
@@ -228,13 +253,18 @@ def _object_label(struct, kind, tag, template, resolver):
     return name or tag or template or kind
 
 
-def _map_objects(root, width, height, resolver):
+def _map_objects(root, width, height, resolver, object_models=None):
     objects = []
     for label, kind in OBJECT_LISTS:
         for struct in _entries(root, label):
             x, y, z = _position(struct)
             tag = _text(_field(struct, 'Tag'), resolver)
             template = _text(_field(struct, 'TemplateResRef'), resolver)
+            model_resrefs = ()
+            if object_models is not None:
+                model_resrefs = tuple(
+                    object_models.resolve_models(kind, struct, template)
+                )
             objects.append(MapObject(
                 kind=kind,
                 label=_object_label(struct, kind, tag, template, resolver),
@@ -243,9 +273,10 @@ def _map_objects(root, width, height, resolver):
                 x=x,
                 y=y,
                 z=z,
-                bearing=_as_float(_field(struct, 'Bearing')),
+                bearing=_bearing(struct),
                 tile_x=_clamp_tile(x, width),
                 tile_y=_clamp_tile(y, height),
+                model_resrefs=model_resrefs,
             ))
     return objects
 
@@ -288,7 +319,9 @@ def object_detail(obj):
         'Tile: ({}, {})'.format(obj.tile_x, obj.tile_y),
     ]
     if obj.bearing:
-        lines.append('Bearing: {:.2f}'.format(obj.bearing))
+        lines.append('Bearing: {:.2f} deg'.format(obj.bearing))
+    if getattr(obj, 'model_resref', None):
+        lines.append('Model: {}'.format(obj.model_resref))
     return '\n'.join(lines)
 
 
@@ -300,13 +333,14 @@ def tileset_resref(gff):
 
 
 def build_area_map_model(
-        gff, git=None, tileset=None, name='', resref='', resolver=None):
+        gff, git=None, tileset=None, name='', resref='', resolver=None,
+        object_models=None):
     """Return a read-only :class:`AreaMapModel` for ARE GFF *gff*.
 
     *git* supplies placed instances; *tileset* is an optional parsed ``.set``
     used to resolve tile image resrefs. *resolver* formats localized names of
-    placed objects. Missing companions yield a still-usable grid rather than an
-    exception.
+    placed objects and *object_models* optionally resolves their MDL resrefs.
+    Missing companions yield a still-usable grid rather than an exception.
     """
     resolver = resolver or StrRefResolver()
     name = name or resref
@@ -319,8 +353,9 @@ def build_area_map_model(
     tileset_name = _text(_field(root, 'Tileset'))
 
     git_root = git.getRoot() if isinstance(git, GFFFile) else None
-    objects = (_map_objects(git_root, width, height, resolver)
-               if git_root is not None else [])
+    objects = (_map_objects(
+        git_root, width, height, resolver, object_models=object_models,
+    ) if git_root is not None else [])
 
     return AreaMapModel(
         name=name,

@@ -291,6 +291,7 @@ class Area3DViewer(wx.Panel):
         width, height = self.canvas.GetClientSize()
         hit = self.renderer.pick(
             self.scene, self.camera, x, y, width, height,
+            models=self._models_enabled,
         )
         if hit is None:
             self._hide_detail()
