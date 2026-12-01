@@ -147,15 +147,18 @@ class GLRenderer:
         """Draw *scene* from *camera* into the current GL context."""
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         self._setup_camera(camera, width, height)
-        drawn_objects = set()
+        model_backed_objects = set()
         if models:
-            drawn_objects = self._draw_models(
+            model_backed_objects = self._draw_models(
                 scene, textures=textures, camera=camera, width=width, height=height,
             )
         else:
             self._draw_tiles(scene, textures=textures)
         self._draw_walls(scene)
-        self._draw_objects(scene, skip=drawn_objects)
+        aspect = max(1, width) / max(1, height)
+        self._draw_objects(
+            scene, skip=model_backed_objects, camera=camera, aspect=aspect,
+        )
 
     def pick(self, scene, camera, x, y, width, height, models=False):
         """Return ``('tile'|'object', index)`` under a top-left pixel."""
@@ -184,13 +187,17 @@ class GLRenderer:
 
         glDisable(GL_TEXTURE_2D)
         self._draw_tiles(scene, picking=True)
-        drawn_objects = set()
+        model_backed_objects = set()
         if models:
-            drawn_objects = self._draw_models(
+            model_backed_objects = self._draw_models(
                 scene, textures=False, picking=True, camera=camera,
                 width=width, height=height,
             )
-        self._draw_objects(scene, picking=True, skip=drawn_objects)
+        aspect = max(1, width) / max(1, height)
+        self._draw_objects(
+            scene, picking=True, skip=model_backed_objects,
+            camera=camera, aspect=aspect,
+        )
 
         glMatrixMode(GL_PROJECTION)
         glPopMatrix()
@@ -405,9 +412,9 @@ class GLRenderer:
         self._draw_uploaded_meshes(draws)
 
     @staticmethod
-    def _instance_visible(instance, uploaded, camera, aspect):
+    def _sphere_visible(centre, radius, camera, aspect):
         """Conservative bounding-sphere test against the current view."""
-        if camera is None or uploaded.radius <= 0.0:
+        if camera is None or radius <= 0.0:
             return True
         eye = np.asarray(camera.eye(), dtype=np.float64)
         target = np.asarray(
@@ -425,24 +432,29 @@ class GLRenderer:
         up_norm = float(np.linalg.norm(up))
         up = up / up_norm if up_norm > 1e-8 else np.array((0.0, 0.0, 1.0))
 
-        angle = math.radians(instance.bearing)
-        cos_a, sin_a = math.cos(angle), math.sin(angle)
-        cx, cy, cz = uploaded.centre
-        centre = np.asarray((
-            instance.x + cx * cos_a - cy * sin_a,
-            instance.y + cx * sin_a + cy * cos_a,
-            instance.z + cz,
-        ), dtype=np.float64)
-        offset = centre - eye
+        offset = np.asarray(centre, dtype=np.float64) - eye
         depth = float(np.dot(offset, forward))
-        if depth < -uploaded.radius:
+        if depth < -radius:
             return False
         half_height = math.tan(math.radians(DEFAULT_FOV) * 0.5) * max(depth, 0.1)
         half_width = half_height * aspect
         return (
-            abs(float(np.dot(offset, right))) <= half_width + uploaded.radius
-            and abs(float(np.dot(offset, up))) <= half_height + uploaded.radius
+            abs(float(np.dot(offset, right))) <= half_width + radius
+            and abs(float(np.dot(offset, up))) <= half_height + radius
         )
+
+    @classmethod
+    def _instance_visible(cls, instance, uploaded, camera, aspect):
+        """Test a model instance using its rotated world-space bounds."""
+        angle = math.radians(instance.bearing)
+        cos_a, sin_a = math.cos(angle), math.sin(angle)
+        cx, cy, cz = uploaded.centre
+        centre = (
+            instance.x + cx * cos_a - cy * sin_a,
+            instance.y + cx * sin_a + cy * cos_a,
+            instance.z + cz,
+        )
+        return cls._sphere_visible(centre, uploaded.radius, camera, aspect)
 
     @staticmethod
     def _covered_tile_indices(scene, instance, uploaded):
@@ -482,7 +494,13 @@ class GLRenderer:
 
     def _draw_models(self, scene, textures=True, camera=None, width=0, height=0,
                      picking=False):
-        """Draw all MDL instances; return indices of drawn placed objects."""
+        """Draw MDL instances; return object indices backed by a loaded model.
+
+        Culled objects are still returned. Otherwise ``render()`` would treat
+        an off-screen model as "no model" and draw its marker cube, which is
+        not frustum-culled and pops into view at the screen edge. Objects whose
+        MDL failed to load are absent, so their marker fallback remains.
+        """
         instances = []
         for instance in getattr(scene, 'models', ()) or ():
             object_index = getattr(instance, 'object_index', None)
@@ -551,16 +569,18 @@ class GLRenderer:
 
         aspect = max(1, width) / max(1, height)
         tile_count = len(getattr(scene, 'tiles', ()) or ())
-        drawn_objects = set()
+        model_backed_objects = set()
         drawn_any = False
         transparent_draws = []
         for instance in instances:
             uploaded = uploaded_by_resref.get(instance.resref)
             if uploaded is None:
                 continue
+            object_index = getattr(instance, 'object_index', None)
+            if object_index is not None:
+                model_backed_objects.add(object_index)
             if not self._instance_visible(instance, uploaded, camera, aspect):
                 continue
-            object_index = getattr(instance, 'object_index', None)
             flags = transparency[instance.resref]
             opaque = [
                 item for item, is_transparent in zip(uploaded.meshes, flags)
@@ -579,8 +599,6 @@ class GLRenderer:
                     uploaded, textures=textures and not picking, items=opaque,
                 )
                 glPopMatrix()
-                if object_index is not None:
-                    drawn_objects.add(object_index)
 
             angle = math.radians(instance.bearing)
             cos_a, sin_a = math.cos(angle), math.sin(angle)
@@ -616,12 +634,10 @@ class GLRenderer:
                 uploaded, textures=textures and not picking, items=[item],
             )
             glPopMatrix()
-            if object_index is not None:
-                drawn_objects.add(object_index)
         if drawn_any:
             glBindTexture(GL_TEXTURE_2D, 0)
             glDisable(GL_TEXTURE_2D)
-        return drawn_objects
+        return model_backed_objects
 
     def _draw_tiles(self, scene, picking=False, textures=True, indices=None):
         groups = {}
@@ -682,13 +698,18 @@ class GLRenderer:
                     glVertex3f(x, y, z)
             glEnd()
 
-    def _draw_objects(self, scene, picking=False, skip=None):
+    def _draw_objects(self, scene, picking=False, skip=None,
+                      camera=None, aspect=1.0):
         size = TILE_SIZE * 0.18
         height = TILE_SIZE * 0.35
+        radius = math.hypot(size * 1.6, height * 0.5)
         skip = skip or set()
         glDisable(GL_TEXTURE_2D)
         for index, obj in enumerate(scene.objects):
             if index in skip:
+                continue
+            centre = (obj.x, obj.y, obj.z + height * 0.5)
+            if not self._sphere_visible(centre, radius, camera, aspect):
                 continue
             if picking:
                 glLoadName(encode_pick_name(

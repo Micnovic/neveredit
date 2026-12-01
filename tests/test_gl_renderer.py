@@ -256,7 +256,7 @@ def test_empty_model_instances_do_not_draw_flat_fallback_tiles():
     begin.assert_not_called()
 
 
-def test_object_models_get_pick_names_and_are_reported_as_drawn():
+def test_object_models_get_pick_names_and_suppress_their_markers():
     mesh = SimpleNamespace(
         vertices=np.array([(0.0, 0.0, 0.0)], dtype=np.float32),
     )
@@ -295,6 +295,52 @@ def test_object_models_get_pick_names_and_are_reported_as_drawn():
     assert drawn == [[item]]
 
 
+def test_culled_object_model_still_suppresses_its_marker():
+    camera = SimpleNamespace(
+        eye=lambda: (0.0, 0.0, 50.0),
+        target_x=0.0, target_y=0.0, target_z=0.0,
+    )
+    mesh = SimpleNamespace(vertices=np.array([
+        (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0),
+    ], dtype=np.float32))
+    uploaded = UploadedModel(
+        meshes=[UploadedMesh(mesh, 1, 2, 3, 4)],
+        bounds=(0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
+    )
+    scene = SimpleNamespace(
+        tiles=[],
+        models=[SimpleNamespace(
+            resref='plc_wagon', x=10000.0, y=10000.0, z=0.0, bearing=0.0,
+            object_index=3,
+        )],
+    )
+    renderer = GLRenderer()
+    renderer._uploaded_model = lambda resref: uploaded
+    renderer._mesh_transparency = lambda item, textures=True: (False, 0)
+
+    with patch.object(renderer, '_draw_uploaded_model') as draw_model:
+        result = renderer._draw_models(
+            scene, camera=camera, width=100, height=100,
+        )
+
+    assert result == {3}
+    draw_model.assert_not_called()
+
+
+def test_objects_without_a_loaded_model_keep_their_marker_fallback():
+    scene = SimpleNamespace(
+        tiles=[],
+        models=[SimpleNamespace(
+            resref='broken', x=5.0, y=5.0, z=0.0, bearing=0.0,
+            object_index=4,
+        )],
+    )
+    renderer = GLRenderer()
+    renderer._uploaded_model = lambda resref: None
+
+    assert renderer._draw_models(scene) == set()
+
+
 def test_markers_are_skipped_for_objects_drawn_as_models():
     scene = SimpleNamespace(
         tiles=[],
@@ -318,6 +364,55 @@ def test_markers_are_skipped_for_objects_drawn_as_models():
         renderer._draw_objects(scene, picking=True, skip={0})
 
     assert names == [encode_pick_name('object', 1, 0)]
+
+
+def test_markers_outside_the_view_are_culled():
+    camera = SimpleNamespace(
+        eye=lambda: (0.0, 0.0, 50.0),
+        target_x=0.0, target_y=0.0, target_z=0.0,
+    )
+    scene = SimpleNamespace(
+        tiles=[],
+        objects=[
+            SimpleNamespace(
+                x=x, y=y, z=0.0, bearing=0.0, colour=(1.0, 1.0, 1.0),
+            )
+            for x, y in ((5.0, 5.0), (10000.0, 10000.0))
+        ],
+    )
+    renderer = GLRenderer()
+    names = []
+
+    with patch('neveredit.modernui.gl_renderer.glLoadName', side_effect=names.append), \
+            patch('neveredit.modernui.gl_renderer.glDisable'), \
+            patch('neveredit.modernui.gl_renderer.glColor3fv'), \
+            patch('neveredit.modernui.gl_renderer.glBegin'), \
+            patch('neveredit.modernui.gl_renderer.glEnd'), \
+            patch('neveredit.modernui.gl_renderer.glVertex3f'):
+        renderer._draw_objects(
+            scene, picking=True, camera=camera, aspect=1.0,
+        )
+
+    assert names == [encode_pick_name('object', 0, 0)]
+
+
+def test_render_forwards_camera_and_aspect_to_marker_culling():
+    scene = SimpleNamespace(objects=[], tiles=[], walls=[], models=[])
+    camera = SimpleNamespace(
+        eye=lambda: (0.0, 0.0, 50.0),
+        target_x=0.0, target_y=0.0, target_z=0.0,
+    )
+    renderer = GLRenderer()
+
+    with patch('neveredit.modernui.gl_renderer.glClear'), \
+            patch.object(renderer, '_setup_camera'), \
+            patch.object(renderer, '_draw_tiles'), \
+            patch.object(renderer, '_draw_walls'), \
+            patch.object(renderer, '_draw_objects') as draw_objects:
+        renderer.render(scene, camera, 100, 50, models=False)
+
+    assert draw_objects.call_args.kwargs['camera'] is camera
+    assert draw_objects.call_args.kwargs['aspect'] == 2.0
 
 
 def test_model_instances_are_culled_outside_the_view():
