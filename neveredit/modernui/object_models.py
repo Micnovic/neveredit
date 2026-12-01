@@ -104,12 +104,15 @@ class ObjectModelResolver:
         self._cache.clear()
 
     def _table(self, name):
-        key = name.casefold()
+        # ResourceLibrary indexes 2DA files by bare resref plus extension, so
+        # "placeables.2da" must be looked up as ("placeables", "2DA").
+        resref = _resref(name) or str(name).casefold()
+        key = resref
         if key not in self._tables:
             table = None
             if self.resources is not None:
                 try:
-                    table = self.resources.get_parsed_resource(name, '2DA')
+                    table = self.resources.get_parsed_resource(resref, '2DA')
                 except Exception:
                     logger.warning('could not load table %s', name, exc_info=True)
             self._tables[key] = table

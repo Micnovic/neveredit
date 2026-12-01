@@ -51,7 +51,7 @@ class StubResources:
 
 def test_placeable_uses_appearance_table_and_checks_mdl_exists():
     resources = StubResources(
-        tables={'placeables.2da': _table(
+        tables={'placeables': _table(
             [['0', '****'], ['1', 'PLC_WAGON']], ['ModelName'],
         )},
         models=['plc_wagon'],
@@ -69,11 +69,11 @@ def test_placeable_uses_appearance_table_and_checks_mdl_exists():
 def test_door_prefers_explicit_appearance_then_generic_type():
     resources = StubResources(
         tables={
-            'doortypes.2da': _table(
+            'doortypes': _table(
                 [[str(i), 'T_DOOR07' if i == 7 else '****'] for i in range(8)],
                 ['Model'],
             ),
-            'genericdoors.2da': _table(
+            'genericdoors': _table(
                 [['0', 'T_DOOR01'], ['1', 'T_DOOR02']], ['MODELNAME'],
             ),
         },
@@ -89,7 +89,7 @@ def test_door_prefers_explicit_appearance_then_generic_type():
 
 def test_creature_uses_race_and_skips_part_based_models():
     resources = StubResources(
-        tables={'appearance.2da': _table(
+        tables={'appearance': _table(
             [['0', 'P', '****'], ['1', 'S', 'NW_GOBLIN']],
             ['MODELTYPE', 'RACE'],
         )},
@@ -107,7 +107,7 @@ def test_creature_uses_race_and_skips_part_based_models():
 
 def test_resolve_models_is_the_extension_point_for_part_based_creatures():
     resources = StubResources(
-        tables={'appearance.2da': _table(
+        tables={'appearance': _table(
             [['0', 'S', 'NW_GOBLIN'], ['1', 'P', 'NW_HUMAN']],
             ['MODELTYPE', 'RACE'],
         )},
@@ -131,7 +131,7 @@ def test_resolve_models_is_the_extension_point_for_part_based_creatures():
 def test_template_fields_are_used_when_instance_omits_appearance():
     template = _template([('Appearance', 1, 'INT')])
     resources = StubResources(
-        tables={'placeables.2da': _table(
+        tables={'placeables': _table(
             [['0', '****'], ['1', 'PLC_CHEST']], ['modelname'],
         )},
         templates={('plc_chest', 'UTP'): template},
@@ -144,7 +144,7 @@ def test_template_fields_are_used_when_instance_omits_appearance():
 
 def test_waypoint_defaults_to_first_appearance_row():
     resources = StubResources(
-        tables={'waypoint.2da': _table(
+        tables={'waypoint': _table(
             [['0', 'wp_marker'], ['1', 'wp_other']], ['RESREF'],
         )},
         models=['wp_marker'],
@@ -162,7 +162,7 @@ def test_missing_resources_and_unsupported_kinds_are_safe():
 
 def test_lookups_are_cached():
     resources = StubResources(
-        tables={'placeables.2da': _table(
+        tables={'placeables': _table(
             [['0', '****'], ['1', 'PLC_WAGON']], ['ModelName'],
         )},
         models=['plc_wagon'],
@@ -172,5 +172,5 @@ def test_lookups_are_cached():
 
     assert resolver.resolve('placeable', struct, 'plc_wagon') == 'plc_wagon'
     assert resolver.resolve('placeable', struct, 'plc_wagon') == 'plc_wagon'
-    assert resources.table_calls == ['placeables.2da']
+    assert resources.table_calls == ['placeables']
     assert len(resolver._cache) == 1
