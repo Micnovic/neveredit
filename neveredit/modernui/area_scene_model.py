@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
 from .area_map_model import TILE_SIZE, AreaMapModel
+from .object_models import CreatureModel
 
 TILE_HEIGHT_STEP = 5.0
 DEFAULT_FOV = 45.0
@@ -130,6 +131,12 @@ class SceneModelInstance:
     z: float
     bearing: float
     object_index: Optional[int] = None
+    # Part-based creatures: ``base_resref`` names the meshless skeleton whose
+    # node ``attach_node`` carries this part. ``palette`` holds the ten PLT
+    # colour indexes shared by every part of the creature.
+    base_resref: Optional[str] = None
+    attach_node: Optional[str] = None
+    palette: Optional[Tuple[int, ...]] = None
 
     @property
     def position(self):
@@ -152,6 +159,7 @@ class SceneObject:
     tile_y: int
     colour: Tuple[float, float, float]
     model_resrefs: Tuple[str, ...] = ()
+    creature: Optional[CreatureModel] = None
 
     @property
     def model_resref(self):
@@ -243,6 +251,7 @@ def build_area_scene_model(area):
         z = float(getattr(obj, 'z', 0.0))
         bearing = float(getattr(obj, 'bearing', 0.0))
         model_resrefs = tuple(getattr(obj, 'model_resrefs', ()) or ())
+        creature = getattr(obj, 'creature', None)
         objects.append(SceneObject(
             kind=str(getattr(obj, 'kind', '')),
             label=str(getattr(obj, 'label', '')),
@@ -256,7 +265,33 @@ def build_area_scene_model(area):
             tile_y=int(getattr(obj, 'tile_y', 0)),
             colour=object_colour(getattr(obj, 'kind', '')),
             model_resrefs=model_resrefs,
+            creature=creature,
         ))
+        if creature is not None:
+            # The skeleton itself is usually meshless but keeping it as an
+            # instance lets the renderer own one attachment transform tree.
+            models.append(SceneModelInstance(
+                resref=creature.base_resref,
+                x=x,
+                y=y,
+                z=z,
+                bearing=bearing,
+                object_index=index,
+                palette=creature.palette,
+            ))
+            for part in creature.parts:
+                models.append(SceneModelInstance(
+                    resref=part.resref,
+                    x=x,
+                    y=y,
+                    z=z,
+                    bearing=bearing,
+                    object_index=index,
+                    base_resref=creature.base_resref,
+                    attach_node=part.node,
+                    palette=creature.palette,
+                ))
+            continue
         for resref in model_resrefs:
             models.append(SceneModelInstance(
                 resref=resref,

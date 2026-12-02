@@ -8,6 +8,7 @@ from neveredit.modernui.area_map_model import (
     object_detail,
     tile_detail,
 )
+from neveredit.modernui.object_models import CreatureModel, CreaturePart
 from neveredit.modernui.strrefs import StrRefResolver
 
 
@@ -242,3 +243,29 @@ def test_object_bearings_become_degrees_and_models_are_resolved():
     assert [obj.model_resrefs for obj in model.objects] == [
         ('nw_goblin',), ('t_door01',),
     ]
+
+
+def test_creature_resolution_is_kept_on_the_map_object():
+    creature = CreatureModel(
+        base_resref='pfh0',
+        parts=(CreaturePart('pfh0_chest001', 'torso_g'),),
+        palette=(1, 3, 0, 0, 0, 0, 0, 0, 0, 0),
+    )
+
+    class StubObjectModels:
+        def resolve_models(self, kind, struct, template):
+            return ()
+
+        def resolve_creature(self, struct, template):
+            return creature if template == 'nw_human' else None
+
+    are = make_are(2, 2, [tile(i) for i in range(4)])
+    git = make_git(**{'Creature List': [
+        instance(5.0, 5.0, 'NPC', 'nw_human'),
+        instance(5.0, 5.0, 'GOBLIN', 'nw_goblin'),
+    ]})
+
+    model = build_area_map_model(are, git, object_models=StubObjectModels())
+
+    assert model.objects[0].creature is creature
+    assert model.objects[1].creature is None

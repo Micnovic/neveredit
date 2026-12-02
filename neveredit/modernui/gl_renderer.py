@@ -36,7 +36,7 @@ from OpenGL.GLU import gluLookAt, gluPerspective, gluPickMatrix
 
 from .area_scene_model import DEFAULT_FOV, TILE_SIZE
 from .model_loader import ModelLoader
-from .model_scene import ModelMesh, prepare_model
+from .model_scene import ModelMesh, node_world_matrices, prepare_model
 from .tile_textures import TileTextureCache
 
 logger = logging.getLogger('neveredit.modernui')
@@ -132,6 +132,7 @@ class GLRenderer:
         self._textures = {}
         self._texture_alpha = {}
         self._model_cache = {}
+        self._node_cache = {}
 
     def setup(self):
         """Set persistent GL state; the caller must have a current context."""
@@ -232,6 +233,7 @@ class GLRenderer:
         if buffers:
             glDeleteBuffers(len(buffers), buffers)
         self._model_cache.clear()
+        self._node_cache.clear()
 
     def _setup_camera(self, camera, width, height):
         self.resize(width, height)
@@ -268,7 +270,16 @@ class GLRenderer:
         key = (resref, allow_blank)
         if key in self._textures:
             return self._textures[key]
-        image = self.texture_cache.get(resref, allow_blank=allow_blank)
+        image = None
+        if (isinstance(resref, tuple) and len(resref) == 3
+                and resref[0] == 'plt'):
+            image = self.texture_cache.get_plt(resref[1], resref[2])
+            if image is None:
+                image = self.texture_cache.get(
+                    resref[1], allow_blank=allow_blank,
+                )
+        else:
+            image = self.texture_cache.get(resref, allow_blank=allow_blank)
         texture = 0
         has_alpha = False
         if image is not None:
@@ -328,8 +339,12 @@ class GLRenderer:
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0)
         return uploaded
 
+    @staticmethod
+    def _model_key(resref):
+        return str(resref or '').rstrip('\0').strip().casefold()
+
     def _uploaded_model(self, resref):
-        key = str(resref or '').rstrip('\0').strip().casefold()
+        key = self._model_key(resref)
         if not key:
             return None
         if key in self._model_cache:
@@ -344,6 +359,65 @@ class GLRenderer:
             logger.warning('could not prepare model %s', key, exc_info=True)
         self._model_cache[key] = uploaded
         return uploaded
+
+    def _skeleton_transform(self, base_resref, node_name):
+        """Return the world matrix of *node_name* on a creature skeleton."""
+        key = self._model_key(base_resref)
+        node = str(node_name or '').strip().casefold()
+        if not key or not node:
+            return None
+        if key not in self._node_cache:
+            matrices = {}
+            try:
+                matrices = node_world_matrices(self.models.get(key))
+            except Exception:
+                logger.warning('could not read skeleton %s', key, exc_info=True)
+            self._node_cache[key] = matrices
+        return self._node_cache[key].get(node)
+
+    def _uploaded_part_model(self, instance):
+        """Upload a body part pre-transformed onto its skeleton attachment."""
+        base = getattr(instance, 'base_resref', None)
+        node = getattr(instance, 'attach_node', None)
+        if not base or not node:
+            return self._uploaded_model(instance.resref)
+
+        transform = self._skeleton_transform(base, node)
+        if transform is None:
+            return None
+
+        palette = tuple(getattr(instance, 'palette', ()) or ())
+        key = (
+            'part', self._model_key(base), self._model_key(instance.resref),
+            str(node).strip().casefold(), palette,
+        )
+        if key in self._model_cache:
+            return self._model_cache[key]
+
+        uploaded = None
+        try:
+            model = self.models.get(self._model_key(instance.resref))
+            prepared = prepare_model(model, transform)
+            if not prepared.is_empty:
+                if palette:
+                    for mesh in getattr(prepared, 'meshes', ()):
+                        if mesh.texture:
+                            mesh.texture = ('plt', mesh.texture, palette)
+                uploaded = self._upload_model(prepared)
+        except Exception:
+            logger.warning(
+                'could not prepare part model %s for %s',
+                instance.resref, base, exc_info=True,
+            )
+        self._model_cache[key] = uploaded
+        return uploaded
+
+    def _uploaded_instance_model(self, instance):
+        """Upload the model for *instance*, attaching creature body parts."""
+        if getattr(instance, 'base_resref', None) and getattr(
+                instance, 'attach_node', None):
+            return self._uploaded_part_model(instance)
+        return self._uploaded_model(instance.resref)
 
     def _mesh_transparency(self, item, textures=True):
         """Return ``(is_transparent, texture_id)`` for one uploaded mesh."""
@@ -509,19 +583,25 @@ class GLRenderer:
                 continue
             instances.append(instance)
 
-        uploaded_by_resref = {}
+        records = []
         for instance in instances:
-            resref = instance.resref
-            if resref not in uploaded_by_resref:
-                uploaded_by_resref[resref] = self._uploaded_model(resref)
+            uploaded = self._uploaded_instance_model(instance)
+            flags = None
+            if uploaded is not None:
+                flags = [
+                    False if picking else self._mesh_transparency(
+                        item, textures,
+                    )[0]
+                    for item in uploaded.meshes
+                ]
+            records.append((instance, uploaded, flags))
 
-        tile_instances = [
-            instance for instance in instances
-            if getattr(instance, 'object_index', None) is None
+        tile_records = [
+            record for record in records
+            if getattr(record[0], 'object_index', None) is None
         ]
         covered = set()
-        for instance in tile_instances:
-            uploaded = uploaded_by_resref.get(instance.resref)
+        for instance, uploaded, _flags in tile_records:
             if uploaded is not None:
                 covered.update(
                     self._covered_tile_indices(scene, instance, uploaded)
@@ -531,7 +611,7 @@ class GLRenderer:
         # flat tile image under those gaps gives alpha decals something real to
         # blend over. Tiles already covered by 3D floors stay untouched, so
         # null meshes remain holes. Placed objects must not suppress backdrops.
-        if textures and not picking and tile_instances:
+        if textures and not picking and tile_records:
             backdrop = [
                 index for index, tile in enumerate(getattr(scene, 'tiles', ()) or ())
                 if index not in covered and tile.image_resref
@@ -543,16 +623,6 @@ class GLRenderer:
                 glTranslatef(0.0, 0.0, -0.05)
                 self._draw_tiles(scene, textures=True, indices=backdrop)
                 glPopMatrix()
-
-        transparency = {}
-        for resref, uploaded in uploaded_by_resref.items():
-            if uploaded is not None:
-                transparency[resref] = [
-                    False if picking else self._mesh_transparency(
-                        item, textures,
-                    )[0]
-                    for item in uploaded.meshes
-                ]
 
         if camera is not None and not picking:
             eye = np.asarray(camera.eye(), dtype=np.float64)
@@ -572,8 +642,7 @@ class GLRenderer:
         model_backed_objects = set()
         drawn_any = False
         transparent_draws = []
-        for instance in instances:
-            uploaded = uploaded_by_resref.get(instance.resref)
+        for instance, uploaded, flags in records:
             if uploaded is None:
                 continue
             object_index = getattr(instance, 'object_index', None)
@@ -581,7 +650,6 @@ class GLRenderer:
                 model_backed_objects.add(object_index)
             if not self._instance_visible(instance, uploaded, camera, aspect):
                 continue
-            flags = transparency[instance.resref]
             opaque = [
                 item for item, is_transparent in zip(uploaded.meshes, flags)
                 if not is_transparent

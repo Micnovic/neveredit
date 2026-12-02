@@ -12,6 +12,7 @@ from typing import Dict, List, Optional, Tuple
 
 from neveredit.file.GFFFile import GFFFile
 
+from .object_models import CreatureModel
 from .strrefs import StrRefResolver
 
 
@@ -60,6 +61,9 @@ class MapObject:
     # A tuple keeps room for part-based creatures, which will expand to several
     # body-part MDLs without changing the scene or renderer.
     model_resrefs: Tuple[str, ...] = ()
+    # Resolved part-based creature; ``None`` unless the appearance uses
+    # ``MODELTYPE=P`` and every part could be resolved.
+    creature: Optional[CreatureModel] = None
 
     @property
     def model_resref(self):
@@ -261,10 +265,14 @@ def _map_objects(root, width, height, resolver, object_models=None):
             tag = _text(_field(struct, 'Tag'), resolver)
             template = _text(_field(struct, 'TemplateResRef'), resolver)
             model_resrefs = ()
+            creature = None
             if object_models is not None:
                 model_resrefs = tuple(
                     object_models.resolve_models(kind, struct, template)
                 )
+                resolve_creature = getattr(object_models, 'resolve_creature', None)
+                if kind == 'creature' and resolve_creature is not None:
+                    creature = resolve_creature(struct, template)
             objects.append(MapObject(
                 kind=kind,
                 label=_object_label(struct, kind, tag, template, resolver),
@@ -277,6 +285,7 @@ def _map_objects(root, width, height, resolver, object_models=None):
                 tile_x=_clamp_tile(x, width),
                 tile_y=_clamp_tile(y, height),
                 model_resrefs=model_resrefs,
+                creature=creature,
             ))
     return objects
 

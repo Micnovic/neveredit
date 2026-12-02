@@ -13,6 +13,7 @@ from neveredit.modernui.area_scene_model import (
     tile_colour,
     uv_corners,
 )
+from neveredit.modernui.object_models import CreatureModel, CreaturePart
 
 
 def _model():
@@ -104,6 +105,39 @@ def test_object_models_become_instances_at_the_object_transform():
     assert [instance.resref for instance in scene.models[1:]] == [
         'nw_goblin', 'nw_goblin_head',
     ]
+
+
+def test_creature_parts_become_attached_instances():
+    creature = CreatureModel(
+        base_resref='pfh0',
+        parts=(
+            CreaturePart('pfh0_chest001', 'torso_g'),
+            CreaturePart('pfh0_head001', 'head_g'),
+        ),
+        palette=(1, 3, 0, 0, 0, 0, 0, 0, 0, 0),
+    )
+    area = _model()
+    area.objects = [replace(area.objects[0], creature=creature)]
+
+    scene = build_area_scene_model(area)
+
+    assert scene.objects[0].creature is creature
+    creature_models = scene.models[1:]
+    assert [instance.resref for instance in creature_models] == [
+        'pfh0', 'pfh0_chest001', 'pfh0_head001',
+    ]
+    base, chest, head = creature_models
+    assert base.object_index == 0
+    assert base.base_resref is None
+    assert base.attach_node is None
+    assert base.palette == creature.palette
+    assert (chest.base_resref, chest.attach_node) == ('pfh0', 'torso_g')
+    assert (head.base_resref, head.attach_node) == ('pfh0', 'head_g')
+    for instance in creature_models:
+        assert instance.object_index == 0
+        assert instance.position == (15.0, 5.0, 1.5)
+        assert instance.bearing == 90.0
+        assert instance.palette == creature.palette
 
 
 def test_tile_lookup_uses_world_coordinates():

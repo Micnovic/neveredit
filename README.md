@@ -28,7 +28,8 @@ Note that this used an external open source Neverwinter Nights script compiler w
 
 - Read-only semantic property pages for GFF resources, grouped by section, plus the GFF tree and a hex dump at the end.
 - DLG: conversation tree with NPC/PC/link nodes and a word-wrapped detail pane.
-- ARE/GIT: read-only 3D area view with stepped tile heights, textured tiles, real tile and object models (toggleable, smooth-shaded and frustum-culled), orbit/pan/zoom, picking and a detail pane, followed by the existing 2D map with 1–16x zoom, scrollbars and middle-button panning. Objects without an available model, including part-based creatures for now, keep coloured markers as a fallback.
+- ARE/GIT: read-only 3D area view with stepped tile heights, textured tiles, real tile and object models (toggleable, smooth-shaded and frustum-culled), orbit/pan/zoom, picking and a detail pane, followed by the existing 2D map with 1–16x zoom, scrollbars and middle-button panning. Objects without an available model keep coloured markers as a fallback.
+- Part-based creatures are assembled from a base skeleton, body parts and heads selected through `appearance.2da`, `phenotype.2da` and `capart.2da`. Each part is attached to its skeleton node and tinted per creature with PLT palettes built from the `Color_Skin`, `Color_Hair`, `Color_Metal1/2`, `Color_Cloth1/2`, `Color_Leather1/2` and `Color_Tattoo1/2` fields. Equipped armour, weapons, cloaks, wings/tails, animations and skinning are not rendered yet.
 - 2DA grid; TLK string list (currently the first 1000 entries only); text view for NSS, TXT, INI, TXI, MDL, SET and PLT; images; hex fallback.
 - All-black TGA textures fall back to the base tile colour.
 

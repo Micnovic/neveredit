@@ -114,6 +114,30 @@ def test_textures_are_uploaded_bottom_row_first():
     assert bytes(uploads[0][-1]) == bytes((200, 210, 220, 255, 100, 110, 120, 255))
 
 
+def test_plt_texture_keys_use_the_tinted_cache():
+    image = Image.new('RGBA', (1, 1), (10, 20, 30, 255))
+    calls = []
+
+    class Cache:
+        def get(self, resref, allow_blank=False):
+            raise AssertionError('PLT keys must not use the TGA cache')
+
+        def get_plt(self, resref, colors):
+            calls.append((resref, colors))
+            return image
+
+    renderer = GLRenderer(Cache())
+    colors = tuple(range(10))
+    with patch('neveredit.modernui.gl_renderer.glGenTextures', return_value=(7,)), \
+            patch('neveredit.modernui.gl_renderer.glBindTexture'), \
+            patch('neveredit.modernui.gl_renderer.glTexParameteri'), \
+            patch('neveredit.modernui.gl_renderer.glTexImage2D'):
+        assert renderer._texture(('plt', 'pmh0_chest001', colors)) == 7
+
+    assert calls == [('pmh0_chest001', colors)]
+    assert renderer._texture_alpha[(('plt', 'pmh0_chest001', colors), False)] is False
+
+
 def test_floor_geometry_marks_covered_tiles():
     scene = SimpleNamespace(width=2, height=2)
     mesh = SimpleNamespace(vertices=np.array([
@@ -241,6 +265,70 @@ def test_transparent_meshes_are_sorted_back_to_front_across_instances():
         renderer._draw_models(scene, camera=camera, width=100, height=100)
 
     assert drawn == [opaque_item, far_item, near_item]
+
+
+def test_skeleton_transforms_are_cached_per_base_resref():
+    transform = np.identity(4, dtype=np.float32)
+    transform[:3, 3] = (1.0, 2.0, 3.0)
+    renderer = GLRenderer(model_loader=SimpleNamespace(get=lambda resref: resref))
+
+    with patch(
+        'neveredit.modernui.gl_renderer.node_world_matrices',
+        return_value={'head_g': transform},
+    ) as matrices:
+        assert renderer._skeleton_transform('pfh0', 'HEAD_G') is transform
+        assert renderer._skeleton_transform('PFH0', 'head_g') is transform
+
+    matrices.assert_called_once_with('pfh0')
+
+
+def test_creature_parts_are_prepared_on_their_skeleton_node_and_cached():
+    transform = np.identity(4, dtype=np.float32)
+    transform[:3, 3] = (1.0, 2.0, 3.0)
+    mesh = SimpleNamespace(texture='pmh0_head001')
+    prepared = SimpleNamespace(is_empty=False, meshes=[mesh])
+    calls = []
+    uploads = []
+    renderer = GLRenderer(model_loader=SimpleNamespace(
+        get=lambda resref: ('model', resref),
+    ))
+    renderer._skeleton_transform = lambda base, node: (
+        transform if (base, node) == ('pfh0', 'head_g') else None
+    )
+    renderer._upload_model = lambda model: uploads.append(model) or model
+
+    def prepare(model, transform=None):
+        calls.append((model, transform))
+        return prepared
+
+    instance = SimpleNamespace(
+        resref='pfh0_head001', base_resref='pfh0', attach_node='head_g',
+        palette=(1, 2, 3),
+    )
+    with patch('neveredit.modernui.gl_renderer.prepare_model', side_effect=prepare):
+        first = renderer._uploaded_instance_model(instance)
+        second = renderer._uploaded_instance_model(instance)
+
+    assert first is prepared and second is prepared
+    assert len(calls) == 1
+    assert calls[0][0] == ('model', 'pfh0_head001')
+    assert np.allclose(calls[0][1], transform)
+    assert uploads == [prepared]
+    assert mesh.texture == ('plt', 'pmh0_head001', (1, 2, 3))
+
+
+def test_creature_parts_with_missing_skeleton_nodes_keep_the_marker():
+    renderer = GLRenderer(model_loader=SimpleNamespace(get=lambda resref: resref))
+    renderer._skeleton_transform = lambda base, node: None
+    instance = SimpleNamespace(
+        resref='pfh0_head001', base_resref='pfh0', attach_node='head_g',
+        palette=(),
+    )
+
+    with patch('neveredit.modernui.gl_renderer.prepare_model') as prepare:
+        assert renderer._uploaded_instance_model(instance) is None
+
+    prepare.assert_not_called()
 
 
 def test_empty_model_instances_do_not_draw_flat_fallback_tiles():

@@ -128,6 +128,101 @@ def test_resolve_models_is_the_extension_point_for_part_based_creatures():
     ) is None
 
 
+def _creature_tables():
+    return {
+        'appearance': _table(
+            [[str(i), 'S', 'NW_GOBLIN', 'head_g'] for i in range(6)]
+            + [['6', 'P', 'H', 'head_g']],
+            ['MODELTYPE', 'RACE', 'HEAD_NAME'],
+        ),
+        'phenotype': _table(
+            [['Normal', '2223', '0'], ['Skinny', '****', '0'],
+             ['Large', '2225', '0']],
+            ['Label', 'Name', 'DefaultPhenoType'],
+        ),
+        'capart': _table(
+            [
+                ['0', 'CHEST', 'CHEST', 'torso_g'],
+                ['1', 'PELVIS', 'PELVIS', 'pelvis_g'],
+                ['2', 'LEGL', 'LEGL', 'lthigh_g'],
+                ['3', 'FOOTR', 'FOOTR', 'rfoot_g'],
+                ['4', 'HEAD', 'HEAD', 'head_g'],
+            ],
+            ['NAME', 'MDLNAME', 'NODENAME'],
+        ),
+    }
+
+
+def test_resolve_creature_expands_body_parts_and_capart_nodes():
+    resources = StubResources(
+        tables=_creature_tables(),
+        models=[
+            'pfh0', 'pfh0_chest001', 'pfh0_pelvis001', 'pfh0_legl002',
+            'pfh0_footr002', 'pfh0_head001',
+        ],
+    )
+    resolver = ObjectModelResolver(resources)
+
+    creature = resolver.resolve_creature(_struct(
+        Appearance_Type=6,
+        Gender=1,
+        Phenotype=0,
+        Appearance_Head=1,
+        BodyPart_Torso=1,
+        BodyPart_Pelvis=1,
+        BodyPart_LThigh=2,
+        ArmorPart_RFoot=2,
+        Color_Skin=1,
+        Color_Hair=3,
+    ), 'nw_human')
+
+    assert creature.base_resref == 'pfh0'
+    assert [(part.resref, part.node) for part in creature.parts] == [
+        ('pfh0_chest001', 'torso_g'),
+        ('pfh0_pelvis001', 'pelvis_g'),
+        ('pfh0_legl002', 'lthigh_g'),
+        ('pfh0_footr002', 'rfoot_g'),
+        ('pfh0_head001', 'head_g'),
+    ]
+    assert creature.palette[:2] == (1, 3)
+    assert len(creature.palette) == 10
+
+
+def test_resolve_creature_falls_back_to_default_phenotype():
+    resources = StubResources(
+        tables=_creature_tables(),
+        models=['pfh0', 'pfh0_chest001'],
+    )
+    resolver = ObjectModelResolver(resources)
+
+    creature = resolver.resolve_creature(_struct(
+        Appearance_Type=6,
+        Gender=1,
+        Phenotype=2,
+        BodyPart_Torso=1,
+    ), 'nw_human')
+
+    assert creature.base_resref == 'pfh0'
+    assert [(part.resref, part.node) for part in creature.parts] == [
+        ('pfh0_chest001', 'torso_g'),
+    ]
+
+
+def test_resolve_creature_ignores_simple_appearances():
+    resources = StubResources(
+        tables={'appearance': _table(
+            [['S', 'NW_GOBLIN', 'head_g']],
+            ['MODELTYPE', 'RACE', 'HEAD_NAME'],
+        )},
+        models=['nw_goblin'],
+    )
+    resolver = ObjectModelResolver(resources)
+
+    assert resolver.resolve_creature(
+        _struct(Appearance_Type=1), 'nw_goblin',
+    ) is None
+
+
 def test_template_fields_are_used_when_instance_omits_appearance():
     template = _template([('Appearance', 1, 'INT')])
     resources = StubResources(

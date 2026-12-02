@@ -242,12 +242,17 @@ def _mesh_groups(mesh, matrix, normal_matrix, default_texture, anim_mesh=None,
     return groups
 
 
-def prepare_model(model):
-    """Build a :class:`PreparedModel` from a parsed cleanmodels ``Model``."""
+def prepare_model(model, transform=None):
+    """Build a :class:`PreparedModel` from a parsed cleanmodels ``Model``.
+
+    *transform* is an optional 4x4 matrix applied to every root node. Creature
+    body parts use it to place a part on its skeleton attachment node.
+    """
     prepared = PreparedModel()
     if model is None:
         return prepared
 
+    root_transform = _root_transform(transform)
     roots = list(getattr(model, 'nodes', ()) or ())
     parents, children = resolve_geom_tree(roots)
     roots = [node for node in roots if node is not None and node not in parents]
@@ -293,15 +298,60 @@ def prepare_model(model):
             visit(child, matrix)
 
     for root in roots:
-        visit(root, np.identity(4, dtype=np.float32))
+        visit(root, root_transform)
     # A malformed model can contain nodes the tree resolver could not attach.
     # Draw those at the origin instead of silently dropping their geometry.
     for node in getattr(model, 'nodes', ()) or ():
         if node is not None and node not in seen:
-            visit(node, np.identity(4, dtype=np.float32))
+            visit(node, root_transform)
 
     if not math.isfinite(float(lower[0])):
         prepared.bounds = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
     else:
         prepared.bounds = tuple(float(value) for value in (*lower, *upper))
     return prepared
+
+
+def _root_transform(transform):
+    """Return *transform* as a float32 4x4 matrix, or the identity."""
+    if transform is None:
+        return np.identity(4, dtype=np.float32)
+    matrix = np.asarray(transform, dtype=np.float32)
+    if matrix.shape != (4, 4):
+        return np.identity(4, dtype=np.float32)
+    return matrix
+
+
+def node_world_matrices(model):
+    """Return ``{casefold(node name): 4x4 world matrix}`` for a model.
+
+    The keys are case-folded because NWN skeletons are inconsistent: male
+    skeletons use ``Lbicep_g`` while female ones use ``lbicep_g``. The first
+    node with a given name wins, matching the attachment lookup in the
+    renderer.
+    """
+    world = {}
+    if model is None:
+        return world
+    roots = list(getattr(model, 'nodes', ()) or ())
+    parents, children = resolve_geom_tree(roots)
+    roots = [node for node in roots if node is not None and node not in parents]
+    seen = set()
+
+    def visit(node, transform):
+        if node is None or node in seen:
+            return
+        seen.add(node)
+        matrix = transform @ _node_matrix(node)
+        name = str(getattr(node, 'name', '') or '').strip().casefold()
+        if name:
+            world.setdefault(name, matrix)
+        for child in children.get(node, ()):
+            visit(child, matrix)
+
+    for root in roots:
+        visit(root, np.identity(4, dtype=np.float32))
+    for node in getattr(model, 'nodes', ()) or ():
+        if node is not None and node not in seen:
+            visit(node, np.identity(4, dtype=np.float32))
+    return world

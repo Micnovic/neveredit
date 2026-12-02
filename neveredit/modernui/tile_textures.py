@@ -10,6 +10,7 @@ import logging
 
 from PIL import Image
 
+from .plt_texture import PLT_PALETTES, decode_plt
 from .resource_model import is_blank_image
 
 logger = logging.getLogger('neveredit.modernui')
@@ -32,6 +33,7 @@ class TileTextureCache:
         self.resources = resources
         self._images = {}
         self._rotated = {}
+        self._plt_images = {}
 
     def get(self, resref, allow_blank=False):
         """Return the decoded PIL image for *resref*, or ``None``.
@@ -56,6 +58,38 @@ class TileTextureCache:
             except Exception:
                 logger.warning('could not load tile image %s', resref, exc_info=True)
         self._images[key] = image
+        return image
+
+    def get_plt(self, resref, colors=None):
+        """Return a tinted PLT image for *resref* and ten palette *colors*.
+
+        PLT decoding is lazy and cached by resref plus palette, so many
+        creatures can share an untinted part while each colour variant keeps
+        its own texture. Missing or invalid PLT resources return ``None`` and
+        the renderer falls back to a regular TGA lookup.
+        """
+        key = (
+            str(resref or '').rstrip('\0').strip().casefold(),
+            tuple(int(value) for value in (colors or ())),
+        )
+        if key in self._plt_images:
+            return self._plt_images[key]
+
+        image = None
+        if self.resources is not None and key[0]:
+            try:
+                entry = self.resources.find_entry(key[0], 'PLT')
+                if entry is not None:
+                    palettes = [
+                        self.get(name, allow_blank=True)
+                        for name in PLT_PALETTES
+                    ]
+                    image = decode_plt(
+                        self.resources.read_bytes(entry), palettes, key[1],
+                    )
+            except Exception:
+                logger.warning('could not load PLT texture %s', key[0], exc_info=True)
+        self._plt_images[key] = image
         return image
 
     def rotated(self, resref, orientation=0):

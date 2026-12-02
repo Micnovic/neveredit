@@ -4,13 +4,15 @@ The legacy ``game.*.getModel()`` helpers depend on a global ResourceManager and
 an OpenGL window. Viewers only need the MDL resref: the existing
 :mod:`~neveredit.modernui.model_loader` and :mod:`~neveredit.modernui.gl_renderer`
 already turn that into renderable geometry. This module reads the GFF instance
-and its template plus the relevant 2DA table, then caches the answer. Results
-are tuples of MDL resrefs: most objects use one model, while part-based
-creatures are intended to resolve to several body-part MDLs in the future.
+and its template plus the relevant 2DA table, then caches the answer. Simple
+objects resolve to one MDL resref. Part-based creatures resolve through
+:meth:`ObjectModelResolver.resolve_creature`, which returns the meshless
+skeleton plus every body-part MDL and its attachment node.
 """
 
 import logging
-from typing import Optional
+from dataclasses import dataclass
+from typing import Optional, Tuple
 
 logger = logging.getLogger('neveredit.modernui')
 
@@ -20,6 +22,91 @@ TEMPLATE_EXTENSIONS = {
     'placeable': 'UTP',
     'waypoint': 'UTW',
 }
+
+# UTC body-part fields and the matching ``capart.2da`` NAME values. The capart
+# table supplies the MDL suffix and the skeleton node each part attaches to.
+CREATURE_PART_FIELDS = (
+    ('BodyPart_Torso', 'CHEST'),
+    ('BodyPart_Pelvis', 'PELVIS'),
+    ('BodyPart_Neck', 'NECK'),
+    ('BodyPart_Belt', 'BELT'),
+    ('BodyPart_RBicep', 'BICEPR'),
+    ('BodyPart_LBicep', 'BICEPL'),
+    ('BodyPart_RFArm', 'FORER'),
+    ('BodyPart_LFArm', 'FOREL'),
+    ('BodyPart_RHand', 'HANDR'),
+    ('BodyPart_LHand', 'HANDL'),
+    ('BodyPart_RThigh', 'LEGR'),
+    ('BodyPart_LThigh', 'LEGL'),
+    ('BodyPart_RShin', 'SHINR'),
+    ('BodyPart_LShin', 'SHINL'),
+    ('BodyPart_RFoot', 'FOOTR'),
+    ('BodyPart_LFoot', 'FOOTL'),
+    ('BodyPart_RShoul', 'SHOR'),
+    ('BodyPart_LShoul', 'SHOL'),
+)
+
+# Some creatures expose boots only through ArmorPart_* fields (notably saved
+# game instances). Treat those as fallbacks for the corresponding body part.
+CREATURE_PART_FALLBACKS = {
+    'BodyPart_RFoot': ('ArmorPart_RFoot',),
+    'BodyPart_LFoot': ('ArmorPart_LFoot',),
+}
+
+# PLT layer order: skin, hair, metal 1/2, cloth 1/2, leather 1/2, tattoo 1/2.
+CREATURE_COLOR_FIELDS = (
+    'Color_Skin',
+    'Color_Hair',
+    'Color_Metal1',
+    'Color_Metal2',
+    'Color_Cloth1',
+    'Color_Cloth2',
+    'Color_Leather1',
+    'Color_Leather2',
+    'Color_Tattoo1',
+    'Color_Tattoo2',
+)
+
+# Used when capart.2da is unavailable; mirrors the vanilla table for the parts
+# this resolver understands. Values are ``(MDL suffix, skeleton node)``.
+_CAPART_FALLBACK = {
+    'CHEST': ('chest', 'torso_g'),
+    'PELVIS': ('pelvis', 'pelvis_g'),
+    'NECK': ('neck', 'neck_g'),
+    'BELT': ('belt', 'belt_g'),
+    'BICEPR': ('bicepr', 'rbicep_g'),
+    'BICEPL': ('bicepl', 'lbicep_g'),
+    'FORER': ('forer', 'rforearm_g'),
+    'FOREL': ('forel', 'lforearm_g'),
+    'HANDR': ('handr', 'rhand_g'),
+    'HANDL': ('handl', 'lhand_g'),
+    'LEGR': ('legr', 'rthigh_g'),
+    'LEGL': ('legl', 'lthigh_g'),
+    'SHINR': ('shinr', 'rshin_g'),
+    'SHINL': ('shinl', 'lshin_g'),
+    'FOOTR': ('footr', 'rfoot_g'),
+    'FOOTL': ('footl', 'lfoot_g'),
+    'SHOR': ('shor', 'rshoulder_g'),
+    'SHOL': ('shol', 'lshoulder_g'),
+    'HEAD': ('head', 'head_g'),
+}
+
+
+@dataclass(frozen=True)
+class CreaturePart:
+    """One body-part MDL and the skeleton node it attaches to."""
+
+    resref: str
+    node: str
+
+
+@dataclass(frozen=True)
+class CreatureModel:
+    """A part-based creature: skeleton, body parts and PLT colour indexes."""
+
+    base_resref: str
+    parts: Tuple[CreaturePart, ...]
+    palette: Tuple[int, ...]
 
 
 def _resref(value):
@@ -83,6 +170,33 @@ def _entry(table, index, *names):
     return None
 
 
+def _row_index(table, column_name, value):
+    """Return the first 2DA row whose *column_name* cell equals *value*."""
+    label = _column(table, column_name)
+    if table is None or label is None:
+        return None
+    wanted = str(value or '').strip().casefold()
+    if not wanted:
+        return None
+    rows = getattr(table, 'rows', ()) or ()
+    for index in range(len(rows)):
+        try:
+            cell = table.getEntry(index, label)
+        except Exception:
+            continue
+        if str(cell).strip().casefold() == wanted:
+            return index
+    return None
+
+
+def _palette_index(value):
+    """Clamp a GFF colour field to a PLT palette row index."""
+    number = _integer(value, 0)
+    if number is None:
+        number = 0
+    return max(0, min(255, number))
+
+
 def _cache_value(value):
     """Make a GFF field value safe to use in a cache key."""
     return value if isinstance(value, (str, int, float, bool)) else str(value)
@@ -96,12 +210,14 @@ class ObjectModelResolver:
         self._tables = {}
         self._templates = {}
         self._cache = {}
+        self._creature_cache = {}
 
     def clear(self):
         """Forget cached lookups (call when game data changes)."""
         self._tables.clear()
         self._templates.clear()
         self._cache.clear()
+        self._creature_cache.clear()
 
     def _table(self, name):
         # ResourceLibrary indexes 2DA files by bare resref plus extension, so
@@ -148,6 +264,131 @@ class ObjectModelResolver:
             return self.resources.find_entry(resref, 'MDL') is not None
         except Exception:
             return False
+
+    def _capart(self, name):
+        """Return ``(MDL suffix, skeleton node)`` for a capart NAME value."""
+        table = self._table('capart.2da')
+        index = _row_index(table, 'NAME', name)
+        if index is None:
+            suffix, node = _CAPART_FALLBACK.get(name, (name.casefold(), None))
+            return suffix, node
+        suffix = _entry(table, index, 'MDLNAME') or name
+        node = _entry(table, index, 'NODENAME')
+        return str(suffix).strip().casefold(), str(node or '').strip() or None
+
+    def _base_resrefs(self, gender, race, phenotype):
+        """Return skeleton candidates, honouring phenotype fallbacks."""
+        candidates = []
+
+        def add(value):
+            value = _integer(value)
+            if value is None or value < 0:
+                return
+            name = 'p{}{}{}'.format(gender, race, value).casefold()
+            if name not in candidates:
+                candidates.append(name)
+
+        add(phenotype)
+        default = _entry(
+            self._table('phenotype.2da'), phenotype, 'DefaultPhenoType',
+        )
+        add(default)
+        add(0)
+        return candidates
+
+    def _part_resref(self, base, suffix, number, bases):
+        """Find an existing part MDL, falling back through phenotype bases."""
+        for candidate in (base,) + tuple(name for name in bases if name != base):
+            resref = '{}_{}{:03d}'.format(candidate, suffix, number)
+            if self._has_model(resref):
+                return resref
+        return None
+
+    def _creature_cache_key(self, struct, template):
+        labels = (
+            'Appearance_Type', 'Gender', 'Phenotype', 'Appearance_Head',
+        ) + tuple(name for name, _ in CREATURE_PART_FIELDS) + tuple(
+            name for names in CREATURE_PART_FALLBACKS.values() for name in names
+        ) + CREATURE_COLOR_FIELDS
+        values = tuple(_cache_value(_field(struct, label)) for label in labels)
+        return ('creature', _resref(template), values)
+
+    def resolve_creature(self, struct=None, template=None):
+        """Resolve a part-based creature to its skeleton and body parts.
+
+        ``MODELTYPE=P`` appearances use a meshless skeleton model
+        (``pmh0``-style) whose named nodes carry the individual body-part MDLs.
+        The returned :class:`CreatureModel` lists every existing part together
+        with the node it must be attached to, plus the PLT colour indexes.
+        Non-part-based creatures and incomplete data return ``None`` so the
+        caller can keep its marker fallback.
+        """
+        key = self._creature_cache_key(struct, template)
+        if key in self._creature_cache:
+            return self._creature_cache[key]
+
+        result = None
+        try:
+            blueprint = self._template(template, 'creature') if _resref(template) else None
+
+            def field(label):
+                value = _field(struct, label)
+                return value if value is not None else _field(blueprint, label)
+
+            appearance = _integer(field('Appearance_Type'))
+            table = self._table('appearance.2da')
+            model_type = _entry(table, appearance, 'MODELTYPE')
+            if model_type and str(model_type).strip().upper().startswith('P'):
+                race = _usable_resref(_entry(table, appearance, 'RACE'))
+                if race:
+                    gender = 'f' if _integer(field('Gender'), 0) == 1 else 'm'
+                    phenotype = _integer(field('Phenotype'), 0)
+                    bases = self._base_resrefs(gender, race, phenotype)
+                    base = next(
+                        (name for name in bases if self._has_model(name)), None,
+                    )
+                    if base is not None:
+                        parts = []
+                        for field_name, capart_name in CREATURE_PART_FIELDS:
+                            number = _integer(field(field_name))
+                            if number is None or number <= 0:
+                                for fallback in CREATURE_PART_FALLBACKS.get(
+                                        field_name, ()):
+                                    fallback_number = _integer(field(fallback))
+                                    if fallback_number is not None and fallback_number > 0:
+                                        number = fallback_number
+                                        break
+                            if number is None or number <= 0:
+                                continue
+                            suffix, node = self._capart(capart_name)
+                            if not suffix or not node:
+                                continue
+                            resref = self._part_resref(base, suffix, number, bases)
+                            if resref:
+                                parts.append(CreaturePart(resref, node))
+
+                        head = _integer(field('Appearance_Head'))
+                        if head is not None and head > 0:
+                            head_node = _entry(table, appearance, 'HEAD_NAME')
+                            head_node = str(head_node or '').strip()
+                            if not head_node or set(head_node) == {'*'}:
+                                head_node = 'head_g'
+                            resref = self._part_resref(base, 'head', head, bases)
+                            if resref:
+                                parts.append(CreaturePart(resref, head_node))
+
+                        if parts:
+                            palette = tuple(
+                                _palette_index(field(name))
+                                for name in CREATURE_COLOR_FIELDS
+                            )
+                            result = CreatureModel(base, tuple(parts), palette)
+        except Exception:
+            logger.warning('could not resolve creature model', exc_info=True)
+            result = None
+
+        self._creature_cache[key] = result
+        return result
 
     def _cache_key(self, kind, struct, template):
         fields = {

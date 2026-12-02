@@ -5,7 +5,7 @@ import math
 import numpy as np
 
 from neveredit.modernui.model_loader import ModelLoader
-from neveredit.modernui.model_scene import prepare_model
+from neveredit.modernui.model_scene import node_world_matrices, prepare_model
 from neveredit.vendor.cleanmodels import parse
 from neveredit.vendor.cleanmodels.types import (
     AnimMeshData, Face, MeshData, Model, Node, SkinData,
@@ -45,6 +45,29 @@ def test_prepare_model_applies_parent_transforms():
 
     assert len(prepared.meshes) == 1
     assert np.allclose(prepared.meshes[0].vertices[0], (10.0, 0.0, 0.0))
+
+
+def test_prepare_model_applies_an_optional_root_transform():
+    transform = np.identity(4, dtype=np.float32)
+    transform[:3, 3] = (10.0, 20.0, 30.0)
+
+    prepared = prepare_model(_parsed(), transform)
+
+    assert np.allclose(prepared.meshes[0].vertices[0], (11.0, 22.0, 33.0))
+    assert prepared.bounds == (11.0, 22.0, 33.0, 21.0, 32.0, 33.0)
+
+
+def test_node_world_matrices_are_case_insensitive_and_accumulate_parents():
+    model, node, _ = _synthetic_model()
+    model.nodes[0].position = (10.0, 0.0, 0.0)
+    node.name = 'Lbicep_g'
+    node.position = (0.0, 2.0, 0.0)
+
+    world = node_world_matrices(model)
+
+    assert set(world) == {'root', 'lbicep_g'}
+    assert np.allclose(world['root'][:3, 3], (10.0, 0.0, 0.0))
+    assert np.allclose(world['lbicep_g'][:3, 3], (10.0, 2.0, 0.0))
 
 
 def test_orientation_is_axis_angle_not_quaternion():
