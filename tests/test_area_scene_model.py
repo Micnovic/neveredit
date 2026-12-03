@@ -11,6 +11,7 @@ from neveredit.modernui.area_scene_model import (
     build_area_scene_model,
     object_colour,
     tile_colour,
+    triangulate_footprint,
     uv_corners,
 )
 from neveredit.modernui.object_models import CreatureModel, CreaturePart
@@ -219,3 +220,88 @@ def test_empty_input_produces_empty_scene_and_camera():
     assert scene.tiles == []
     assert scene.objects == []
     assert camera.min_distance < camera.distance < camera.max_distance
+
+
+def test_trigger_footprint_becomes_an_extruded_volume():
+    area = _model()
+    area.objects = [replace(
+        area.objects[0],
+        kind='trigger',
+        footprint=((10.0, 10.0, 0.0), (20.0, 10.0, 0.0),
+                   (20.0, 15.0, 0.0), (10.0, 15.0, 0.0)),
+    )]
+
+    scene = build_area_scene_model(area)
+    obj = scene.objects[0]
+
+    assert obj.footprint == (
+        (10.0, 10.0, 0.0), (20.0, 10.0, 0.0),
+        (20.0, 15.0, 0.0), (10.0, 15.0, 0.0),
+    )
+    assert obj.volume_bounds == (10.0, 10.0, 0.0, 20.0, 15.0, 2.5)
+
+
+def test_volume_bounds_need_a_usable_polygon():
+    area = _model()
+    area.objects = [replace(
+        area.objects[0],
+        footprint=((10.0, 10.0, 0.0), (20.0, 10.0, 0.0)),
+    )]
+
+    assert build_area_scene_model(area).objects[0].volume_bounds is None
+    assert build_area_scene_model(_model()).objects[0].volume_bounds is None
+
+
+def test_volume_bounds_keep_raised_polygon_heights():
+    area = _model()
+    area.objects = [replace(
+        area.objects[0],
+        footprint=((0.0, 0.0, 5.0), (2.0, 0.0, 5.0), (2.0, 2.0, 6.0)),
+    )]
+
+    assert build_area_scene_model(area).objects[0].volume_bounds == (
+        0.0, 0.0, 5.0, 2.0, 2.0, 7.5,
+    )
+
+
+def _triangle_area(points, triangle):
+    (x0, y0), (x1, y1), (x2, y2) = (points[index][:2] for index in triangle)
+    return abs((x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)) * 0.5
+
+
+def test_trigger_footprints_triangulate_into_a_top_cap():
+    points = ((0.0, 0.0, 0.0), (10.0, 0.0, 0.0),
+              (10.0, 10.0, 0.0), (0.0, 10.0, 0.0))
+
+    triangles = triangulate_footprint(points)
+
+    assert len(triangles) == 2
+    assert sum(_triangle_area(points, item) for item in triangles) == 100.0
+
+
+def test_concave_footprints_triangulate_without_spilling_outside():
+    points = ((0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (4.0, 2.0, 0.0),
+              (2.0, 2.0, 0.0), (2.0, 4.0, 0.0), (0.0, 4.0, 0.0))
+
+    triangles = triangulate_footprint(points)
+
+    assert len(triangles) == 4
+    assert sum(_triangle_area(points, item) for item in triangles) == 12.0
+
+
+def test_footprint_triangulation_accepts_clockwise_outlines():
+    points = ((0.0, 0.0, 0.0), (0.0, 10.0, 0.0),
+              (10.0, 10.0, 0.0), (10.0, 0.0, 0.0))
+
+    triangles = triangulate_footprint(points)
+
+    assert len(triangles) == 2
+    assert sum(_triangle_area(points, item) for item in triangles) == 100.0
+
+
+def test_degenerate_footprints_have_no_top_cap():
+    assert triangulate_footprint(()) == ()
+    assert triangulate_footprint(((0.0, 0.0, 0.0), (1.0, 0.0, 0.0))) == ()
+    assert triangulate_footprint((
+        (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (2.0, 0.0, 0.0),
+    )) == ()

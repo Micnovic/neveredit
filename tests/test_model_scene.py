@@ -5,10 +5,10 @@ import math
 import numpy as np
 
 from neveredit.modernui.model_loader import ModelLoader
-from neveredit.modernui.model_scene import node_world_matrices, prepare_model
+from neveredit.modernui.model_scene import model_proxy, node_world_matrices, prepare_model
 from neveredit.vendor.cleanmodels import parse
 from neveredit.vendor.cleanmodels.types import (
-    AnimMeshData, Face, MeshData, Model, Node, SkinData,
+    AnimMeshData, EmitterData, Face, MeshData, Model, Node, SkinData,
 )
 
 from test_model_loader import ASCII_MDL
@@ -190,3 +190,29 @@ def test_skin_and_animmesh_metadata_and_fallback_vertices():
     assert mesh_group.animated is True
     assert np.allclose(mesh_group.vertices[0], (5.0, 0.0, 0.0))
     assert np.allclose(mesh_group.uvs[0], (0.0, 0.0))
+
+
+def test_model_proxy_covers_hidden_meshes_and_effect_origins():
+    model, _, mesh = _synthetic_model()
+    mesh.bitmap = 'null'
+    mesh.render = 0
+    emitter = Node('spark')
+    emitter.parent = 'root'
+    emitter.position = (4.0, 0.0, 2.0)
+    emitter.emitter = EmitterData()
+    model.nodes.insert(1, emitter)
+
+    proxy = model_proxy(model)
+
+    assert prepare_model(model).is_empty is True
+    assert proxy is not None
+    # Authored placeholder mesh plus the emitter origin, padded to the
+    # minimum editor width on the narrow axis.
+    assert proxy.bounds == (0.0, -0.25, 0.0, 4.0, 1.25, 2.0)
+
+
+def test_model_proxy_requires_an_effect_node():
+    model, _, _ = _synthetic_model()
+
+    assert model_proxy(model) is None
+    assert model_proxy(None) is None

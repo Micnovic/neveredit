@@ -15,7 +15,8 @@ from PIL import Image
 from OpenGL.GL import (
     GL_ARRAY_BUFFER, GL_BLEND, GL_COLOR_BUFFER_BIT, GL_DEPTH_BUFFER_BIT,
     GL_DEPTH_TEST, GL_DEPTH_WRITEMASK, GL_ELEMENT_ARRAY_BUFFER, GL_FLOAT,
-    GL_LINES, GL_LINEAR, GL_MODELVIEW, GL_ONE_MINUS_SRC_ALPHA, GL_PROJECTION,
+    GL_LINES, GL_LINE_LOOP, GL_LINEAR, GL_MODELVIEW, GL_ONE_MINUS_SRC_ALPHA,
+    GL_PROJECTION,
     GL_FALSE, GL_QUADS, GL_REPEAT, GL_RENDER, GL_RGBA, GL_SELECT,
     GL_SRC_ALPHA, GL_STATIC_DRAW, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER,
     GL_TEXTURE_MIN_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TRIANGLES,
@@ -23,7 +24,8 @@ from OpenGL.GL import (
     GL_VERTEX_ARRAY,
     GL_NORMAL_ARRAY, GL_TEXTURE_COORD_ARRAY, glBegin, glBindBuffer,
     glBindTexture, glBlendFunc, glBufferData, glClear, glClearColor,
-    glColor3f, glColor3fv, glDeleteBuffers, glDeleteTextures, glDepthMask,
+    glColor3f, glColor3fv, glColor4f, glDeleteBuffers, glDeleteTextures,
+    glDepthMask,
     glDisable, glDisableClientState, glDrawElements, glEnable,
     glEnableClientState, glEnd, glGenBuffers, glGenTextures, glGetBoolean,
     glInitNames, glIsEnabled, glLoadIdentity, glLoadName, glMatrixMode,
@@ -34,9 +36,11 @@ from OpenGL.GL import (
 )
 from OpenGL.GLU import gluLookAt, gluPerspective, gluPickMatrix
 
-from .area_scene_model import DEFAULT_FOV, TILE_SIZE
+from .area_scene_model import DEFAULT_FOV, TILE_SIZE, triangulate_footprint
 from .model_loader import ModelLoader
-from .model_scene import ModelMesh, node_world_matrices, prepare_model
+from .model_scene import (
+    ModelMesh, model_proxy, node_world_matrices, prepare_model,
+)
 from .tile_textures import TileTextureCache
 
 logger = logging.getLogger('neveredit.modernui')
@@ -133,6 +137,7 @@ class GLRenderer:
         self._texture_alpha = {}
         self._model_cache = {}
         self._node_cache = {}
+        self._proxy_cache = {}
 
     def setup(self):
         """Set persistent GL state; the caller must have a current context."""
@@ -234,6 +239,7 @@ class GLRenderer:
             glDeleteBuffers(len(buffers), buffers)
         self._model_cache.clear()
         self._node_cache.clear()
+        self._proxy_cache.clear()
 
     def _setup_camera(self, camera, width, height):
         self.resize(width, height)
@@ -359,6 +365,156 @@ class GLRenderer:
             logger.warning('could not prepare model %s', key, exc_info=True)
         self._model_cache[key] = uploaded
         return uploaded
+
+    def _model_proxy(self, resref):
+        """Return the cached effect-volume metadata for *resref*, if any."""
+        key = self._model_key(resref)
+        if not key:
+            return None
+        if key not in self._proxy_cache:
+            proxy = None
+            try:
+                proxy = model_proxy(self.models.get(key))
+            except Exception:
+                logger.warning('could not build proxy for %s', key, exc_info=True)
+            self._proxy_cache[key] = proxy
+        return self._proxy_cache[key]
+
+    @staticmethod
+    def _bounds_centre_radius(bounds):
+        lower = np.asarray(bounds[:3], dtype=np.float64)
+        upper = np.asarray(bounds[3:], dtype=np.float64)
+        centre = (lower + upper) * 0.5
+        return (
+            tuple(float(value) for value in centre),
+            float(np.linalg.norm(upper - centre)),
+        )
+
+    @staticmethod
+    def _draw_volume_box(bounds, colour, picking=False):
+        """Draw a translucent editor volume with bright edges."""
+        x0, y0, z0, x1, y1, z1 = bounds
+        z0 += 0.02
+        z1 = max(z1, z0 + 0.02)
+        faces = (
+            ((x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0)),
+            ((x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)),
+            ((x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1)),
+            ((x1, y1, z0), (x0, y1, z0), (x0, y1, z1), (x1, y1, z1)),
+            ((x0, y1, z0), (x0, y0, z0), (x0, y0, z1), (x0, y1, z1)),
+            ((x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)),
+        )
+        edges = (
+            ((x0, y0, z0), (x1, y0, z0)), ((x1, y0, z0), (x1, y1, z0)),
+            ((x1, y1, z0), (x0, y1, z0)), ((x0, y1, z0), (x0, y0, z0)),
+            ((x0, y0, z1), (x1, y0, z1)), ((x1, y0, z1), (x1, y1, z1)),
+            ((x1, y1, z1), (x0, y1, z1)), ((x0, y1, z1), (x0, y0, z1)),
+            ((x0, y0, z0), (x0, y0, z1)), ((x1, y0, z0), (x1, y0, z1)),
+            ((x1, y1, z0), (x1, y1, z1)), ((x0, y1, z0), (x0, y1, z1)),
+        )
+
+        blend_was_enabled = bool(glIsEnabled(GL_BLEND))
+        depth_was_enabled = bool(glGetBoolean(GL_DEPTH_WRITEMASK))
+        if picking:
+            glColor3fv(colour)
+            glBegin(GL_QUADS)
+            for face in faces:
+                for vertex in face:
+                    glVertex3f(*vertex)
+            glEnd()
+            return
+        try:
+            glEnable(GL_BLEND)
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+            glDepthMask(GL_FALSE)
+            glColor4f(*colour, 0.16)
+            glBegin(GL_QUADS)
+            for face in faces:
+                for vertex in face:
+                    glVertex3f(*vertex)
+            glEnd()
+            glColor4f(*shade(colour, 1.0), 0.85)
+            glBegin(GL_LINES)
+            for start, end in edges:
+                glVertex3f(*start)
+                glVertex3f(*end)
+            glEnd()
+        finally:
+            glDepthMask(GL_TRUE if depth_was_enabled else GL_FALSE)
+            if not blend_was_enabled:
+                glDisable(GL_BLEND)
+
+    @classmethod
+    def _draw_prism(cls, points, bounds, colour, picking=False):
+        """Draw an extruded trigger/encounter polygon as a translucent prism."""
+        if len(points) < 3:
+            return
+        top = bounds[5]
+        sides = []
+        for index, point in enumerate(points):
+            following = points[(index + 1) % len(points)]
+            x0, y0, z0 = point
+            x1, y1, z1 = following
+            sides.append((
+                (x0, y0, z0), (x1, y1, z1),
+                (x1, y1, top), (x0, y0, top),
+            ))
+        triangles = triangulate_footprint(points)
+
+        if picking:
+            glColor3fv(colour)
+            glBegin(GL_QUADS)
+            for face in sides:
+                for vertex in face:
+                    glVertex3f(*vertex)
+            glEnd()
+            if triangles:
+                glBegin(GL_TRIANGLES)
+                for first, second, third in triangles:
+                    for index in (first, second, third):
+                        x, y, _ = points[index]
+                        glVertex3f(x, y, top)
+                glEnd()
+            return
+
+        blend_was_enabled = bool(glIsEnabled(GL_BLEND))
+        depth_was_enabled = bool(glGetBoolean(GL_DEPTH_WRITEMASK))
+        try:
+            glEnable(GL_BLEND)
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+            glDepthMask(GL_FALSE)
+            glColor4f(*colour, 0.14)
+            glBegin(GL_QUADS)
+            for face in sides:
+                for vertex in face:
+                    glVertex3f(*vertex)
+            glEnd()
+            if triangles:
+                glColor4f(*colour, 0.10)
+                glBegin(GL_TRIANGLES)
+                for first, second, third in triangles:
+                    for index in (first, second, third):
+                        x, y, _ = points[index]
+                        glVertex3f(x, y, top)
+                glEnd()
+            glColor4f(*shade(colour, 1.0), 0.9)
+            glBegin(GL_LINE_LOOP)
+            for x, y, z in points:
+                glVertex3f(x, y, z + 0.04)
+            glEnd()
+            glBegin(GL_LINE_LOOP)
+            for x, y, _ in points:
+                glVertex3f(x, y, top + 0.04)
+            glEnd()
+            glBegin(GL_LINES)
+            for x, y, z in points:
+                glVertex3f(x, y, z + 0.04)
+                glVertex3f(x, y, top + 0.04)
+            glEnd()
+        finally:
+            glDepthMask(GL_TRUE if depth_was_enabled else GL_FALSE)
+            if not blend_was_enabled:
+                glDisable(GL_BLEND)
 
     def _skeleton_transform(self, base_resref, node_name):
         """Return the world matrix of *node_name* on a creature skeleton."""
@@ -530,6 +686,28 @@ class GLRenderer:
         )
         return cls._sphere_visible(centre, uploaded.radius, camera, aspect)
 
+    @classmethod
+    def _instance_bounds_visible(cls, instance, bounds, camera, aspect):
+        """Test an instance whose drawable geometry is a proxy AABB."""
+        centre, radius = cls._bounds_centre_radius(bounds)
+        angle = math.radians(instance.bearing)
+        cos_a, sin_a = math.cos(angle), math.sin(angle)
+        cx, cy, cz = centre
+        world = (
+            instance.x + cx * cos_a - cy * sin_a,
+            instance.y + cx * sin_a + cy * cos_a,
+            instance.z + cz,
+        )
+        return cls._sphere_visible(world, radius, camera, aspect)
+
+    @staticmethod
+    def _object_colour(scene, object_index, fallback=(0.35, 0.6, 1.0)):
+        objects = getattr(scene, 'objects', ()) or ()
+        try:
+            return tuple(getattr(objects[object_index], 'colour', fallback))
+        except (IndexError, KeyError, TypeError):
+            return fallback
+
     @staticmethod
     def _covered_tile_indices(scene, instance, uploaded):
         """Tile centres covered by an instance's near-floor geometry."""
@@ -594,14 +772,19 @@ class GLRenderer:
                     )[0]
                     for item in uploaded.meshes
                 ]
-            records.append((instance, uploaded, flags))
+            proxy = None
+            object_index = getattr(instance, 'object_index', None)
+            if (uploaded is None and object_index is not None
+                    and not getattr(instance, 'base_resref', None)):
+                proxy = self._model_proxy(instance.resref)
+            records.append((instance, uploaded, flags, proxy))
 
         tile_records = [
             record for record in records
             if getattr(record[0], 'object_index', None) is None
         ]
         covered = set()
-        for instance, uploaded, _flags in tile_records:
+        for instance, uploaded, _flags, _proxy in tile_records:
             if uploaded is not None:
                 covered.update(
                     self._covered_tile_indices(scene, instance, uploaded)
@@ -642,10 +825,31 @@ class GLRenderer:
         model_backed_objects = set()
         drawn_any = False
         transparent_draws = []
-        for instance, uploaded, flags in records:
-            if uploaded is None:
-                continue
+        for instance, uploaded, flags, proxy in records:
             object_index = getattr(instance, 'object_index', None)
+            if uploaded is None:
+                if proxy is None:
+                    continue
+                if object_index is not None:
+                    model_backed_objects.add(object_index)
+                if not self._instance_bounds_visible(
+                        instance, proxy.bounds, camera, aspect):
+                    continue
+                glPushMatrix()
+                glTranslatef(instance.x, instance.y, instance.z)
+                glRotatef(instance.bearing, 0.0, 0.0, 1.0)
+                if picking and object_index is not None:
+                    glLoadName(encode_pick_name(
+                        'object', object_index, tile_count,
+                    ))
+                drawn_any = True
+                self._draw_volume_box(
+                    proxy.bounds,
+                    self._object_colour(scene, object_index),
+                    picking=picking,
+                )
+                glPopMatrix()
+                continue
             if object_index is not None:
                 model_backed_objects.add(object_index)
             if not self._instance_visible(instance, uploaded, camera, aspect):
@@ -775,6 +979,21 @@ class GLRenderer:
         glDisable(GL_TEXTURE_2D)
         for index, obj in enumerate(scene.objects):
             if index in skip:
+                continue
+            bounds = getattr(obj, 'volume_bounds', None)
+            if bounds is not None:
+                centre, bounds_radius = self._bounds_centre_radius(bounds)
+                if not self._sphere_visible(
+                        centre, bounds_radius, camera, aspect):
+                    continue
+                if picking:
+                    glLoadName(encode_pick_name(
+                        'object', index, len(scene.tiles),
+                    ))
+                self._draw_prism(
+                    getattr(obj, 'footprint', ()), bounds, obj.colour,
+                    picking=picking,
+                )
                 continue
             centre = (obj.x, obj.y, obj.z + height * 0.5)
             if not self._sphere_visible(centre, radius, camera, aspect):

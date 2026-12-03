@@ -17,6 +17,7 @@ TILE_HEIGHT_STEP = 5.0
 DEFAULT_FOV = 45.0
 MIN_PITCH = 5.0
 MAX_PITCH = 85.0
+OBJECT_VOLUME_HEIGHT = 2.5
 
 TILE_COLOURS = (
     (48, 52, 60), (58, 70, 62), (72, 62, 52), (52, 66, 76),
@@ -62,6 +63,78 @@ def uv_corners(orientation):
     for _ in range(orientation % 4):
         corners = [corners[-1]] + corners[:-1]
     return tuple(corners)
+
+
+def _signed_area(points):
+    total = 0.0
+    for index, point in enumerate(points):
+        following = points[(index + 1) % len(points)]
+        total += point[0] * following[1] - following[0] * point[1]
+    return total * 0.5
+
+
+def _point_in_triangle(point, a, b, c, epsilon=1e-9):
+    d1 = ((point[0] - b[0]) * (a[1] - b[1])
+          - (a[0] - b[0]) * (point[1] - b[1]))
+    d2 = ((point[0] - c[0]) * (b[1] - c[1])
+          - (b[0] - c[0]) * (point[1] - c[1]))
+    d3 = ((point[0] - a[0]) * (c[1] - a[1])
+          - (c[0] - a[0]) * (point[1] - a[1]))
+    has_negative = d1 < -epsilon or d2 < -epsilon or d3 < -epsilon
+    has_positive = d1 > epsilon or d2 > epsilon or d3 > epsilon
+    return not (has_negative and has_positive)
+
+
+def triangulate_footprint(points):
+    """Triangulate a trigger/encounter footprint using ear clipping.
+
+    Returns index triples into *points*. Concave polygons are supported; a
+    self-intersecting or degenerate outline returns an empty tuple so the
+    renderer can still show its walls and contour without a cap.
+    """
+    count = len(points)
+    if count < 3:
+        return ()
+    indices = list(range(count))
+    area = _signed_area(points)
+    if abs(area) <= 1e-9:
+        return ()
+    if area < 0.0:
+        indices.reverse()
+
+    triangles = []
+    while len(indices) > 3:
+        ear = None
+        remaining = len(indices)
+        for position in range(remaining):
+            previous = indices[position - 1]
+            current = indices[position]
+            following = indices[(position + 1) % remaining]
+            ax, ay = points[previous][:2]
+            bx, by = points[current][:2]
+            cx, cy = points[following][:2]
+            if (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) <= 1e-9:
+                continue
+            if any(
+                _point_in_triangle(
+                    points[other][:2],
+                    points[previous][:2],
+                    points[current][:2],
+                    points[following][:2],
+                )
+                for other in indices
+                if other not in (previous, current, following)
+            ):
+                continue
+            ear = (previous, current, following)
+            indices.pop(position)
+            break
+        if ear is None:
+            return ()
+        triangles.append(ear)
+    if len(indices) == 3:
+        triangles.append(tuple(indices))
+    return tuple(triangles)
 
 
 def _clamp(value, minimum, maximum):
@@ -160,6 +233,7 @@ class SceneObject:
     colour: Tuple[float, float, float]
     model_resrefs: Tuple[str, ...] = ()
     creature: Optional[CreatureModel] = None
+    footprint: Tuple[Tuple[float, float, float], ...] = ()
 
     @property
     def model_resref(self):
@@ -169,6 +243,20 @@ class SceneObject:
     @property
     def position(self):
         return (self.x, self.y, self.z)
+
+    @property
+    def volume_bounds(self):
+        """AABB for a trigger/encounter polygon, extruded upward.
+
+        ``None`` keeps the ordinary marker fallback for objects without a
+        usable polygon.
+        """
+        if len(self.footprint) < 3:
+            return None
+        lower = tuple(min(point[axis] for point in self.footprint) for axis in range(3))
+        upper = tuple(max(point[axis] for point in self.footprint) for axis in range(3))
+        top = max(upper[2], lower[2] + OBJECT_VOLUME_HEIGHT)
+        return (*lower, upper[0], upper[1], top)
 
 
 @dataclass
@@ -266,6 +354,7 @@ def build_area_scene_model(area):
             colour=object_colour(getattr(obj, 'kind', '')),
             model_resrefs=model_resrefs,
             creature=creature,
+            footprint=tuple(getattr(obj, 'footprint', ()) or ()),
         ))
         if creature is not None:
             # The skeleton itself is usually meshless but keeping it as an

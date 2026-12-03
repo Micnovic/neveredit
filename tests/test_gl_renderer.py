@@ -5,7 +5,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
-from OpenGL.GL import GL_REPEAT, GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T
+from OpenGL.GL import (
+    GL_BLEND, GL_LINES, GL_LINE_LOOP, GL_QUADS, GL_REPEAT, GL_TEXTURE_WRAP_S,
+    GL_TEXTURE_WRAP_T, GL_TRIANGLES,
+)
 from PIL import Image
 
 from neveredit.modernui.gl_renderer import (
@@ -17,6 +20,7 @@ from neveredit.modernui.gl_renderer import (
     parse_selection_hits,
     shade,
 )
+from neveredit.modernui.model_scene import ModelProxy
 
 
 def test_pick_names_round_trip():
@@ -514,3 +518,211 @@ def test_model_instances_are_culled_outside_the_view():
 
     assert GLRenderer._instance_visible(near, uploaded, camera, 1.0) is True
     assert GLRenderer._instance_visible(far, uploaded, camera, 1.0) is False
+
+
+def test_emitter_only_models_draw_a_volume_and_suppress_markers():
+    proxy = ModelProxy((0.0, 0.0, 0.0, 1.5, 1.5, 2.0))
+    scene = SimpleNamespace(
+        tiles=[],
+        objects=[SimpleNamespace(colour=(0.2, 0.4, 0.8))],
+        models=[SimpleNamespace(
+            resref='plc_u07', x=5.0, y=5.0, z=0.0, bearing=0.0,
+            object_index=0,
+        )],
+    )
+    renderer = GLRenderer()
+    renderer._uploaded_model = lambda resref: None
+    renderer._model_proxy = lambda resref: proxy
+    volumes = []
+    names = []
+
+    with patch.object(
+        renderer, '_draw_volume_box',
+        side_effect=lambda bounds, colour, picking=False: volumes.append(
+            (bounds, colour, picking)
+        ),
+    ), patch(
+        'neveredit.modernui.gl_renderer.glLoadName', side_effect=names.append,
+    ), patch('neveredit.modernui.gl_renderer.glPushMatrix'), \
+            patch('neveredit.modernui.gl_renderer.glPopMatrix'), \
+            patch('neveredit.modernui.gl_renderer.glTranslatef'), \
+            patch('neveredit.modernui.gl_renderer.glRotatef'), \
+            patch('neveredit.modernui.gl_renderer.glBindTexture'), \
+            patch('neveredit.modernui.gl_renderer.glDisable'):
+        result = renderer._draw_models(scene, picking=True)
+
+    assert result == {0}
+    assert volumes == [(proxy.bounds, (0.2, 0.4, 0.8), True)]
+    assert names == [encode_pick_name('object', 0, 0)]
+
+
+def test_culled_effect_volume_still_suppresses_its_marker():
+    proxy = ModelProxy((0.0, 0.0, 0.0, 1.5, 1.5, 2.0))
+    scene = SimpleNamespace(
+        tiles=[],
+        objects=[SimpleNamespace(colour=(0.2, 0.4, 0.8))],
+        models=[SimpleNamespace(
+            resref='plc_u07', x=10000.0, y=10000.0, z=0.0, bearing=0.0,
+            object_index=0,
+        )],
+    )
+    renderer = GLRenderer()
+    renderer._uploaded_model = lambda resref: None
+    renderer._model_proxy = lambda resref: proxy
+    renderer._instance_bounds_visible = lambda *args: False
+
+    with patch.object(renderer, '_draw_volume_box') as draw_volume:
+        result = renderer._draw_models(scene)
+
+    assert result == {0}
+    draw_volume.assert_not_called()
+
+
+def test_trigger_objects_draw_an_extruded_prism_instead_of_a_marker():
+    footprint = ((10.0, 10.0, 0.0), (20.0, 10.0, 0.0), (20.0, 20.0, 0.0))
+    bounds = (10.0, 10.0, 0.0, 20.0, 20.0, 2.5)
+    colour = (1.0, 0.4, 1.0)
+    scene = SimpleNamespace(
+        tiles=[],
+        objects=[SimpleNamespace(
+            colour=colour, footprint=footprint, volume_bounds=bounds,
+        )],
+    )
+    renderer = GLRenderer()
+    prisms = []
+    names = []
+
+    with patch.object(
+        renderer, '_draw_prism',
+        side_effect=lambda points, value, value_colour, picking=False: (
+            prisms.append((points, value, value_colour))
+        ),
+    ), patch(
+        'neveredit.modernui.gl_renderer.glLoadName', side_effect=names.append,
+    ), patch('neveredit.modernui.gl_renderer.glDisable'):
+        renderer._draw_objects(scene, picking=True)
+
+    assert prisms == [(footprint, bounds, colour)]
+    assert names == [encode_pick_name('object', 0, 0)]
+
+
+def test_trigger_volumes_outside_the_view_are_culled():
+    camera = SimpleNamespace(
+        eye=lambda: (0.0, 0.0, 50.0),
+        target_x=0.0, target_y=0.0, target_z=0.0,
+    )
+    scene = SimpleNamespace(
+        tiles=[],
+        objects=[SimpleNamespace(
+            colour=(1.0, 0.4, 1.0),
+            footprint=((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0)),
+            volume_bounds=(10000.0, 10000.0, 0.0, 10010.0, 10010.0, 2.5),
+        )],
+    )
+    renderer = GLRenderer()
+
+    with patch.object(renderer, '_draw_prism') as draw_prism, \
+            patch('neveredit.modernui.gl_renderer.glDisable'):
+        renderer._draw_objects(
+            scene, picking=True, camera=camera, aspect=1.0,
+        )
+
+    draw_prism.assert_not_called()
+
+
+def test_volume_boxes_blend_without_writing_depth():
+    depth_writes = []
+
+    with patch('neveredit.modernui.gl_renderer.glIsEnabled', return_value=False), \
+            patch('neveredit.modernui.gl_renderer.glGetBoolean', return_value=True), \
+            patch('neveredit.modernui.gl_renderer.glEnable'), \
+            patch('neveredit.modernui.gl_renderer.glBlendFunc'), \
+            patch('neveredit.modernui.gl_renderer.glColor4f'), \
+            patch('neveredit.modernui.gl_renderer.glBegin'), \
+            patch('neveredit.modernui.gl_renderer.glEnd'), \
+            patch('neveredit.modernui.gl_renderer.glVertex3f'), \
+            patch(
+                'neveredit.modernui.gl_renderer.glDepthMask',
+                side_effect=depth_writes.append,
+            ), \
+            patch('neveredit.modernui.gl_renderer.glDisable') as disable:
+        GLRenderer._draw_volume_box(
+            (0.0, 0.0, 0.0, 1.0, 1.0, 2.0), (0.2, 0.4, 0.8),
+        )
+
+    assert depth_writes == [False, True]
+    disable.assert_called_once_with(GL_BLEND)
+
+
+def test_volume_boxes_are_opaque_in_picking_mode():
+    depth_writes = []
+    colours = []
+
+    with patch('neveredit.modernui.gl_renderer.glIsEnabled', return_value=False), \
+            patch('neveredit.modernui.gl_renderer.glGetBoolean', return_value=True), \
+            patch('neveredit.modernui.gl_renderer.glColor3fv',
+                  side_effect=colours.append), \
+            patch('neveredit.modernui.gl_renderer.glBegin'), \
+            patch('neveredit.modernui.gl_renderer.glEnd'), \
+            patch('neveredit.modernui.gl_renderer.glVertex3f'), \
+            patch(
+                'neveredit.modernui.gl_renderer.glDepthMask',
+                side_effect=depth_writes.append,
+            ), \
+            patch('neveredit.modernui.gl_renderer.glEnable') as enable, \
+            patch('neveredit.modernui.gl_renderer.glDisable') as disable:
+        GLRenderer._draw_volume_box(
+            (0.0, 0.0, 0.0, 1.0, 1.0, 2.0), (0.2, 0.4, 0.8), picking=True,
+        )
+
+    assert colours == [(0.2, 0.4, 0.8)]
+    assert depth_writes == []
+    enable.assert_not_called()
+    disable.assert_not_called()
+
+
+def test_trigger_prisms_draw_walls_top_cap_and_contour():
+    points = ((0.0, 0.0, 0.0), (10.0, 0.0, 0.0),
+              (10.0, 10.0, 0.0), (0.0, 10.0, 0.0))
+    bounds = (0.0, 0.0, 0.0, 10.0, 10.0, 2.5)
+    modes = []
+
+    with patch('neveredit.modernui.gl_renderer.glIsEnabled', return_value=False), \
+            patch('neveredit.modernui.gl_renderer.glGetBoolean', return_value=True), \
+            patch('neveredit.modernui.gl_renderer.glEnable'), \
+            patch('neveredit.modernui.gl_renderer.glBlendFunc'), \
+            patch('neveredit.modernui.gl_renderer.glColor4f'), \
+            patch('neveredit.modernui.gl_renderer.glBegin',
+                  side_effect=modes.append), \
+            patch('neveredit.modernui.gl_renderer.glEnd'), \
+            patch('neveredit.modernui.gl_renderer.glVertex3f'), \
+            patch('neveredit.modernui.gl_renderer.glDepthMask'), \
+            patch('neveredit.modernui.gl_renderer.glDisable'):
+        GLRenderer._draw_prism(points, bounds, (1.0, 0.4, 1.0))
+
+    assert modes == [
+        GL_QUADS, GL_TRIANGLES, GL_LINE_LOOP, GL_LINE_LOOP, GL_LINES,
+    ]
+
+
+def test_trigger_prisms_are_opaque_in_picking_mode():
+    points = ((0.0, 0.0, 0.0), (10.0, 0.0, 0.0),
+              (10.0, 10.0, 0.0), (0.0, 10.0, 0.0))
+    bounds = (0.0, 0.0, 0.0, 10.0, 10.0, 2.5)
+    modes = []
+    colours = []
+
+    with patch('neveredit.modernui.gl_renderer.glColor3fv',
+               side_effect=colours.append), \
+            patch('neveredit.modernui.gl_renderer.glBegin',
+                  side_effect=modes.append), \
+            patch('neveredit.modernui.gl_renderer.glEnd'), \
+            patch('neveredit.modernui.gl_renderer.glVertex3f'), \
+            patch('neveredit.modernui.gl_renderer.glEnable') as enable, \
+            patch('neveredit.modernui.gl_renderer.glDisable') as disable:
+        GLRenderer._draw_prism(points, bounds, (1.0, 0.4, 1.0), picking=True)
+
+    assert colours == [(1.0, 0.4, 1.0)]
+    assert modes == [GL_QUADS, GL_TRIANGLES]
+    enable.assert_not_called()
+    disable.assert_not_called()

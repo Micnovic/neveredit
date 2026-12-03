@@ -64,6 +64,8 @@ class MapObject:
     # Resolved part-based creature; ``None`` unless the appearance uses
     # ``MODELTYPE=P`` and every part could be resolved.
     creature: Optional[CreatureModel] = None
+    # World-space trigger/encounter polygon, stored as local offsets in GIT.
+    footprint: Tuple[Tuple[float, float, float], ...] = ()
 
     @property
     def model_resref(self):
@@ -227,6 +229,33 @@ def _position(struct):
     return _as_float(x), _as_float(y), _as_float(z)
 
 
+def _footprint(struct, x, y, z):
+    """Read a GIT ``Geometry`` list as world-space points.
+
+    Triggers write ``PointX/Y/Z`` and encounters write ``X/Y/Z``. Both store
+    offsets relative to the instance's own position.
+    """
+    points = []
+    for point in _entries(struct, 'Geometry'):
+        px = _field(point, 'PointX')
+        py = _field(point, 'PointY')
+        pz = _field(point, 'PointZ')
+        if px is None:
+            px = _field(point, 'X')
+        if py is None:
+            py = _field(point, 'Y')
+        if pz is None:
+            pz = _field(point, 'Z')
+        if px is None or py is None:
+            continue
+        points.append((
+            x + _as_float(px),
+            y + _as_float(py),
+            z + _as_float(pz),
+        ))
+    return tuple(points)
+
+
 def _bearing(struct):
     """Return an object bearing in degrees.
 
@@ -266,6 +295,9 @@ def _map_objects(root, width, height, resolver, object_models=None):
             template = _text(_field(struct, 'TemplateResRef'), resolver)
             model_resrefs = ()
             creature = None
+            footprint = _footprint(struct, x, y, z) if kind in (
+                'trigger', 'encounter',
+            ) else ()
             if object_models is not None:
                 model_resrefs = tuple(
                     object_models.resolve_models(kind, struct, template)
@@ -286,6 +318,7 @@ def _map_objects(root, width, height, resolver, object_models=None):
                 tile_y=_clamp_tile(y, height),
                 model_resrefs=model_resrefs,
                 creature=creature,
+                footprint=footprint,
             ))
     return objects
 
@@ -329,6 +362,9 @@ def object_detail(obj):
     ]
     if obj.bearing:
         lines.append('Bearing: {:.2f} deg'.format(obj.bearing))
+    footprint = getattr(obj, 'footprint', ())
+    if footprint:
+        lines.append('Geometry: {} points'.format(len(footprint)))
     if getattr(obj, 'model_resref', None):
         lines.append('Model: {}'.format(obj.model_resref))
     return '\n'.join(lines)

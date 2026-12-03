@@ -269,3 +269,56 @@ def test_creature_resolution_is_kept_on_the_map_object():
 
     assert model.objects[0].creature is creature
     assert model.objects[1].creature is None
+
+
+def geometry_points(points, prefix='Point'):
+    structs = []
+    for x, y, z in points:
+        point = GFFStruct()
+        for axis, value in zip('XYZ', (x, y, z)):
+            point.add(prefix + axis, value, 'FLOAT')
+        structs.append(point)
+    return structs
+
+
+def test_trigger_geometry_is_stored_as_world_space_footprint():
+    are = make_are(4, 4, [tile(i) for i in range(16)])
+    trigger = instance(10.0, 20.0, 'TRIG', 'trig')
+    trigger.add('Geometry', geometry_points([
+        (0.0, 0.0, 0.0), (4.0, 0.0, 0.0),
+        (4.0, 4.0, 0.0), (0.0, 4.0, 0.0),
+    ]), 'List')
+    git = make_git(**{'TriggerList': [trigger]})
+
+    model = build_area_map_model(are, git)
+
+    assert model.objects[0].kind == 'trigger'
+    assert model.objects[0].footprint == (
+        (10.0, 20.0, 1.5), (14.0, 20.0, 1.5),
+        (14.0, 24.0, 1.5), (10.0, 24.0, 1.5),
+    )
+
+
+def test_encounter_geometry_uses_plain_axis_fields():
+    are = make_are(4, 4, [tile(i) for i in range(16)])
+    encounter = instance(5.0, 6.0, 'ENC', 'enc')
+    encounter.add('Geometry', geometry_points([
+        (0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.0, 2.0, 0.0),
+    ], prefix=''), 'List')
+    git = make_git(**{'Encounter List': [encounter]})
+
+    model = build_area_map_model(are, git)
+
+    assert model.objects[0].footprint == (
+        (5.0, 6.0, 1.5), (7.0, 6.0, 1.5), (7.0, 8.0, 1.5),
+    )
+
+
+def test_objects_without_geometry_keep_an_empty_footprint():
+    are = make_are(4, 4, [tile(i) for i in range(16)])
+    trigger = instance(10.0, 20.0, 'TRIG', 'trig')
+    git = make_git(**{'TriggerList': [trigger]})
+
+    model = build_area_map_model(are, git)
+
+    assert model.objects[0].footprint == ()

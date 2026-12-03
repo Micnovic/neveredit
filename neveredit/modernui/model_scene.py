@@ -20,6 +20,10 @@ from neveredit.vendor.cleanmodels.vec import rotation_matrix
 Vec3 = Tuple[float, float, float]
 Bounds = Tuple[float, float, float, float, float, float]
 
+# Minimal editor proxy size for effects with little or no authored geometry.
+PROXY_MIN_WIDTH = 1.5
+PROXY_MIN_HEIGHT = 2.0
+
 
 @dataclass
 class ModelMesh:
@@ -58,6 +62,106 @@ class PreparedModel:
         upper = np.asarray(self.bounds[3:], dtype=np.float64)
         centre = (lower + upper) * 0.5
         return tuple(float(value) for value in centre), float(np.linalg.norm(upper - centre))
+
+
+@dataclass(frozen=True)
+class ModelProxy:
+    """Approximate AABB for an effect-only MDL, in model space.
+
+    Particle emitters have no triangles to draw, so the editor shows a
+    translucent box instead. The bounds come from every authored mesh vertex
+    (including hidden placeholders) and from emitter/light node origins.
+    """
+
+    bounds: Bounds
+
+    @property
+    def centre(self):
+        lower = np.asarray(self.bounds[:3], dtype=np.float64)
+        upper = np.asarray(self.bounds[3:], dtype=np.float64)
+        return tuple(float(value) for value in (lower + upper) * 0.5)
+
+    @property
+    def radius(self):
+        lower = np.asarray(self.bounds[:3], dtype=np.float64)
+        upper = np.asarray(self.bounds[3:], dtype=np.float64)
+        return float(np.linalg.norm(upper - (lower + upper) * 0.5))
+
+
+def _pad_proxy_bounds(bounds):
+    """Widen tiny effect bounds so their editor volume stays visible."""
+    lower = np.asarray(bounds[:3], dtype=np.float64)
+    upper = np.asarray(bounds[3:], dtype=np.float64)
+    for axis, minimum in enumerate((PROXY_MIN_WIDTH, PROXY_MIN_WIDTH, PROXY_MIN_HEIGHT)):
+        span = upper[axis] - lower[axis]
+        if span >= minimum:
+            continue
+        if axis == 2:
+            # Effects sit on the ground; grow upward, not into the floor.
+            upper[axis] = lower[axis] + minimum
+        else:
+            centre = (lower[axis] + upper[axis]) * 0.5
+            lower[axis] = centre - minimum * 0.5
+            upper[axis] = centre + minimum * 0.5
+    return tuple(float(value) for value in (*lower, *upper))
+
+
+def model_proxy(model):
+    """Return a :class:`ModelProxy` for an emitter/light-only *model*.
+
+    ``None`` means there is no effect content to proxy: the caller keeps its
+    normal marker fallback. Models with drawable triangles are also described,
+    but callers only need the proxy when :func:`prepare_model` is empty.
+    """
+    if model is None:
+        return None
+    roots = list(getattr(model, 'nodes', ()) or ())
+    parents, children = resolve_geom_tree(roots)
+    roots = [node for node in roots if node is not None and node not in parents]
+
+    lower = np.array((float('inf'),) * 3, dtype=np.float64)
+    upper = np.array((float('-inf'),) * 3, dtype=np.float64)
+    seen = set()
+    has_effect = False
+    has_extent = False
+
+    def add_points(points):
+        nonlocal lower, upper, has_extent
+        array = _safe_array(points, 3)
+        if array.shape[0] == 0:
+            return
+        lower = np.minimum(lower, array[:, :3].min(axis=0))
+        upper = np.maximum(upper, array[:, :3].max(axis=0))
+        has_extent = True
+
+    def visit(node, transform):
+        nonlocal has_effect
+        if node is None or node in seen:
+            return
+        seen.add(node)
+        matrix = transform @ _node_matrix(node)
+        if (getattr(node, 'emitter', None) is not None
+                or getattr(node, 'light', None) is not None):
+            has_effect = True
+            add_points([matrix[:3, 3]])
+        mesh = getattr(node, 'mesh', None)
+        if mesh is not None:
+            verts = _safe_array(getattr(mesh, 'verts', None), 3)
+            if verts.shape[0]:
+                add_points(verts[:, :3] @ matrix[:3, :3].T + matrix[:3, 3])
+        for child in children.get(node, ()):
+            visit(child, matrix)
+
+    identity = np.identity(4, dtype=np.float32)
+    for root in roots:
+        visit(root, identity)
+    for node in getattr(model, 'nodes', ()) or ():
+        if node is not None and node not in seen:
+            visit(node, identity)
+
+    if not has_effect or not has_extent:
+        return None
+    return ModelProxy(_pad_proxy_bounds((*lower, *upper)))
 
 
 def _rgb(rgb, default):
