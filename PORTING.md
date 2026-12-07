@@ -125,7 +125,7 @@ small:
 ~/.venvs/neveredit/bin/python scripts/build_app.py
 ```
 
-This produces `dist/NeverEdit.app`, using `neveredit/neveredit.icns` as the icon
+This produces `~/.cache/neveredit/dist/NeverEdit.app`, using `neveredit/neveredit.icns` as the icon
 and ad-hoc signing the bundle for local use. Useful options:
 
 ```sh

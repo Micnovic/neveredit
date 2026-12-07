@@ -25,19 +25,21 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER = REPO_ROOT / 'scripts' / 'neveredit_app.py'
 DEFAULT_ICON = REPO_ROOT / 'neveredit' / 'neveredit.icns'
-DEFAULT_BUILD_DIR = Path.home() / '.cache' / 'neveredit' / 'build'
+DEFAULT_CACHE_DIR = Path.home() / '.cache' / 'neveredit'
+DEFAULT_BUILD_DIR = DEFAULT_CACHE_DIR / 'build'
+DEFAULT_DIST_DIR = DEFAULT_CACHE_DIR / 'dist'
 
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
-        description='Build dist/NeverEdit.app with PyInstaller.',
+        description='Build NeverEdit.app with PyInstaller.',
     )
     parser.add_argument('--name', default='NeverEdit',
                         help='bundle/application name (default: NeverEdit)')
     parser.add_argument('--bundle-id', default='org.neveredit.modern',
                         help='macOS bundle identifier')
-    parser.add_argument('--dist-dir', type=Path, default=REPO_ROOT / 'dist',
-                        help='directory that will contain the .app bundle')
+    parser.add_argument('--dist-dir', type=Path, default=DEFAULT_DIST_DIR,
+                        help='directory that will contain the .app bundle (default: ~/.cache/neveredit/dist)')
     parser.add_argument('--build-dir', type=Path, default=DEFAULT_BUILD_DIR,
                         help='PyInstaller work directory (default: ~/.cache/neveredit/build)')
     parser.add_argument('--icon', type=Path,
