@@ -6,22 +6,32 @@ sound controls and script compiler are deliberately not included.
 
 ## Setup
 
-Python 3.12 is installed with Homebrew and the project uses an isolated venv:
+Python 3.12 is installed with Homebrew and the project uses an isolated venv
+stored **outside** the repository at `~/.venvs/neveredit` (not `.venv/` in the
+repo root, so the workspace stays clean for Google Drive sync):
 
 ```sh
 brew install python@3.12
-rm -rf .venv
-/opt/homebrew/bin/python3.12 -m venv .venv
-.venv/bin/python -m pip install -U pip
-.venv/bin/python -m pip install -e ".[gui]" pytest
+rm -rf ~/.venvs/neveredit
+/opt/homebrew/bin/python3.12 -m venv ~/.venvs/neveredit
+~/.venvs/neveredit/bin/python -m pip install -U pip
+~/.venvs/neveredit/bin/python -m pip install -r requirements.txt
 ```
 
+To activate the environment in a shell:
+
+```sh
+source ~/.venvs/neveredit/bin/activate
+```
+
+Alternatively, install only core + GUI + tests via extras:
+`~/.venvs/neveredit/bin/python -m pip install -e ".[gui]" pytest`.
 The system Python is not modified. The `gui` extra installs wxPython Phoenix.
 
 ## Core tests
 
 ```sh
-.venv/bin/python -m pytest -q
+~/.venvs/neveredit/bin/python -m pytest -q
 ```
 
 Currently: **8 passed** (5 core/CLI tests + 3 modern UI adapter tests).
@@ -29,11 +39,11 @@ Currently: **8 passed** (5 core/CLI tests + 3 modern UI adapter tests).
 ## CLI
 
 ```sh
-.venv/bin/python neveredit/run/nevercommand --help
-.venv/bin/python neveredit/run/nevercommand -d /path/to/nwn lookup NSS
-.venv/bin/python neveredit/run/nevercommand -d /path/to/nwn get module.ifo
-.venv/bin/python neveredit/run/nevercommand strref 0x13
-.venv/bin/python neveredit/run/nevercommand extract module.mod --outdir ./extracted
+~/.venvs/neveredit/bin/python neveredit/run/nevercommand --help
+~/.venvs/neveredit/bin/python neveredit/run/nevercommand -d /path/to/nwn lookup NSS
+~/.venvs/neveredit/bin/python neveredit/run/nevercommand -d /path/to/nwn get module.ifo
+~/.venvs/neveredit/bin/python neveredit/run/nevercommand strref 0x13
+~/.venvs/neveredit/bin/python neveredit/run/nevercommand extract module.mod --outdir ./extracted
 ```
 
 The NWN directory can also be set with `NWN_DIR`, with `nevercommand setpref
@@ -45,8 +55,8 @@ NWNAppDir <path>`, or with `-d`. Common macOS locations are auto-detected.
 Run it directly from the checkout:
 
 ```sh
-.venv/bin/python -m neveredit.modernui
-.venv/bin/python neveredit/run/neveredit_modern path/to/module.mod
+~/.venvs/neveredit/bin/python -m neveredit.modernui
+~/.venvs/neveredit/bin/python neveredit/run/neveredit_modern path/to/module.mod
 ```
 
 Features in this stage:
@@ -111,18 +121,18 @@ PyInstaller is kept in a separate optional extra so normal test/GUI installs sta
 small:
 
 ```sh
-.venv/bin/python -m pip install -e ".[build]"
-.venv/bin/python scripts/build_app.py
+~/.venvs/neveredit/bin/python -m pip install -e ".[build]"
+~/.venvs/neveredit/bin/python scripts/build_app.py
 ```
 
 This produces `dist/NeverEdit.app`, using `neveredit/neveredit.icns` as the icon
 and ad-hoc signing the bundle for local use. Useful options:
 
 ```sh
-.venv/bin/python scripts/build_app.py --clean          # rebuild from scratch
-.venv/bin/python scripts/build_app.py --icon my.icns   # custom icon
-.venv/bin/python scripts/build_app.py --console        # keep stdout/stderr
-.venv/bin/python scripts/build_app.py --dry-run        # print commands only
+~/.venvs/neveredit/bin/python scripts/build_app.py --clean          # rebuild from scratch
+~/.venvs/neveredit/bin/python scripts/build_app.py --icon my.icns   # custom icon
+~/.venvs/neveredit/bin/python scripts/build_app.py --console        # keep stdout/stderr
+~/.venvs/neveredit/bin/python scripts/build_app.py --dry-run        # print commands only
 ```
 
 The script always runs PyInstaller with the active interpreter, so it uses the

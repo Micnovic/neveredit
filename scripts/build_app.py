@@ -3,8 +3,8 @@
 
 Use the same virtualenv that contains wxPython:
 
-    .venv/bin/python -m pip install -e ".[build]"
-    .venv/bin/python scripts/build_app.py
+    ~/.venvs/neveredit/bin/python -m pip install -e ".[build]"
+    ~/.venvs/neveredit/bin/python scripts/build_app.py
 
 The result is ``dist/NeverEdit.app``. The script deliberately runs PyInstaller
 through the current interpreter so it cannot accidentally use a different
