@@ -25,6 +25,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER = REPO_ROOT / 'scripts' / 'neveredit_app.py'
 DEFAULT_ICON = REPO_ROOT / 'neveredit' / 'neveredit.icns'
+DEFAULT_BUILD_DIR = Path.home() / '.cache' / 'neveredit' / 'build'
 
 
 def parse_args(argv=None):
@@ -37,8 +38,8 @@ def parse_args(argv=None):
                         help='macOS bundle identifier')
     parser.add_argument('--dist-dir', type=Path, default=REPO_ROOT / 'dist',
                         help='directory that will contain the .app bundle')
-    parser.add_argument('--build-dir', type=Path, default=REPO_ROOT / 'build',
-                        help='PyInstaller work directory')
+    parser.add_argument('--build-dir', type=Path, default=DEFAULT_BUILD_DIR,
+                        help='PyInstaller work directory (default: ~/.cache/neveredit/build)')
     parser.add_argument('--icon', type=Path,
                         default=DEFAULT_ICON if DEFAULT_ICON.is_file() else None,
                         help='.icns file (default: neveredit/neveredit.icns)')
@@ -71,11 +72,15 @@ def check_environment():
 
 
 def clean_output(args):
+    safe_roots = (REPO_ROOT, DEFAULT_BUILD_DIR.parent.resolve())
     for directory in (args.build_dir, args.dist_dir):
-        resolved = directory.resolve()
+        resolved = directory.expanduser().resolve()
         # Never delete the checkout itself (or an unrelated directory) when
         # --clean is combined with a custom --dist-dir/--build-dir.
-        if resolved == REPO_ROOT or REPO_ROOT not in resolved.parents:
+        if not any(
+            resolved != root and root in resolved.parents
+            for root in safe_roots
+        ):
             raise SystemExit('Refusing to remove unsafe path: {}'.format(resolved))
         if resolved.exists():
             print('Removing {}'.format(resolved))
@@ -84,8 +89,8 @@ def clean_output(args):
 
 
 def pyinstaller_command(args):
-    build_dir = args.build_dir.resolve()
-    dist_dir = args.dist_dir.resolve()
+    build_dir = args.build_dir.expanduser().resolve()
+    dist_dir = args.dist_dir.expanduser().resolve()
     # --onedir + --windowed is the supported way to get a real .app bundle on
     # macOS. Console mode is kept as an opt-in debugging aid.
     command = [
