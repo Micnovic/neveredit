@@ -47,11 +47,12 @@ class ResourceListCtrl(wx.ListCtrl):
         ('Size', 80), ('Source', 80),
     )
 
-    def __init__(self, parent):
+    def __init__(self, parent, is_dirty_cb=None):
         super().__init__(parent, -1, style=wx.LC_REPORT | wx.LC_VIRTUAL)
         for column, (title, width) in enumerate(self.COLUMNS):
             self.InsertColumn(column, title, width=width)
         self._entries = []
+        self._is_dirty_cb = is_dirty_cb
 
     def SetEntries(self, entries):
         self._entries = list(entries)
@@ -63,6 +64,10 @@ class ResourceListCtrl(wx.ListCtrl):
             return ''
         entry = self._entries[item]
         if column == 0:
+            if (self._is_dirty_cb is not None
+                    and getattr(entry, 'source', None) == 'module'
+                    and self._is_dirty_cb(entry.key)):
+                return '* ' + entry.name
             return entry.name
         if column == 1:
             return entry.kind.label
@@ -90,6 +95,8 @@ class MainFrame(wx.Frame):
 
         self._build_ui()
         self._install_logging()
+        self.library.workspace.subscribe(self._on_workspace_event)
+        self._update_edit_ui()
         self.runner = BackgroundRunner(self)
         # Filtering runs independently: typing in the search box must not
         # cancel an in-flight module open, parse or extraction.
@@ -128,7 +135,9 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_SEARCHCTRL_SEARCH_BTN, self.on_search, self.search)
         self.Bind(wx.EVT_SEARCHCTRL_CANCEL_BTN, self.on_search_cancel, self.search)
 
-        self.resource_list = ResourceListCtrl(left)
+        self.resource_list = ResourceListCtrl(
+            left, is_dirty_cb=self.library.workspace.is_dirty,
+        )
         self._filter_timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.on_filter_timer, self._filter_timer)
         self.resource_list.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_entry_selected)
@@ -184,6 +193,15 @@ class MainFrame(wx.Frame):
         file_menu.AppendSubMenu(self.recent_menu, 'Open Recent')
         file_menu.AppendSeparator()
 
+        self.Bind(wx.EVT_MENU, self.on_save, id=wx.ID_SAVE)
+        self.save_menu_item = file_menu.Append(wx.ID_SAVE, 'Save\tCtrl+S')
+        self.Bind(wx.EVT_MENU, self.on_save_as, id=wx.ID_SAVEAS)
+        self.save_as_menu_item = file_menu.Append(wx.ID_SAVEAS, 'Save As...\tCtrl+Shift+S')
+        self.revert_menu_id = wx.NewIdRef()
+        self.Bind(wx.EVT_MENU, self.on_revert_resource, id=self.revert_menu_id)
+        self.revert_menu_item = file_menu.Append(self.revert_menu_id, 'Revert Resource')
+        file_menu.AppendSeparator()
+
         self.extract_selected_menu_id = wx.NewIdRef()
         self.extract_all_menu_id = wx.NewIdRef()
         self.Bind(wx.EVT_MENU, self.on_extract_selected, id=self.extract_selected_menu_id)
@@ -195,6 +213,12 @@ class MainFrame(wx.Frame):
         file_menu.Append(wx.ID_PREFERENCES, 'Preferences...')
         self.Bind(wx.EVT_MENU, self.on_exit, id=wx.ID_EXIT)
         file_menu.Append(wx.ID_EXIT, 'Quit\tCtrl+Q')
+
+        edit_menu = wx.Menu()
+        self.Bind(wx.EVT_MENU, self.on_undo, id=wx.ID_UNDO)
+        self.undo_menu_item = edit_menu.Append(wx.ID_UNDO, 'Undo\tCtrl+Z')
+        self.Bind(wx.EVT_MENU, self.on_redo, id=wx.ID_REDO)
+        self.redo_menu_item = edit_menu.Append(wx.ID_REDO, 'Redo\tCtrl+Shift+Z')
 
         nwn_menu = wx.Menu()
         self.attach_game_menu_id = wx.NewIdRef()
@@ -214,6 +238,7 @@ class MainFrame(wx.Frame):
         help_menu.Append(wx.ID_ABOUT, 'About NeverEdit')
 
         menubar.Append(file_menu, '&File')
+        menubar.Append(edit_menu, '&Edit')
         menubar.Append(nwn_menu, '&NWN')
         menubar.Append(view_menu, '&View')
         menubar.Append(help_menu, '&Help')
@@ -226,12 +251,16 @@ class MainFrame(wx.Frame):
             wx.ID_OPEN, 'Open',
             wx.ArtProvider.GetBitmap(wx.ART_FILE_OPEN, wx.ART_TOOLBAR),
         )
+        toolbar.AddTool(
+            wx.ID_SAVE, 'Save',
+            wx.ArtProvider.GetBitmap(wx.ART_FILE_SAVE, wx.ART_TOOLBAR),
+        )
         toolbar.AddSeparator()
         # Reuse the menu id so the single EVT_MENU binding handles both.
         self.extract_all_tool_id = self.extract_all_menu_id
         toolbar.AddTool(
             self.extract_all_tool_id, 'Extract All',
-            wx.ArtProvider.GetBitmap(wx.ART_FILE_SAVE, wx.ART_TOOLBAR),
+            wx.ArtProvider.GetBitmap(wx.ART_FILE_SAVE_AS, wx.ART_TOOLBAR),
         )
         toolbar.AddSeparator()
         toolbar.AddTool(
@@ -261,6 +290,8 @@ class MainFrame(wx.Frame):
     # Resource actions
     # ------------------------------------------------------------------
     def open_module(self, path):
+        if not self._confirm_discard_dirty():
+            return
         self.progress.SetValue(0)
         self._set_status('Opening ' + os.path.basename(str(path)) + '...')
 
@@ -571,7 +602,19 @@ class MainFrame(wx.Frame):
         elif kind == 'parse':
             self.viewers.set_strrefs(self.library.strrefs)
             self.viewers.show_entry(result['entry'], result['parsed'])
+            self._update_edit_ui()
             self._set_status('Viewing ' + result['entry'].name)
+
+        elif kind == 'save':
+            saved_path = result['path']
+            payload = result.get('payload') or {}
+            in_place = result.get('in_place', True)
+            if in_place:
+                self.library.workspace.mark_saved(payload)
+            self.progress.SetValue(100)
+            self._update_edit_ui()
+            self.resource_list.Refresh()
+            self._set_status('Saved ' + os.path.basename(saved_path))
 
         elif kind == 'extract':
             count = len(result['paths'])
@@ -589,7 +632,11 @@ class MainFrame(wx.Frame):
     def on_close(self, event):
         if self._closing:
             return
+        if event.CanVeto() and not self._confirm_discard_dirty():
+            event.Veto()
+            return
         self._closing = True
+        self.library.workspace.unsubscribe(self._on_workspace_event)
         self.runner.shutdown()
         self.list_runner.shutdown()
         self.game_runner.shutdown()
@@ -613,4 +660,153 @@ class MainFrame(wx.Frame):
     def _update_title(self, path=None):
         path = path or (self.library.archive_path or '')
         name = os.path.basename(path) if path else 'No module'
-        self.SetTitle('NeverEdit — ' + name)
+        suffix = ' *' if self.library.workspace.has_dirty() else ''
+        self.SetTitle('NeverEdit — ' + name + suffix)
+
+    # ------------------------------------------------------------------
+    # Editing, Undo/Redo, and Save handlers
+    # ------------------------------------------------------------------
+    def _on_workspace_event(self, event):
+        self._update_edit_ui()
+        if event.kind in ('dirty_changed', 'saved', 'reverted', 'cleared'):
+            self.resource_list.Refresh()
+
+    def _update_edit_ui(self):
+        ws = self.library.workspace
+        has_archive = self.library.erf is not None
+        has_dirty = ws.has_dirty()
+
+        self.save_menu_item.Enable(has_archive and has_dirty)
+        self.save_as_menu_item.Enable(has_archive)
+        toolbar = self.GetToolBar()
+        if toolbar is not None:
+            toolbar.EnableTool(wx.ID_SAVE, has_archive and has_dirty)
+
+        entry = self.viewers.current_entry
+        doc = ws.get_document(entry.key) if entry is not None else None
+        self.revert_menu_item.Enable(doc is not None and doc.is_dirty)
+
+        if doc is not None and doc.can_undo:
+            self.undo_menu_item.SetItemLabel('Undo {}\tCtrl+Z'.format(doc.command_stack.undo_label))
+            self.undo_menu_item.Enable(True)
+        else:
+            self.undo_menu_item.SetItemLabel('Undo\tCtrl+Z')
+            self.undo_menu_item.Enable(False)
+
+        if doc is not None and doc.can_redo:
+            self.redo_menu_item.SetItemLabel('Redo {}\tCtrl+Shift+Z'.format(doc.command_stack.redo_label))
+            self.redo_menu_item.Enable(True)
+        else:
+            self.redo_menu_item.SetItemLabel('Redo\tCtrl+Shift+Z')
+            self.redo_menu_item.Enable(False)
+
+        self._update_title()
+
+    def _confirm_discard_dirty(self):
+        """Return True if it is safe to proceed (no dirty docs, saved, or discarded)."""
+        if not self.library.workspace.has_dirty():
+            return True
+        dlg = wx.MessageDialog(
+            self,
+            'There are unsaved changes in the current module. Save before continuing?',
+            'Unsaved Changes',
+            wx.YES_NO | wx.CANCEL | wx.YES_DEFAULT | wx.ICON_WARNING,
+        )
+        dlg.SetYesNoCancelLabels('Save', "Don't Save", 'Cancel')
+        choice = dlg.ShowModal()
+        dlg.Destroy()
+        if choice == wx.ID_CANCEL:
+            return False
+        if choice == wx.ID_YES:
+            payload = self.library.workspace.collect_save_payload()
+            try:
+                self.library.save_archive(overrides=payload)
+                self.library.workspace.mark_saved(payload)
+            except Exception as exc:
+                wx.MessageBox(
+                    'Failed to save archive:\n{}'.format(exc),
+                    'Save Error', wx.OK | wx.ICON_ERROR, self,
+                )
+                return False
+        return True
+
+    def _submit_save(self, target_path=None):
+        if self.library.erf is None:
+            return
+        try:
+            payload = self.library.workspace.collect_save_payload()
+        except Exception as exc:
+            wx.MessageBox(
+                'Failed to serialize edited resources:\n{}'.format(exc),
+                'Save Error', wx.OK | wx.ICON_ERROR, self,
+            )
+            return
+
+        in_place = (
+            target_path is None
+            or os.path.abspath(target_path) == os.path.abspath(self.library.archive_path)
+        )
+        runner = self.runner
+        self.progress.SetValue(0)
+        self._set_status('Saving archive...')
+
+        def work(cancel):
+            def progress(current, total):
+                runner.report(current, total, 'Saving archive...')
+            dest = self.library.save_archive(
+                target_path=target_path,
+                overrides=payload,
+                progress_cb=progress,
+            )
+            return {
+                'kind': 'save',
+                'path': dest,
+                'payload': payload,
+                'in_place': in_place,
+            }
+
+        self.runner.submit(work)
+
+    def on_save(self, event):
+        if self.library.erf is None or not self.library.workspace.has_dirty():
+            return
+        self._submit_save(target_path=None)
+
+    def on_save_as(self, event):
+        if self.library.erf is None:
+            return
+        default_dir = os.path.dirname(self.library.archive_path or '') or os.getcwd()
+        default_file = os.path.basename(self.library.archive_path or 'module.mod')
+        dialog = wx.FileDialog(
+            self, 'Save module as',
+            defaultDir=default_dir,
+            defaultFile=default_file,
+            wildcard=MODULE_WILDCARD,
+            style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
+        )
+        if dialog.ShowModal() == wx.ID_OK:
+            self._submit_save(target_path=dialog.GetPath())
+        dialog.Destroy()
+
+    def on_revert_resource(self, event):
+        entry = self.viewers.current_entry
+        if entry is None:
+            return
+        if self.library.workspace.revert_document(entry.key):
+            self._set_status('Reverted ' + entry.name)
+
+    def on_undo(self, event):
+        entry = self.viewers.current_entry
+        if entry is None:
+            return
+        cmd = self.library.workspace.undo(entry.key)
+        if cmd is not None:
+            self._set_status('Undid ' + cmd.label)
+
+    def on_redo(self, event):
+        entry = self.viewers.current_entry
+        if entry is None:
+            return
+        cmd = self.library.workspace.redo(entry.key)
+        if cmd is not None:
+            self._set_status('Redid ' + cmd.label)

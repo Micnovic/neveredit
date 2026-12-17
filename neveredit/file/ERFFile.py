@@ -3,6 +3,7 @@ logger = logging.getLogger("neveredit.file")
 
 import sys,os
 import pprint
+import tempfile
 import time
 
 from neveredit.util import neverglobals
@@ -271,29 +272,155 @@ class ERFFile(NeverFile):
             offset += entry.size
 
     def saveToReadFile(self):
-        """this method simulates writing back out to the file that this ERF
-        file was read from. It actually writes a temp file, then moves this
-        file to overwrite the old read file."""
-        #the next line generates a warning, but I don't know how to
-        #do the following
-        #rename with tmpfile
-        tmp = os.tmpnam()
-        self.toFile(tmp)
-        self.close()
-        print('renaming',self.writeFileHandle.name,self.readFileHandle.name)
-        if os.name == 'nt' and os.path.exists(self.readFileHandle.name):
-            os.remove(self.readFileHandle.name)
+        """Write back out to the file that this ERF file was read from
+        using an atomic temp-file replace in the same directory."""
+        target = self.readFileHandle.name if self.readFileHandle else self.filename
+        target_dir = os.path.dirname(os.path.abspath(target)) or '.'
+        fd, tmp = tempfile.mkstemp(prefix='.neveredit_tmp_', suffix='.erf', dir=target_dir)
+        os.close(fd)
         try:
-            os.rename(self.writeFileHandle.name,self.readFileHandle.name)
-        except OSError: #may be on different file systems
-            print('failed rename (different filesystems?), trying copy instead')
-            ftmp = open(tmp,'rb')
-            f = open(self.readFileHandle.name,'wb')
-            f.write(ftmp.read())
-            ftmp.close()
-            f.close()
-            os.remove(tmp)
-        self.reOpenRead()
+            self.toFile(tmp)
+            self.close()
+            os.replace(tmp, target)
+            self.filename = target
+            self.readFileHandle = open(target, 'rb')
+        except Exception:
+            if os.path.exists(tmp):
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+            raise
+
+    def save_with_overrides(self, target_path=None, overrides=None, progress_cb=None):
+        """Atomically save this ERF archive with optional raw-byte overrides.
+
+        *overrides* maps ERF keys ``(padded_name, type_id)`` to ``bytes``.
+        When *target_path* is ``None`` or equals ``self.filename``, the open
+        archive is replaced atomically and its in-memory entry metadata and
+        read handle are updated. When *target_path* is a different file
+        (Save As), the live archive and its read handle are left untouched.
+        """
+        overrides = dict(overrides or {})
+        dest = os.path.abspath(os.fspath(target_path)) if target_path else os.path.abspath(self.filename)
+        same_file = bool(self.filename) and os.path.abspath(self.filename) == dest
+        dest_dir = os.path.dirname(dest) or '.'
+
+        # Build an ordered snapshot of (key, id, name, type_id, existing_entry)
+        ordered = []
+        max_id = -1
+        for key, entry in self.entriesByNameAndType.items():
+            eid = int(entry.id)
+            if eid > max_id:
+                max_id = eid
+            ordered.append((eid, key, entry))
+        ordered.sort(key=lambda item: item[0])
+
+        existing_keys = {key for _, key, _ in ordered}
+        for key in overrides:
+            if key not in existing_keys:
+                max_id += 1
+                ordered.append((max_id, key, None))
+
+        loc_size = sum(
+            8 + len(val.encode('latin1') if isinstance(val, str) else val)
+            for val in self.localizedStrings.values()
+        )
+        lang_count = len(self.localizedStrings)
+        entry_count = len(ordered)
+        offset_to_loc = ERFFile.HEADERSIZE
+        offset_to_keys = offset_to_loc + loc_size
+        offset_to_res = offset_to_keys + entry_count * 32
+        data_offset = offset_to_res + entry_count * 8
+
+        fd, tmp_path = tempfile.mkstemp(prefix='.neveredit_save_', suffix='.tmp', dir=dest_dir)
+        os.close(fd)
+        new_meta = {}
+        try:
+            with open(tmp_path, 'wb') as out:
+                type_bytes = self.type if isinstance(self.type, bytes) else self.type.encode('latin1')
+                ver_bytes = self.version if isinstance(self.version, bytes) else self.version.encode('latin1')
+                out.write(type_bytes)
+                out.write(ver_bytes)
+                self.dataHandler.writeIntFile(lang_count, out)
+                self.dataHandler.writeIntFile(loc_size, out)
+                self.dataHandler.writeIntFile(entry_count, out)
+                self.dataHandler.writeIntFile(offset_to_loc, out)
+                self.dataHandler.writeIntFile(offset_to_keys, out)
+                self.dataHandler.writeIntFile(offset_to_res, out)
+                self.dataHandler.writeIntFile(self.buildYear, out)
+                self.dataHandler.writeIntFile(self.buildDay, out)
+                desc_ref = self.descriptionRef if isinstance(self.descriptionRef, bytes) else self.descriptionRef.encode('latin1')
+                if len(desc_ref) < 4:
+                    desc_ref = desc_ref + b'\0' * (4 - len(desc_ref))
+                out.write(desc_ref[:4])
+                out.write(116 * b'\0')
+
+                out.seek(offset_to_loc)
+                for lang_id, text in self.localizedStrings.items():
+                    self.dataHandler.writeLocalizedStringFile(lang_id, text, out)
+
+                out.seek(offset_to_keys)
+                for eid, key, _ in ordered:
+                    self.dataHandler.writeResRef(key[0], out)
+                    self.dataHandler.writeIntFile(eid, out)
+                    self.dataHandler.writeWordFile(key[1], out)
+                    out.write(2 * b'\0')
+
+                out.seek(data_offset)
+                total = len(ordered)
+                cur_offset = data_offset
+                for idx, (eid, key, entry) in enumerate(ordered):
+                    if key in overrides:
+                        payload = bytes(overrides[key])
+                    elif entry is not None:
+                        payload = self.getRawEntryContents(entry)
+                    else:
+                        payload = b''
+                    out.write(payload)
+                    size = len(payload)
+                    new_meta[key] = (eid, cur_offset, size)
+                    cur_offset += size
+                    if progress_cb is not None:
+                        progress_cb(idx + 1, total)
+
+                out.seek(offset_to_res)
+                for _, key, _ in ordered:
+                    _, off, sz = new_meta[key]
+                    self.dataHandler.writeIntFile(off, out)
+                    self.dataHandler.writeIntFile(sz, out)
+
+                out.flush()
+                os.fsync(out.fileno())
+
+            if same_file:
+                if self.readFileHandle:
+                    self.readFileHandle.close()
+                    self.readFileHandle = None
+                os.replace(tmp_path, dest)
+                self.filename = dest
+                self.readFileHandle = open(dest, 'rb')
+                for key, (eid, off, sz) in new_meta.items():
+                    entry = self.entriesByNameAndType.get(key)
+                    if entry is None:
+                        entry = ERFKey(key[0], eid, key[1], off, sz)
+                        self.entriesByNameAndType[key] = entry
+                        self.entriesByType.setdefault(key[1], []).append(entry)
+                    else:
+                        entry.id = eid
+                        entry.offset = off
+                        entry.size = sz
+                self.entryCount = len(self.entriesByNameAndType)
+            else:
+                os.replace(tmp_path, dest)
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+            raise
+        return dest
         
     def toFile(self,fname=''):
         """write this ERF to a file"""
@@ -364,7 +491,13 @@ class ERFFile(NeverFile):
         entry.type = key[1]
         entry.contents = r
         self.entriesByNameAndType[key] = entry
-        self.entriesByType[key[1]] = entry
+        bucket = self.entriesByType.get(key[1])
+        if isinstance(bucket, list):
+            self.entriesByType[key[1]] = [e for e in bucket if (e.name, e.type) != key] + [entry]
+        elif bucket is not None and (bucket.name, bucket.type) != key:
+            self.entriesByType[key[1]] = [bucket, entry]
+        else:
+            self.entriesByType[key[1]] = [entry]
         
     def close(self):
         """close all the read and write file this class might have opened."""

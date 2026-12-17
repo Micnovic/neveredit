@@ -10,6 +10,7 @@ from typing import Callable, List, Optional
 
 from PIL import Image
 
+from neveredit.edit import EditWorkspace
 from neveredit.file.ERFFile import ERFFile
 from neveredit.file.GFFFile import GFFFile
 from neveredit.file.TalkTableFile import TalkTableFile
@@ -79,6 +80,7 @@ class ResourceLibrary:
         self.manager = None
         self.strrefs = StrRefResolver()
         self.models = ModelLoader(self)
+        self.workspace = EditWorkspace()
         self._entries = []
 
     @property
@@ -107,6 +109,7 @@ class ResourceLibrary:
         self.archive_path = None
         self.strrefs = StrRefResolver()
         self.models.clear()
+        self.workspace.clear()
         self._entries = []
 
     def attach_game(self, nwn_dir):
@@ -145,7 +148,24 @@ class ResourceLibrary:
         return result
 
     def read_bytes(self, entry):
+        if getattr(entry, 'source', None) == 'module':
+            override = self.workspace.get_override_bytes(entry.key)
+            if override is not None:
+                return override
         return entry.reader() or b''
+
+    def save_archive(self, target_path=None, overrides=None, progress_cb=None):
+        """Atomically save the open archive with *overrides* (``{key: bytes}``)."""
+        if self.erf is None:
+            raise IOError('No archive is currently open')
+        dest = self.erf.save_with_overrides(
+            target_path=target_path,
+            overrides=overrides,
+            progress_cb=progress_cb,
+        )
+        if target_path is None or os.path.abspath(os.fspath(target_path)) == os.path.abspath(self.archive_path):
+            self._rebuild_entries()
+        return dest
 
     @staticmethod
     def _normalise_resref(resref):
@@ -196,6 +216,10 @@ class ResourceLibrary:
 
     def parse_entry(self, entry):
         """Interpret one resource; unknown types are returned as raw bytes."""
+        if getattr(entry, 'source', None) == 'module':
+            doc = self.workspace.get_document(entry.key)
+            if doc is not None:
+                return doc.model
         data = self.read_bytes(entry)
         ext = entry.ext.upper()
 

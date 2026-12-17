@@ -204,13 +204,17 @@ class BinaryDataHandler:
         f.write(self.writeLocalizedStringBuf(langID,str))
 
     def writeResRef(self,rr,f):
-        rr = rr.encode('ascii')
+        if isinstance(rr, str):
+            rr = rr.encode('latin1')
+        rr = rr[:16]
         rr += b'\0' * (16 - len(rr))
         f.write(struct.pack('<16s',rr))
 
     def writeSizedResRefBuf(self,rr):
+        if isinstance(rr, str):
+            rr = rr.encode('latin1')
         b = self.writeUByteBuf(len(rr))
-        b += rr.encode('ascii')
+        b += rr
         return b
 
     def writeSizedResRefFile(self,rr,f):
@@ -230,14 +234,13 @@ class BinaryDataHandler:
         f.write(str[:16].encode('latin1'))
 
     def writeCExoLocStringsBuf(self,resref,strings):
-        totSize = 8
-        for s in strings:
-            totSize += 8 + len(s[1])
+        encoded = [self.writeLocalizedStringBuf(s[0], s[1]) for s in strings]
+        totSize = 8 + sum(len(chunk) for chunk in encoded)
         b = self.writeUIntBuf(totSize)
-        b += self.writeUIntBuf(resref)
-        b += self.writeUIntBuf(len(strings))
-        for s in strings:
-            b += self.writeLocalizedStringBuf(s[0],s[1])
+        b += self.writeUIntBuf(int(resref) & 0xFFFFFFFF)
+        b += self.writeUIntBuf(len(encoded))
+        for chunk in encoded:
+            b += chunk
         return b
     
     def writeCExoLocStringsFile(self,strings,resref,f):

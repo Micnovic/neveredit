@@ -1,0 +1,172 @@
+"""Workspace managing open editable documents, dirty state, and change events."""
+
+from dataclasses import dataclass
+from typing import Any, Optional
+
+from .codecs import codec_for_extension
+from .document import ResourceDocument
+
+
+@dataclass(frozen=True)
+class WorkspaceEvent:
+    """Notification emitted when a document or archive state changes."""
+
+    kind: str  # 'document_changed', 'dirty_changed', 'reverted', 'saved', 'cleared'
+    key: Optional[tuple] = None
+    path: Any = None
+    source: Any = None
+    structural: bool = False
+
+
+class EditWorkspace:
+    """Format-independent overlay of editable documents over an open archive."""
+
+    def __init__(self):
+        self._documents = {}
+        self._listeners = []
+
+    def subscribe(self, callback):
+        if callback not in self._listeners:
+            self._listeners.append(callback)
+
+    def unsubscribe(self, callback):
+        if callback in self._listeners:
+            self._listeners.remove(callback)
+
+    def _emit(self, event):
+        for listener in list(self._listeners):
+            listener(event)
+
+    @staticmethod
+    def is_editable(entry):
+        """Only resources belonging to the open archive with a codec are editable."""
+        if entry is None:
+            return False
+        if str(getattr(entry, 'source', '')).casefold() != 'module':
+            return False
+        return codec_for_extension(getattr(entry, 'ext', '')) is not None
+
+    def get_document(self, key):
+        return self._documents.get(key)
+
+    def open_document(self, entry, raw_bytes):
+        """Return the cached :class:`ResourceDocument` for *entry*, creating it if needed."""
+        doc = self._documents.get(entry.key)
+        if doc is not None:
+            return doc
+        codec = codec_for_extension(entry.ext)
+        if codec is None:
+            return None
+        doc = ResourceDocument(entry.key, entry.name, entry.ext, codec, raw_bytes)
+        self._documents[entry.key] = doc
+        return doc
+
+    def execute_command(self, key, command, source=None):
+        """Execute *command* on the document for *key* and emit notifications."""
+        doc = self._documents[key]
+        was_dirty = doc.is_dirty
+        doc.execute(command)
+        self._emit(WorkspaceEvent(
+            kind='document_changed',
+            key=key,
+            path=getattr(command, 'affected_path', None),
+            source=source,
+            structural=bool(getattr(command, 'structural', False)),
+        ))
+        if doc.is_dirty != was_dirty:
+            self._emit(WorkspaceEvent(kind='dirty_changed', key=key, source=source))
+        return command
+
+    def undo(self, key, source=None):
+        doc = self._documents.get(key)
+        if doc is None or not doc.can_undo:
+            return None
+        was_dirty = doc.is_dirty
+        cmd = doc.undo()
+        self._emit(WorkspaceEvent(
+            kind='document_changed',
+            key=key,
+            path=getattr(cmd, 'affected_path', None),
+            source=source,
+            structural=bool(getattr(cmd, 'structural', False)),
+        ))
+        if doc.is_dirty != was_dirty:
+            self._emit(WorkspaceEvent(kind='dirty_changed', key=key, source=source))
+        return cmd
+
+    def redo(self, key, source=None):
+        doc = self._documents.get(key)
+        if doc is None or not doc.can_redo:
+            return None
+        was_dirty = doc.is_dirty
+        cmd = doc.redo()
+        self._emit(WorkspaceEvent(
+            kind='document_changed',
+            key=key,
+            path=getattr(cmd, 'affected_path', None),
+            source=source,
+            structural=bool(getattr(cmd, 'structural', False)),
+        ))
+        if doc.is_dirty != was_dirty:
+            self._emit(WorkspaceEvent(kind='dirty_changed', key=key, source=source))
+        return cmd
+
+    def revert_document(self, key, source=None):
+        doc = self._documents.get(key)
+        if doc is None:
+            return False
+        was_dirty = doc.is_dirty
+        doc.revert()
+        self._emit(WorkspaceEvent(kind='reverted', key=key, source=source))
+        self._emit(WorkspaceEvent(kind='document_changed', key=key, source=source))
+        if was_dirty:
+            self._emit(WorkspaceEvent(kind='dirty_changed', key=key, source=source))
+        return True
+
+    def is_dirty(self, key):
+        doc = self._documents.get(key)
+        return doc.is_dirty if doc is not None else False
+
+    def dirty_keys(self):
+        return [key for key, doc in self._documents.items() if doc.is_dirty]
+
+    def has_dirty(self):
+        return any(doc.is_dirty for doc in self._documents.values())
+
+    def get_override_model(self, key):
+        doc = self._documents.get(key)
+        if doc is not None and doc.is_dirty:
+            return doc.model
+        return None
+
+    def get_override_bytes(self, key):
+        doc = self._documents.get(key)
+        if doc is not None and doc.is_dirty:
+            return doc.serialize()
+        return None
+
+    def collect_save_payload(self):
+        """Serialize all dirty documents to ``{key: bytes}`` (call on UI thread)."""
+        return {
+            key: doc.serialize()
+            for key, doc in self._documents.items()
+            if doc.is_dirty
+        }
+
+    def mark_saved(self, saved_payload=None):
+        """Mark all (or specified) dirty documents as saved after disk write."""
+        saved_payload = saved_payload or {}
+        changed_keys = []
+        for key, doc in self._documents.items():
+            if key in saved_payload or doc.is_dirty:
+                was_dirty = doc.is_dirty
+                doc.mark_saved(saved_payload.get(key))
+                if was_dirty:
+                    changed_keys.append(key)
+        for key in changed_keys:
+            self._emit(WorkspaceEvent(kind='dirty_changed', key=key))
+        self._emit(WorkspaceEvent(kind='saved'))
+
+    def clear(self):
+        self._documents.clear()
+        self._emit(WorkspaceEvent(kind='cleared'))

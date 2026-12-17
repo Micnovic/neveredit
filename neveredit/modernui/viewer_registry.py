@@ -36,9 +36,13 @@ class ViewerPage:
     order: int = 50
 
 
-def _make_gff(parent, parsed, resolver=None):
+def _make_gff(parent, parsed, resolver=None, entry=None, workspace=None):
     from .viewers import GFFViewer
-    return ViewerPage('GFF', GFFViewer(parent, parsed, resolver), order=40)
+    return ViewerPage(
+        'GFF',
+        GFFViewer(parent, parsed, resolver, entry=entry, workspace=workspace),
+        order=40,
+    )
 
 
 def _make_property(parent, entry, parsed, resolver=None):
@@ -114,13 +118,13 @@ def _hex_factory(parent, entry, parsed):
     return _make_hex(parent, parsed)
 
 
-def _property_factory(parent, entry, parsed, resolver=None):
+def _property_factory(parent, entry, parsed, resolver=None, workspace=None):
     """Show semantic fields and keep the raw GFF tree available."""
     if not isinstance(parsed, GFFFile):
         return None
     return [
         _make_property(parent, entry, parsed, resolver),
-        _make_gff(parent, parsed, resolver),
+        _make_gff(parent, parsed, resolver, entry=entry, workspace=workspace),
     ]
 
 
@@ -132,13 +136,19 @@ def _make_conversation(parent, entry, parsed, resolver=None):
     return ViewerPage('Conversation', ConversationViewer(parent, model), order=10)
 
 
-def _conversation_factory(parent, entry, parsed, resolver=None):
+def _call_property_factory(parent, entry, parsed, resolver=None, workspace=None):
+    if workspace is None:
+        return _property_factory(parent, entry, parsed, resolver)
+    return _property_factory(parent, entry, parsed, resolver, workspace=workspace)
+
+
+def _conversation_factory(parent, entry, parsed, resolver=None, workspace=None):
     """Open the dialogue tree first, then its properties and raw GFF."""
     if not isinstance(parsed, GFFFile):
         return None
     return [
         _make_conversation(parent, entry, parsed, resolver),
-    ] + _property_factory(parent, entry, parsed, resolver)
+    ] + _call_property_factory(parent, entry, parsed, resolver, workspace=workspace)
 
 
 def _make_message(parent, title, message, order=10):
@@ -163,7 +173,7 @@ def _make_area(parent, model, resources=None):
     return ViewerPage('Map', AreaMapViewer(parent, model, resources), order=20)
 
 
-def _area_factory(parent, entry, parsed, resolver=None, resources=None):
+def _area_factory(parent, entry, parsed, resolver=None, resources=None, workspace=None):
     """Open 3D/2D maps first, then the file's properties and GFF."""
     from .area_map_model import build_area_map_model, tileset_resref
     from .object_models import ObjectModelResolver
@@ -172,7 +182,7 @@ def _area_factory(parent, entry, parsed, resolver=None, resources=None):
     if not isinstance(parsed, GFFFile):
         return None
     if ext == 'GIC':
-        return _property_factory(parent, entry, parsed, resolver)
+        return _call_property_factory(parent, entry, parsed, resolver, workspace=workspace)
 
     resref = getattr(entry, 'resref', '') or getattr(entry, 'name', '')
     are = parsed if ext == 'ARE' else None
@@ -184,7 +194,7 @@ def _area_factory(parent, entry, parsed, resolver=None, resources=None):
             git = resources.get_parsed_resource(resref, 'GIT')
 
     if are is None:
-        return _property_factory(parent, entry, parsed, resolver)
+        return _call_property_factory(parent, entry, parsed, resolver, workspace=workspace)
 
     tileset = None
     if resources is not None:
@@ -197,7 +207,7 @@ def _area_factory(parent, entry, parsed, resolver=None, resources=None):
     return [
         _make_area_3d(parent, model, resources),
         _make_area(parent, model, resources),
-    ] + _property_factory(parent, entry, parsed, resolver)
+    ] + _call_property_factory(parent, entry, parsed, resolver, workspace=workspace)
 
 
 def _as_pages(result):
@@ -227,10 +237,10 @@ def arrange_viewer_pages(pages):
     return context_pages, hex_pages
 
 
-def _fallback_page(parent, entry, parsed, resolver=None):
+def _fallback_page(parent, entry, parsed, resolver=None, workspace=None):
     """Preserve the previous format-based viewer selection."""
     if isinstance(parsed, GFFFile):
-        return _make_gff(parent, parsed, resolver)
+        return _make_gff(parent, parsed, resolver, entry=entry, workspace=workspace)
     if isinstance(parsed, TwoDAFile):
         return _make_grid(parent, parsed)
     if isinstance(parsed, Image.Image):
@@ -253,6 +263,7 @@ class ViewerRegistry:
         self._factories = {}
         self._fallback = lambda parent, entry, parsed: _fallback_page(
             parent, entry, parsed, self.strrefs,
+            workspace=getattr(self.resources, 'workspace', None),
         )
         self._register_defaults()
 
@@ -282,10 +293,15 @@ class ViewerRegistry:
         return pages[0] if pages else None
 
     def _register_defaults(self):
+        def _ws():
+            return getattr(self.resources, 'workspace', None)
+
         # These hints already have a matching view of the parsed data.
         self.register(
             'gff', 'GFF',
-            lambda parent, entry, parsed: _make_gff(parent, parsed, self.strrefs),
+            lambda parent, entry, parsed: _make_gff(
+                parent, parsed, self.strrefs, entry=entry, workspace=_ws(),
+            ),
         )
         self.register('grid', '2DA', _grid_factory)
         self.register('image', 'Image', _image_factory)
@@ -304,7 +320,7 @@ class ViewerRegistry:
             self.register(
                 hint, 'Properties',
                 lambda parent, entry, parsed: _property_factory(
-                    parent, entry, parsed, self.strrefs,
+                    parent, entry, parsed, self.strrefs, workspace=_ws(),
                 ),
             )
 
@@ -314,6 +330,7 @@ class ViewerRegistry:
             'area', 'Map',
             lambda parent, entry, parsed: _area_factory(
                 parent, entry, parsed, self.strrefs, self.resources,
+                workspace=_ws(),
             ),
         )
 
@@ -322,6 +339,6 @@ class ViewerRegistry:
         self.register(
             'dialog', 'Conversation',
             lambda parent, entry, parsed: _conversation_factory(
-                parent, entry, parsed, self.strrefs,
+                parent, entry, parsed, self.strrefs, workspace=_ws(),
             ),
         )

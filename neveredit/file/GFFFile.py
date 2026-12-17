@@ -118,8 +118,8 @@ class GFFStruct:
     
     def hasEntry(self, label):
         try:
-            s = self.getTargetStruct(label)[0]
-            return label in s.entries
+            s, t = self.getTargetStruct(label)
+            return t in s.entries
         except KeyError:
             return False
     
@@ -158,8 +158,8 @@ class GFFStruct:
             
     def removeEntry(self,label):
         s,t = self.getTargetStruct(label)
-        if label in s.entries:
-            del s.entries[label]
+        if t in s.entries:
+            del s.entries[t]
         
     def __str__(self):        
         s = 'type: ' + repr(self.type) + ' entries: ' + repr(self.getEntryNames())
@@ -215,9 +215,11 @@ class GFFFile(NeverFile):
         self.structs = []
         self.fields = []
         self.labels = []
+        self._label_indices = {}
         self.fieldIndices = []
         self.lists = {}
         self.currentListIndexCount = 0
+        self.fieldData = bytearray()
 
     def headerFromFile(self,f,offset=-1):
         if offset >= 0:
@@ -363,13 +365,13 @@ class GFFFile(NeverFile):
     
     def uninterpretField(self,label,content,t):
         type = FIELDTYPES[t]
-        try:
-            labelIndex = self.labels.index(label)
-        except:
+        labelIndex = self._label_indices.get(label)
+        if labelIndex is None:
             labelIndex = len(self.labels)
             self.labels.append(label)
+            self._label_indices[label] = labelIndex
         if type == 'BYTE':
-            return (t,labelIndex,self.dataHandler.writeByteBuf(content) + b'\0\0\0')
+            return (t,labelIndex,self.dataHandler.writeUByteBuf(content) + b'\0\0\0')
         elif type == 'CHAR':
             return (t,labelIndex,self.dataHandler.writeCharBuf(content) + b'\0\0\0')
         elif type == 'WORD':
@@ -403,6 +405,8 @@ class GFFFile(NeverFile):
             elif type == 'CExoString':
                 self.fieldData += self.dataHandler.writeCExoStringBuf(content)
             elif type == 'CExoLocString':
+                if isinstance(content, CExoLocString.CExoLocString):
+                    content = content.toGFFEntry()
                 self.fieldData += self.dataHandler.writeCExoLocStringsBuf(content[0],content[1])
             else:
                 print('Error: unhandled type',type,label, file=sys.stderr)

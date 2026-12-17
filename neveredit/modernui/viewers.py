@@ -14,6 +14,7 @@ from .area_scene_model import (
     object_colour as scene_object_colour,
     tile_colour as scene_tile_colour,
 )
+from .gff_editor import GFFEditorPanel
 from .gff_tree import populate_gff_tree
 from .strrefs import StrRefResolver
 from .tile_textures import TileTextureCache
@@ -129,14 +130,13 @@ class GridViewer(wx.Panel):
         self.SetSizer(sizer)
 
 
-class GFFViewer(wx.Panel):
-    def __init__(self, parent, parsed, resolver=None):
-        super().__init__(parent)
-        self.tree = wx.dataview.TreeListCtrl(self, -1)
-        populate_gff_tree(self.tree, parsed, resolver)
-        sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(self.tree, 1, wx.EXPAND)
-        self.SetSizer(sizer)
+class GFFViewer(GFFEditorPanel):
+    """Editable GFF tree + inspector (read-only when no editable workspace is attached)."""
+
+    def __init__(self, parent, parsed, resolver=None, entry=None, workspace=None):
+        super().__init__(
+            parent, parsed, resolver=resolver, entry=entry, workspace=workspace,
+        )
 
 
 class ConversationViewer(wx.Panel):
@@ -759,6 +759,67 @@ class ViewerNotebook(wx.Notebook):
             if resources is not None:
                 self.registry.resources = resources
         self.current_entry = None
+        self._current_parsed = None
+        self._stale_titles = set()
+        self._rebuilding = False
+        self._workspace = getattr(self.registry.resources, 'workspace', None)
+        if self._workspace is not None:
+            self._workspace.subscribe(self._on_workspace_event)
+            self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
+        self.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self._on_page_changed)
+
+    def _on_destroy(self, event):
+        if event.GetEventObject() is self and self._workspace is not None:
+            self._workspace.unsubscribe(self._on_workspace_event)
+        event.Skip()
+
+    def _on_workspace_event(self, event):
+        if self.current_entry is None or event.key != self.current_entry.key:
+            return
+        if event.kind not in ('document_changed', 'reverted'):
+            return
+        if event.kind == 'reverted' and self._workspace is not None:
+            doc = self._workspace.get_document(self.current_entry.key)
+            if doc is not None:
+                self._current_parsed = doc.model
+        active_idx = self.GetSelection()
+        active_page = self.GetPage(active_idx) if active_idx != wx.NOT_FOUND else None
+        for idx in range(self.GetPageCount()):
+            page = self.GetPage(idx)
+            if event.source is not None and page is event.source:
+                continue
+            if page is active_page and event.kind == 'document_changed' and event.source is active_page:
+                continue
+            self._stale_titles.add(self.GetPageText(idx))
+
+    def _on_page_changed(self, event):
+        if self._rebuilding or self.current_entry is None:
+            event.Skip()
+            return
+        idx = event.GetSelection()
+        if idx == wx.NOT_FOUND:
+            event.Skip()
+            return
+        title = self.GetPageText(idx)
+        if title in self._stale_titles:
+            self._stale_titles.clear()
+            self._rebuild_preserving_tab(title)
+        event.Skip()
+
+    def _rebuild_preserving_tab(self, preferred_title):
+        entry = self.current_entry
+        parsed = self._current_parsed
+        if entry is None:
+            return
+        self._rebuilding = True
+        try:
+            self.show_entry(entry, parsed)
+            for idx in range(self.GetPageCount()):
+                if self.GetPageText(idx) == preferred_title:
+                    self.SetSelection(idx)
+                    break
+        finally:
+            self._rebuilding = False
 
     def set_strrefs(self, resolver):
         """Update the resolver used by current and future viewer pages."""
@@ -769,10 +830,24 @@ class ViewerNotebook(wx.Notebook):
         while self.GetPageCount():
             self.DeletePage(0)
         self.current_entry = None
+        self._current_parsed = None
+        self._stale_titles.clear()
 
     def show_entry(self, entry, parsed):
         self.clear()
         self.current_entry = entry
+
+        if (self._workspace is not None
+                and self._workspace.is_editable(entry)
+                and self.registry.resources is not None):
+            doc = self._workspace.get_document(entry.key)
+            if doc is None:
+                raw = self.registry.resources.read_bytes(entry)
+                doc = self._workspace.open_document(entry, raw)
+            if doc is not None:
+                parsed = doc.model
+
+        self._current_parsed = parsed
 
         context_pages, hex_pages = arrange_viewer_pages(
             self.registry.create_pages(self, entry, parsed),

@@ -21,8 +21,17 @@ Note that this used an external open source Neverwinter Nights script compiler w
 - The NeverEdit core has been ported to Python 3: file formats, CLI and the OpenGL vector math.
 - A modern wxPython Phoenix browser: resource list, search, source filter, drag & drop, extraction, log, preferences and background tasks.
 - Resources are classified with a wx-free `ResourceKind` and dispatched through `ViewerRegistry` using `viewer_hint`. String references are resolved by a separate wx-free `StrRefResolver`.
+- A wx-free editing core (`neveredit/edit`) provides `EditWorkspace`, `ResourceDocument`, per-resource `CommandStack` undo/redo, `GFFCodec`, GFF path resolution (`GFFPath`), and typed field validation/formatting.
+- Binary serialization in `GFFFile`, `BinaryDataHandler`, and `ERFFile` supports full GFF round-trips and atomic archive saving via `save_with_overrides`.
 - Both classic and Enhanced Edition installations are supported: keys in `data/`, TLK files in `lang/`, automatic attachment when a module is opened, and `/Applications/Neverwinter Nights Enhanced Edition` as the default macOS path.
 - Builds are produced with PyInstaller as `dist/NeverEdit.app`.
+
+**Editing (GFF)**
+
+- Resources from the open module/archive (`source == 'module'`) are editable in the **GFF** tab; game and HAK resources remain read-only.
+- **Value editing**: 3-column GFF tree (`Field | Type | Value`) paired with a typed inspector for scalars, `Struct ID`, `VOID` hex blobs, and `CExoLocString` (StrRef with TLK preview and per-language text table).
+- **Structural editing**: toolbar actions and right-click context menu to add, rename, and delete fields, and to add, duplicate, delete, or reorder (`Up`/`Down`) `LIST` items.
+- **Document lifecycle**: per-resource Undo/Redo (`Edit > Undo` / `Edit > Redo`), dirty `*` indicators in the resource list and window title, `File > Save`, `File > Save As...`, `File > Revert Resource`, unsaved-changes prompts on open/close, and automatic synchronization of sibling viewer tabs on tab switch.
 
 **Viewers**
 
@@ -46,7 +55,7 @@ Note that this used an external open source Neverwinter Nights script compiler w
 
 | Group | Extensions | Status |
 | --- | --- | --- |
-| GFF objects | IFO, BIC, UTC, UTI, UTD, UTP, UTW, UTT, UTS, UTE, UTM, FAC, JRL, GUI, ITP, PTM, PTT, GFF, GIC | Properties + GFF tree |
+| GFF objects | IFO, BIC, UTC, UTI, UTD, UTP, UTW, UTT, UTS, UTE, UTM, FAC, JRL, GUI, ITP, PTM, PTT, GFF, GIC | Properties + editable GFF tree |
 | Maps | ARE, GIT | 3D + 2D maps + properties + GFF |
 | Dialogs | DLG | Conversation + properties |
 | Tables | 2DA | Grid |
