@@ -38,6 +38,7 @@ class TileCell:
     height: int = 0
     image_resref: Optional[str] = None
     model_resref: Optional[str] = None
+    tile_index: int = -1
 
     @property
     def has_image(self):
@@ -66,6 +67,8 @@ class MapObject:
     creature: Optional[CreatureModel] = None
     # World-space trigger/encounter polygon, stored as local offsets in GIT.
     footprint: Tuple[Tuple[float, float, float], ...] = ()
+    list_name: str = ''
+    list_index: int = -1
 
     @property
     def model_resref(self):
@@ -289,7 +292,7 @@ def _object_label(struct, kind, tag, template, resolver):
 def _map_objects(root, width, height, resolver, object_models=None):
     objects = []
     for label, kind in OBJECT_LISTS:
-        for struct in _entries(root, label):
+        for list_index, struct in enumerate(_entries(root, label)):
             x, y, z = _position(struct)
             tag = _text(_field(struct, 'Tag'), resolver)
             template = _text(_field(struct, 'TemplateResRef'), resolver)
@@ -319,6 +322,8 @@ def _map_objects(root, width, height, resolver, object_models=None):
                 model_resrefs=model_resrefs,
                 creature=creature,
                 footprint=footprint,
+                list_name=label,
+                list_index=list_index,
             ))
     return objects
 

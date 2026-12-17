@@ -180,9 +180,19 @@ def _make_area_3d(parent, model, resources=None):
     return ViewerPage('3D', create_area_3d_viewer(parent, model, resources), order=10)
 
 
-def _make_area(parent, model, resources=None):
+def _make_area(parent, model, resources=None, are_gff=None, git_gff=None,
+               are_key=None, git_key=None, workspace=None, resolver=None):
     from .viewers import AreaMapViewer
-    return ViewerPage('Map', AreaMapViewer(parent, model, resources), order=20)
+    return ViewerPage(
+        'Map',
+        AreaMapViewer(
+            parent, model, resources,
+            are_gff=are_gff, git_gff=git_gff,
+            are_key=are_key, git_key=git_key,
+            workspace=workspace, resolver=resolver,
+        ),
+        order=20,
+    )
 
 
 def _area_factory(parent, entry, parsed, resolver=None, resources=None, workspace=None):
@@ -216,9 +226,21 @@ def _area_factory(parent, entry, parsed, resolver=None, resources=None, workspac
         are, git, tileset, name=name, resref=resref, resolver=resolver,
         object_models=ObjectModelResolver(resources),
     )
+    entry_key = getattr(entry, 'key', None)
+    are_key = entry_key if ext == 'ARE' else None
+    git_key = entry_key if ext == 'GIT' else None
+    if workspace is None:
+        area_page = _make_area(parent, model, resources)
+    else:
+        area_page = _make_area(
+            parent, model, resources,
+            are_gff=are, git_gff=git,
+            are_key=are_key, git_key=git_key,
+            workspace=workspace, resolver=resolver,
+        )
     return [
         _make_area_3d(parent, model, resources),
-        _make_area(parent, model, resources),
+        area_page,
     ] + _call_property_factory(parent, entry, parsed, resolver, workspace=workspace)
 
 

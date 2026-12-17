@@ -1,5 +1,11 @@
 """wx-free editing core for neveredit."""
 
+from .area_commands import (
+    DeleteAreaObjectCommand,
+    EditAreaTileCommand,
+    MoveAreaObjectCommand,
+    RotateAreaObjectCommand,
+)
 from .codecs import (
     GFFCodec,
     ResourceCodec,
@@ -50,9 +56,11 @@ __all__ = [
     'Command',
     'CommandStack',
     'DEFAULT_ENCODING',
+    'DeleteAreaObjectCommand',
     'DeleteFieldCommand',
     'DeleteListItemCommand',
     'DeleteTwoDARowCommand',
+    'EditAreaTileCommand',
     'EditWorkspace',
     'FieldStep',
     'GFFCodec',
@@ -63,10 +71,12 @@ __all__ = [
     'InsertTwoDARowCommand',
     'LABEL_MAX_LEN',
     'ListItemStep',
+    'MoveAreaObjectCommand',
     'MoveListItemCommand',
     'RenameFieldCommand',
     'ResourceCodec',
     'ResourceDocument',
+    'RotateAreaObjectCommand',
     'SetFieldValueCommand',
     'SetStructTypeCommand',
     'SetTextCommand',

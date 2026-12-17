@@ -9,7 +9,19 @@ import wx.propgrid
 import wx.stc
 from wx.lib.wordwrap import wordwrap
 
-from .area_map_model import TILE_SIZE, object_detail, tile_detail
+from neveredit.edit import (
+    DeleteAreaObjectCommand,
+    EditAreaTileCommand,
+    MoveAreaObjectCommand,
+    RotateAreaObjectCommand,
+)
+from .area_map_model import (
+    TILE_SIZE,
+    build_area_map_model,
+    object_detail,
+    tile_detail,
+    tileset_resref,
+)
 from .area_scene_model import (
     object_colour as scene_object_colour,
     tile_colour as scene_tile_colour,
@@ -196,16 +208,24 @@ class AreaMapViewer(wx.Panel):
     # rather than pretending this is a known game convention.
     MIRROR_X = True
 
-    def __init__(self, parent, model, resources=None):
+    def __init__(self, parent, model, resources=None, are_gff=None, git_gff=None,
+                 are_key=None, git_key=None, workspace=None, resolver=None):
         super().__init__(parent)
         self.model = model
         self.resources = resources
+        self.are_gff = are_gff
+        self.git_gff = git_gff
+        self.are_key = are_key
+        self.git_key = git_key
+        self.workspace = workspace
+        self.resolver = resolver
         self.textures = TileTextureCache(resources)
         self._scaled = {}
         self._selection = None
         self.zoom = 1.0
         self._base_cell = None
         self._pan_start = None
+        self._drag_obj_index = None
 
         self.canvas = wx.ScrolledWindow(
             self, -1, style=wx.HSCROLL | wx.VSCROLL,
@@ -229,6 +249,22 @@ class AreaMapViewer(wx.Panel):
         zoom_sizer.Add(self.zoom_out, 0, wx.ALL, 2)
         zoom_sizer.Add(self.zoom_in, 0, wx.ALL, 2)
         zoom_sizer.Add(self.zoom_fit, 0, wx.ALL, 2)
+
+        self._edit_buttons = {}
+        if self.can_edit_git or self.can_edit_are:
+            zoom_sizer.AddSpacer(10)
+            for key, label, handler in (
+                ('rot_obj', 'Rotate +45°', self._on_rotate_selected_object),
+                ('del_obj', 'Delete Obj', self._on_delete_selected_object),
+                ('rot_tile', 'Rotate Tile', self._on_rotate_selected_tile),
+                ('tile_up', 'Height +1', lambda _e: self._on_adjust_tile_height(1)),
+                ('tile_dn', 'Height -1', lambda _e: self._on_adjust_tile_height(-1)),
+            ):
+                btn = wx.Button(self, -1, label, style=wx.BU_EXACTFIT)
+                btn.Bind(wx.EVT_BUTTON, handler)
+                zoom_sizer.Add(btn, 0, wx.ALL, 2)
+                self._edit_buttons[key] = btn
+
         zoom_sizer.AddStretchSpacer(1)
         zoom_sizer.Add(self.zoom_label, 0, wx.ALIGN_CENTER_VERTICAL | wx.ALL, 4)
 
@@ -244,6 +280,7 @@ class AreaMapViewer(wx.Panel):
         self.canvas.Bind(wx.EVT_PAINT, self.on_paint)
         self.canvas.Bind(wx.EVT_SIZE, self.on_size)
         self.canvas.Bind(wx.EVT_LEFT_DOWN, self.on_click)
+        self.canvas.Bind(wx.EVT_LEFT_UP, self._on_left_up)
         self.canvas.Bind(wx.EVT_MIDDLE_DOWN, self.on_pan_start)
         self.canvas.Bind(wx.EVT_MOTION, self.on_pan_move)
         self.canvas.Bind(wx.EVT_MIDDLE_UP, self.on_pan_end)
@@ -251,6 +288,29 @@ class AreaMapViewer(wx.Panel):
         self.zoom_in.Bind(wx.EVT_BUTTON, self.on_zoom_in)
         self.zoom_fit.Bind(wx.EVT_BUTTON, self.on_zoom_fit)
         self._update_zoom_ui()
+        self._update_edit_buttons()
+
+        if self.workspace is not None:
+            self.workspace.subscribe(self._on_workspace_event)
+            self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
+
+    @property
+    def can_edit_git(self):
+        return bool(
+            self.workspace is not None
+            and self.git_gff is not None
+            and self.git_key is not None
+            and self.workspace.get_document(self.git_key) is not None
+        )
+
+    @property
+    def can_edit_are(self):
+        return bool(
+            self.workspace is not None
+            and self.are_gff is not None
+            and self.are_key is not None
+            and self.workspace.get_document(self.are_key) is not None
+        )
 
     # Image loading is intentionally lazy: game data may be attached after the
     # module was opened, and only visible tiles need a bitmap.
@@ -558,7 +618,10 @@ class AreaMapViewer(wx.Panel):
         if obj_index is not None:
             self._selection = ('object', obj_index)
             self._show_detail(object_detail(self.model.objects[obj_index]))
+            if self.can_edit_git:
+                self._drag_obj_index = obj_index
         else:
+            self._drag_obj_index = None
             size = max(1, int(round(cell)))
             display_x = int((position.x - offset_x) // size)
             tile_x = self._model_tile_x(display_x)
@@ -569,8 +632,156 @@ class AreaMapViewer(wx.Panel):
             else:
                 self._selection = None
                 self._hide_detail()
+        self._update_edit_buttons()
         self.canvas.Refresh()
         event.Skip()
+
+    def _canvas_to_world(self, pos_x, pos_y):
+        cell, offset_x, offset_y = self._metrics()
+        if cell <= 0:
+            return 0.0, 0.0
+        disp_world_x = (pos_x - offset_x) / cell * TILE_SIZE
+        world_x = (self.model.width * TILE_SIZE - disp_world_x) if self.MIRROR_X else disp_world_x
+        world_y = (pos_y - offset_y) / cell * TILE_SIZE
+        return world_x, world_y
+
+    def _on_left_up(self, event):
+        if self._drag_obj_index is not None and self.can_edit_git:
+            idx = self._drag_obj_index
+            self._drag_obj_index = None
+            if 0 <= idx < len(self.model.objects):
+                position = self.canvas.CalcUnscrolledPosition(event.GetPosition())
+                wx_pos, wy_pos = self._canvas_to_world(position.x, position.y)
+                obj = self.model.objects[idx]
+                if abs(wx_pos - obj.x) > 0.05 or abs(wy_pos - obj.y) > 0.05:
+                    self.move_object(idx, wx_pos, wy_pos)
+        event.Skip()
+
+    def _update_edit_buttons(self):
+        if not self._edit_buttons:
+            return
+        is_obj = self._selection is not None and self._selection[0] == 'object'
+        is_tile = self._selection is not None and self._selection[0] == 'tile'
+        self._edit_buttons['rot_obj'].Enable(self.can_edit_git and is_obj)
+        self._edit_buttons['del_obj'].Enable(self.can_edit_git and is_obj)
+        self._edit_buttons['rot_tile'].Enable(self.can_edit_are and is_tile)
+        self._edit_buttons['tile_up'].Enable(self.can_edit_are and is_tile)
+        self._edit_buttons['tile_dn'].Enable(self.can_edit_are and is_tile)
+
+    def move_object(self, obj_index, new_x, new_y, new_z=None):
+        if not self.can_edit_git or not (0 <= obj_index < len(self.model.objects)):
+            return False
+        obj = self.model.objects[obj_index]
+        if not obj.list_name or obj.list_index < 0:
+            return False
+        cmd = MoveAreaObjectCommand(
+            self.git_gff, obj.list_name, obj.list_index, new_x, new_y, new_z,
+        )
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+        return True
+
+    def rotate_object(self, obj_index, new_bearing_deg):
+        if not self.can_edit_git or not (0 <= obj_index < len(self.model.objects)):
+            return False
+        obj = self.model.objects[obj_index]
+        if not obj.list_name or obj.list_index < 0:
+            return False
+        cmd = RotateAreaObjectCommand(
+            self.git_gff, obj.list_name, obj.list_index, new_bearing_deg,
+        )
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+        return True
+
+    def delete_object(self, obj_index):
+        if not self.can_edit_git or not (0 <= obj_index < len(self.model.objects)):
+            return False
+        obj = self.model.objects[obj_index]
+        if not obj.list_name or obj.list_index < 0:
+            return False
+        cmd = DeleteAreaObjectCommand(self.git_gff, obj.list_name, obj.list_index)
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+        return True
+
+    def edit_tile(self, tile_x, tile_y, tile_id=None, orientation=None, height=None):
+        if not self.can_edit_are:
+            return False
+        index = tile_y * self.model.width + tile_x
+        if not (0 <= index < len(self.model.tiles)):
+            return False
+        cmd = EditAreaTileCommand(
+            self.are_gff, index, tile_id=tile_id, orientation=orientation, height=height,
+        )
+        self.workspace.execute_command(self.are_key, cmd, source=self)
+        return True
+
+    def _on_rotate_selected_object(self, _event):
+        if self._selection and self._selection[0] == 'object':
+            idx = self._selection[1]
+            if 0 <= idx < len(self.model.objects):
+                self.rotate_object(idx, (self.model.objects[idx].bearing + 45.0) % 360.0)
+
+    def _on_delete_selected_object(self, _event):
+        if self._selection and self._selection[0] == 'object':
+            self.delete_object(self._selection[1])
+
+    def _on_rotate_selected_tile(self, _event):
+        if self._selection and self._selection[0] == 'tile':
+            tx, ty = self._selection[1]
+            idx = ty * self.model.width + tx
+            if 0 <= idx < len(self.model.tiles):
+                self.edit_tile(tx, ty, orientation=(self.model.tiles[idx].orientation + 1) % 4)
+
+    def _on_adjust_tile_height(self, delta):
+        if self._selection and self._selection[0] == 'tile':
+            tx, ty = self._selection[1]
+            idx = ty * self.model.width + tx
+            if 0 <= idx < len(self.model.tiles):
+                self.edit_tile(tx, ty, height=self.model.tiles[idx].height + delta)
+
+    def _on_destroy(self, event):
+        if event.GetEventObject() is self and self.workspace is not None:
+            self.workspace.unsubscribe(self._on_workspace_event)
+        event.Skip()
+
+    def _on_workspace_event(self, event):
+        if event.key not in (self.are_key, self.git_key) or event.key is None:
+            return
+        if event.kind not in ('document_changed', 'reverted'):
+            return
+        if event.kind == 'reverted':
+            if event.key == self.are_key:
+                doc = self.workspace.get_document(self.are_key)
+                if doc is not None:
+                    self.are_gff = doc.model
+            elif event.key == self.git_key:
+                doc = self.workspace.get_document(self.git_key)
+                if doc is not None:
+                    self.git_gff = doc.model
+        if self.are_gff is None:
+            return
+        from .object_models import ObjectModelResolver
+        tileset = (
+            self.resources.get_tileset(tileset_resref(self.are_gff))
+            if self.resources is not None else None
+        )
+        self.model = build_area_map_model(
+            self.are_gff, self.git_gff, tileset,
+            name=self.model.name, resref=self.model.resref,
+            resolver=self.resolver,
+            object_models=ObjectModelResolver(self.resources) if self.resources is not None else None,
+        )
+        if self._selection and self._selection[0] == 'object':
+            idx = self._selection[1]
+            if 0 <= idx < len(self.model.objects):
+                self._show_detail(object_detail(self.model.objects[idx]))
+            else:
+                self._selection = None
+                self._hide_detail()
+        elif self._selection and self._selection[0] == 'tile':
+            tx, ty = self._selection[1]
+            self._show_detail(tile_detail(self.model, tx, ty))
+        self._update_edit_buttons()
+        self.canvas.Refresh()
 
     def _set_detail_height(self, text):
         width = self.detail.GetClientSize().GetWidth()
