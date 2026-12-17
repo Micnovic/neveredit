@@ -172,3 +172,47 @@ def test_area_map_viewer_editing_and_live_sync():
         frame.Destroy()
         if hasattr(app, 'ProcessPendingEvents'):
             app.ProcessPendingEvents()
+
+
+def test_area_3d_viewer_editing_and_live_sync():
+    wx = pytest.importorskip('wx')
+    pytest.importorskip('wx.glcanvas')
+    from neveredit.modernui.viewer_3d import Area3DViewer
+
+    app = wx.App.Get() or wx.App(False)
+    frame = wx.Frame(None)
+    try:
+        ws = EditWorkspace()
+        are_entry = _make_entry('area01', 'ARE')
+        git_entry = _make_entry('area01', 'GIT')
+        are_doc = ws.open_document(are_entry, _make_are_bytes())
+        git_doc = ws.open_document(git_entry, _make_git_bytes())
+        model = build_area_map_model(are_doc.model, git_doc.model, name='area01', resref='area01')
+
+        viewer = Area3DViewer(
+            frame, model,
+            are_gff=are_doc.model, git_gff=git_doc.model,
+            are_key=are_entry.key, git_key=git_entry.key,
+            workspace=ws,
+        )
+        assert viewer.can_edit_are is True
+        assert viewer.can_edit_git is True
+
+        # Move object in 3D (X/Y/Z)
+        assert viewer.move_object(0, 8.0, 9.0, 2.5) is True
+        assert viewer.area_model.objects[0].x == pytest.approx(8.0)
+        assert viewer.area_model.objects[0].z == pytest.approx(2.5)
+        assert viewer.scene.objects[0].z == pytest.approx(2.5)
+
+        # Edit tile height in 3D
+        assert viewer.edit_tile(0, orientation=3, height=4) is True
+        assert viewer.area_model.tiles[0].orientation == 3
+        assert viewer.area_model.tiles[0].height == 4
+
+        # Undo syncs 3D scene
+        ws.undo(git_entry.key)
+        assert viewer.area_model.objects[0].x == pytest.approx(5.0)
+    finally:
+        frame.Destroy()
+        if hasattr(app, 'ProcessPendingEvents'):
+            app.ProcessPendingEvents()

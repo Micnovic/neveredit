@@ -6,7 +6,18 @@ import math
 import wx
 import wx.glcanvas
 
-from .area_map_model import object_detail, tile_detail
+from neveredit.edit import (
+    DeleteAreaObjectCommand,
+    EditAreaTileCommand,
+    MoveAreaObjectCommand,
+    RotateAreaObjectCommand,
+)
+from .area_map_model import (
+    build_area_map_model,
+    object_detail,
+    tile_detail,
+    tileset_resref,
+)
 from .area_scene_model import (
     MAX_PITCH,
     SceneCamera,
@@ -25,9 +36,17 @@ MAX_DETAIL_HEIGHT = 180
 class Area3DViewer(wx.Panel):
     """View-only 3D rendering of an ARE/GIT area."""
 
-    def __init__(self, parent, model, resources=None):
+    def __init__(self, parent, model, resources=None, are_gff=None, git_gff=None,
+                 are_key=None, git_key=None, workspace=None, resolver=None):
         super().__init__(parent)
         self.area_model = model
+        self.resources = resources
+        self.are_gff = are_gff
+        self.git_gff = git_gff
+        self.are_key = are_key
+        self.git_key = git_key
+        self.workspace = workspace
+        self.resolver = resolver
         self.scene = build_area_scene_model(model)
         self.camera = SceneCamera.for_model(self.scene)
         self.textures = TileTextureCache(resources)
@@ -70,6 +89,28 @@ class Area3DViewer(wx.Panel):
         toolbar.Add(self.top_button, 0, wx.ALL, 2)
         toolbar.Add(self.texture_button, 0, wx.ALL, 2)
         toolbar.Add(self.model_button, 0, wx.ALL, 2)
+
+        self._edit_buttons = {}
+        if self.can_edit_git or self.can_edit_are:
+            toolbar.AddSpacer(8)
+            for key, label, handler in (
+                ('nudge_x_m', 'X-', lambda _e: self._nudge_selected_object(-1.0, 0.0, 0.0)),
+                ('nudge_x_p', 'X+', lambda _e: self._nudge_selected_object(1.0, 0.0, 0.0)),
+                ('nudge_y_m', 'Y-', lambda _e: self._nudge_selected_object(0.0, -1.0, 0.0)),
+                ('nudge_y_p', 'Y+', lambda _e: self._nudge_selected_object(0.0, 1.0, 0.0)),
+                ('nudge_z_m', 'Z-', lambda _e: self._nudge_selected_object(0.0, 0.0, -0.5)),
+                ('nudge_z_p', 'Z+', lambda _e: self._nudge_selected_object(0.0, 0.0, 0.5)),
+                ('rot_obj', 'Rot +45°', self._on_rotate_selected_object),
+                ('del_obj', 'Del Obj', self._on_delete_selected_object),
+                ('rot_tile', 'Rot Tile', self._on_rotate_selected_tile),
+                ('tile_up', 'H+', lambda _e: self._on_adjust_tile_height(1)),
+                ('tile_dn', 'H-', lambda _e: self._on_adjust_tile_height(-1)),
+            ):
+                btn = wx.Button(self, -1, label, style=wx.BU_EXACTFIT)
+                btn.Bind(wx.EVT_BUTTON, handler)
+                toolbar.Add(btn, 0, wx.ALL, 2)
+                self._edit_buttons[key] = btn
+
         toolbar.AddStretchSpacer(1)
         toolbar.Add(self.hint, 0, wx.ALIGN_CENTER_VERTICAL | wx.ALL, 4)
 
@@ -105,6 +146,157 @@ class Area3DViewer(wx.Panel):
         self.texture_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_textures)
         self.model_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_models)
         self.Bind(wx.EVT_WINDOW_DESTROY, self.on_destroy)
+        self._update_edit_buttons()
+        if self.workspace is not None:
+            self.workspace.subscribe(self._on_workspace_event)
+
+    @property
+    def can_edit_git(self):
+        return bool(
+            self.workspace is not None
+            and self.git_gff is not None
+            and self.git_key is not None
+            and self.workspace.get_document(self.git_key) is not None
+        )
+
+    @property
+    def can_edit_are(self):
+        return bool(
+            self.workspace is not None
+            and self.are_gff is not None
+            and self.are_key is not None
+            and self.workspace.get_document(self.are_key) is not None
+        )
+
+    def _update_edit_buttons(self):
+        if not self._edit_buttons:
+            return
+        is_obj = self._selection is not None and self._selection[0] == 'object'
+        is_tile = self._selection is not None and self._selection[0] == 'tile'
+        for k in ('nudge_x_m', 'nudge_x_p', 'nudge_y_m', 'nudge_y_p',
+                  'nudge_z_m', 'nudge_z_p', 'rot_obj', 'del_obj'):
+            self._edit_buttons[k].Enable(self.can_edit_git and is_obj)
+        for k in ('rot_tile', 'tile_up', 'tile_dn'):
+            self._edit_buttons[k].Enable(self.can_edit_are and is_tile)
+
+    def move_object(self, obj_index, new_x, new_y, new_z=None):
+        if not self.can_edit_git or not (0 <= obj_index < len(self.area_model.objects)):
+            return False
+        obj = self.area_model.objects[obj_index]
+        if not obj.list_name or obj.list_index < 0:
+            return False
+        cmd = MoveAreaObjectCommand(
+            self.git_gff, obj.list_name, obj.list_index, new_x, new_y, new_z,
+        )
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+        return True
+
+    def rotate_object(self, obj_index, new_bearing_deg):
+        if not self.can_edit_git or not (0 <= obj_index < len(self.area_model.objects)):
+            return False
+        obj = self.area_model.objects[obj_index]
+        if not obj.list_name or obj.list_index < 0:
+            return False
+        cmd = RotateAreaObjectCommand(
+            self.git_gff, obj.list_name, obj.list_index, new_bearing_deg,
+        )
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+        return True
+
+    def delete_object(self, obj_index):
+        if not self.can_edit_git or not (0 <= obj_index < len(self.area_model.objects)):
+            return False
+        obj = self.area_model.objects[obj_index]
+        if not obj.list_name or obj.list_index < 0:
+            return False
+        cmd = DeleteAreaObjectCommand(self.git_gff, obj.list_name, obj.list_index)
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+        return True
+
+    def edit_tile(self, tile_index, tile_id=None, orientation=None, height=None):
+        if not self.can_edit_are or not (0 <= tile_index < len(self.area_model.tiles)):
+            return False
+        cmd = EditAreaTileCommand(
+            self.are_gff, tile_index, tile_id=tile_id, orientation=orientation, height=height,
+        )
+        self.workspace.execute_command(self.are_key, cmd, source=self)
+        return True
+
+    def _nudge_selected_object(self, dx, dy, dz):
+        if self._selection and self._selection[0] == 'object':
+            idx = self._selection[1]
+            if 0 <= idx < len(self.area_model.objects):
+                obj = self.area_model.objects[idx]
+                self.move_object(idx, obj.x + dx, obj.y + dy, obj.z + dz)
+
+    def _on_rotate_selected_object(self, _event):
+        if self._selection and self._selection[0] == 'object':
+            idx = self._selection[1]
+            if 0 <= idx < len(self.area_model.objects):
+                self.rotate_object(idx, (self.area_model.objects[idx].bearing + 45.0) % 360.0)
+
+    def _on_delete_selected_object(self, _event):
+        if self._selection and self._selection[0] == 'object':
+            self.delete_object(self._selection[1])
+
+    def _on_rotate_selected_tile(self, _event):
+        if self._selection and self._selection[0] == 'tile':
+            idx = self._selection[1]
+            if 0 <= idx < len(self.area_model.tiles):
+                self.edit_tile(idx, orientation=(self.area_model.tiles[idx].orientation + 1) % 4)
+
+    def _on_adjust_tile_height(self, delta):
+        if self._selection and self._selection[0] == 'tile':
+            idx = self._selection[1]
+            if 0 <= idx < len(self.area_model.tiles):
+                self.edit_tile(idx, height=self.area_model.tiles[idx].height + delta)
+
+    def _on_workspace_event(self, event):
+        if not self or not self.detail:
+            if self.workspace is not None:
+                self.workspace.unsubscribe(self._on_workspace_event)
+            return
+        if event.key not in (self.are_key, self.git_key) or event.key is None:
+            return
+        if event.kind not in ('document_changed', 'reverted'):
+            return
+        if event.kind == 'reverted':
+            if event.key == self.are_key:
+                doc = self.workspace.get_document(self.are_key)
+                if doc is not None:
+                    self.are_gff = doc.model
+            elif event.key == self.git_key:
+                doc = self.workspace.get_document(self.git_key)
+                if doc is not None:
+                    self.git_gff = doc.model
+        if self.are_gff is None:
+            return
+        from .object_models import ObjectModelResolver
+        tileset = (
+            self.resources.get_tileset(tileset_resref(self.are_gff))
+            if self.resources is not None else None
+        )
+        self.area_model = build_area_map_model(
+            self.are_gff, self.git_gff, tileset,
+            name=self.area_model.name, resref=self.area_model.resref,
+            resolver=self.resolver,
+            object_models=ObjectModelResolver(self.resources) if self.resources is not None else None,
+        )
+        self.scene = build_area_scene_model(self.area_model)
+        if self._selection and self._selection[0] == 'object':
+            idx = self._selection[1]
+            if 0 <= idx < len(self.scene.objects):
+                self._show_detail(object_detail(self.scene.objects[idx]))
+            else:
+                self._selection = None
+                self._hide_detail()
+        elif self._selection and self._selection[0] == 'tile':
+            idx = self._selection[1]
+            if 0 <= idx < len(self.scene.tiles):
+                tile = self.scene.tiles[idx]
+                self._show_detail(tile_detail(self.area_model, tile.x, tile.y))
+        self._update_edit_buttons()
+        self.canvas.Refresh()
 
     def _ensure_context(self):
         if self._gl_ready:
@@ -165,6 +357,8 @@ class Area3DViewer(wx.Panel):
         event.Skip()
 
     def on_destroy(self, event):
+        if event.GetEventObject() is self and self.workspace is not None:
+            self.workspace.unsubscribe(self._on_workspace_event)
         if self._gl_ready:
             try:
                 self.context.SetCurrent(self.canvas)
@@ -294,7 +488,9 @@ class Area3DViewer(wx.Panel):
             models=self._models_enabled,
         )
         if hit is None:
+            self._selection = None
             self._hide_detail()
+            self._update_edit_buttons()
             return
         kind, index = hit
         self._selection = (kind, index)
@@ -303,6 +499,7 @@ class Area3DViewer(wx.Panel):
             self._show_detail(tile_detail(self.area_model, tile.x, tile.y))
         else:
             self._show_detail(object_detail(self.scene.objects[index]))
+        self._update_edit_buttons()
 
     def _set_detail_height(self, text):
         width = self.detail.GetClientSize().GetWidth()
@@ -333,10 +530,10 @@ class Area3DViewer(wx.Panel):
             self.Layout()
 
 
-def create_area_3d_viewer(parent, model, resources=None):
+def create_area_3d_viewer(parent, model, resources=None, **kwargs):
     """Construct a 3D viewer, or a read-only fallback if GL is unavailable."""
     try:
-        return Area3DViewer(parent, model, resources)
+        return Area3DViewer(parent, model, resources, **kwargs)
     except Exception as exc:
         logger.warning('could not create 3D viewer', exc_info=True)
         from .viewers import MessageViewer

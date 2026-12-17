@@ -168,8 +168,8 @@ def _make_message(parent, title, message, order=10):
     return ViewerPage(title, MessageViewer(parent, message), order=order)
 
 
-def _make_area_3d(parent, model, resources=None):
-    """Open the read-only 3D map before the 2D map."""
+def _make_area_3d(parent, model, resources=None, **kwargs):
+    """Open the 3D map before the 2D map."""
     try:
         from .viewer_3d import create_area_3d_viewer
     except Exception as exc:
@@ -177,7 +177,7 @@ def _make_area_3d(parent, model, resources=None):
             parent, '3D', '3D view is unavailable in this build: {}'.format(exc),
             order=10,
         )
-    return ViewerPage('3D', create_area_3d_viewer(parent, model, resources), order=10)
+    return ViewerPage('3D', create_area_3d_viewer(parent, model, resources, **kwargs), order=10)
 
 
 def _make_area(parent, model, resources=None, are_gff=None, git_gff=None,
@@ -230,8 +230,15 @@ def _area_factory(parent, entry, parsed, resolver=None, resources=None, workspac
     are_key = entry_key if ext == 'ARE' else None
     git_key = entry_key if ext == 'GIT' else None
     if workspace is None:
+        area_3d_page = _make_area_3d(parent, model, resources)
         area_page = _make_area(parent, model, resources)
     else:
+        area_3d_page = _make_area_3d(
+            parent, model, resources,
+            are_gff=are, git_gff=git,
+            are_key=are_key, git_key=git_key,
+            workspace=workspace, resolver=resolver,
+        )
         area_page = _make_area(
             parent, model, resources,
             are_gff=are, git_gff=git,
@@ -239,7 +246,7 @@ def _area_factory(parent, entry, parsed, resolver=None, resources=None, workspac
             workspace=workspace, resolver=resolver,
         )
     return [
-        _make_area_3d(parent, model, resources),
+        area_3d_page,
         area_page,
     ] + _call_property_factory(parent, entry, parsed, resolver, workspace=workspace)
 
