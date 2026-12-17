@@ -1,6 +1,13 @@
 """wx-free editing core for neveredit."""
 
-from .codecs import GFFCodec, ResourceCodec, codec_for_extension
+from .codecs import (
+    GFFCodec,
+    ResourceCodec,
+    TEXT_EDITABLE_EXTENSIONS,
+    TextCodec,
+    TextDocument,
+    codec_for_extension,
+)
 from .commands import (
     AddFieldCommand,
     Command,
@@ -12,6 +19,7 @@ from .commands import (
     RenameFieldCommand,
     SetFieldValueCommand,
     SetStructTypeCommand,
+    SetTextCommand,
 )
 from .document import ResourceDocument
 from .gff_path import FieldStep, GFFPath, ListItemStep, resolve_node
@@ -55,6 +63,10 @@ __all__ = [
     'ResourceDocument',
     'SetFieldValueCommand',
     'SetStructTypeCommand',
+    'SetTextCommand',
+    'TEXT_EDITABLE_EXTENSIONS',
+    'TextCodec',
+    'TextDocument',
     'WorkspaceEvent',
     'codec_for_extension',
     'default_gff_value',

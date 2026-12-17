@@ -12,6 +12,7 @@ from typing import Any, Callable, Optional
 
 from PIL import Image
 
+from neveredit.edit import TextDocument
 from neveredit.file.GFFFile import GFFFile
 from neveredit.file.TwoDAFile import TwoDAFile
 
@@ -45,12 +46,16 @@ def _make_gff(parent, parsed, resolver=None, entry=None, workspace=None):
     )
 
 
-def _make_property(parent, entry, parsed, resolver=None):
+def _make_property(parent, entry, parsed, resolver=None, workspace=None):
     from .properties import build_property_rows
     from .viewers import PropertyViewer
     rows = build_property_rows(entry, parsed, resolver)
     return ViewerPage(
-        'Properties', PropertyViewer(parent, rows),
+        'Properties',
+        PropertyViewer(
+            parent, rows, gff=parsed, resolver=resolver,
+            entry=entry, workspace=workspace,
+        ),
         role='properties', order=30,
     )
 
@@ -71,9 +76,9 @@ def _make_strings(parent, parsed):
     return ViewerPage('Strings', TextViewer(parent, text))
 
 
-def _make_text(parent, parsed):
+def _make_text(parent, parsed, entry=None, workspace=None):
     from .viewers import TextViewer
-    return ViewerPage('Text', TextViewer(parent, parsed))
+    return ViewerPage('Text', TextViewer(parent, parsed, entry=entry, workspace=workspace))
 
 
 def _make_hex(parent, parsed):
@@ -108,9 +113,9 @@ def _strings_factory(parent, entry, parsed):
     return None
 
 
-def _text_factory(parent, entry, parsed):
-    if isinstance(parsed, str):
-        return _make_text(parent, parsed)
+def _text_factory(parent, entry, parsed, workspace=None):
+    if isinstance(parsed, (str, TextDocument)):
+        return _make_text(parent, parsed, entry=entry, workspace=workspace)
     return None
 
 
@@ -123,17 +128,24 @@ def _property_factory(parent, entry, parsed, resolver=None, workspace=None):
     if not isinstance(parsed, GFFFile):
         return None
     return [
-        _make_property(parent, entry, parsed, resolver),
+        _make_property(parent, entry, parsed, resolver, workspace=workspace),
         _make_gff(parent, parsed, resolver, entry=entry, workspace=workspace),
     ]
 
 
-def _make_conversation(parent, entry, parsed, resolver=None):
+def _make_conversation(parent, entry, parsed, resolver=None, workspace=None):
     from .conversation_model import build_conversation_model
     from .viewers import ConversationViewer
     name = getattr(entry, 'resref', '') or getattr(entry, 'name', '')
     model = build_conversation_model(parsed, resolver, name)
-    return ViewerPage('Conversation', ConversationViewer(parent, model), order=10)
+    return ViewerPage(
+        'Conversation',
+        ConversationViewer(
+            parent, model, gff=parsed, resolver=resolver,
+            entry=entry, workspace=workspace,
+        ),
+        order=10,
+    )
 
 
 def _call_property_factory(parent, entry, parsed, resolver=None, workspace=None):
@@ -147,7 +159,7 @@ def _conversation_factory(parent, entry, parsed, resolver=None, workspace=None):
     if not isinstance(parsed, GFFFile):
         return None
     return [
-        _make_conversation(parent, entry, parsed, resolver),
+        _make_conversation(parent, entry, parsed, resolver, workspace=workspace),
     ] + _call_property_factory(parent, entry, parsed, resolver, workspace=workspace)
 
 
@@ -247,8 +259,8 @@ def _fallback_page(parent, entry, parsed, resolver=None, workspace=None):
         return _make_image(parent, parsed)
     if isinstance(parsed, list) and getattr(entry, 'ext', '').upper() == 'TLK':
         return _make_strings(parent, parsed)
-    if isinstance(parsed, str):
-        return _make_text(parent, parsed)
+    if isinstance(parsed, (str, TextDocument)):
+        return _make_text(parent, parsed, entry=entry, workspace=workspace)
     return _make_hex(parent, parsed)
 
 
@@ -306,8 +318,18 @@ class ViewerRegistry:
         self.register('grid', '2DA', _grid_factory)
         self.register('image', 'Image', _image_factory)
         self.register('strings', 'Strings', _strings_factory)
-        self.register('text', 'Text', _text_factory)
-        self.register('script', 'Text', _text_factory)
+        self.register(
+            'text', 'Text',
+            lambda parent, entry, parsed: _text_factory(
+                parent, entry, parsed, workspace=_ws(),
+            ),
+        )
+        self.register(
+            'script', 'Text',
+            lambda parent, entry, parsed: _text_factory(
+                parent, entry, parsed, workspace=_ws(),
+            ),
+        )
         self.register('hex', 'Hex', _hex_factory)
 
         # GFF-backed semantic kinds get a property page plus the raw tree.

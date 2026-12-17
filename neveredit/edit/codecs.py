@@ -44,13 +44,46 @@ class GFFCodec(ResourceCodec):
         return model.clone()
 
 
+class TextDocument:
+    """Mutable wrapper for plain-text and script resources."""
+
+    def __init__(self, text=''):
+        self.text = str(text)
+
+    def __str__(self):
+        return self.text
+
+
+class TextCodec(ResourceCodec):
+    """Codec for plain-text and NWScript resources."""
+
+    name = 'text'
+
+    def decode(self, raw_bytes):
+        return TextDocument(bytes(raw_bytes).decode('latin1', errors='replace'))
+
+    def encode(self, model):
+        text = model.text if isinstance(model, TextDocument) else str(model)
+        return text.encode('latin1', errors='replace')
+
+    def clone(self, model):
+        text = model.text if isinstance(model, TextDocument) else str(model)
+        return TextDocument(text)
+
+
 _GFF_CODEC = GFFCodec()
+_TEXT_CODEC = TextCodec()
+
+TEXT_EDITABLE_EXTENSIONS = frozenset({'NSS', 'TXT', 'INI', 'TXI', 'SET', 'DFT', 'NDB'})
 
 
 def codec_for_extension(ext):
     """Return a :class:`ResourceCodec` for *ext*, or ``None`` if not editable yet."""
     if not ext:
         return None
-    if str(ext).upper() in ResourceManager.GFFFILETYPES:
+    upper = str(ext).upper()
+    if upper in ResourceManager.GFFFILETYPES:
         return _GFF_CODEC
+    if upper in TEXT_EDITABLE_EXTENSIONS:
+        return _TEXT_CODEC
     return None

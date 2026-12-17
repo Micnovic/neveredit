@@ -377,3 +377,19 @@ class MoveListItemCommand(Command):
         list_node = resolve_node(self._gff, self._list_path)
         item = list_node.value.pop(self._new_index)
         list_node.value.insert(self._old_index, item)
+
+
+class SetTextCommand(Command):
+    """Replace the text content of a :class:`TextDocument`."""
+
+    def __init__(self, doc_model, new_text):
+        self._model = doc_model
+        self._old_text = doc_model.text
+        self._new_text = str(new_text)
+        self.label = 'Edit text'
+
+    def execute(self):
+        self._model.text = self._new_text
+
+    def undo(self):
+        self._model.text = self._old_text

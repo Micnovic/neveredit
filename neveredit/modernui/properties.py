@@ -9,6 +9,7 @@ depend on the legacy global ResourceManager.
 from dataclasses import dataclass
 from typing import Any, List, Optional
 
+from neveredit.edit.gff_path import FieldStep, GFFPath
 from neveredit.file.GFFFile import FIELDTYPES, GFFFile, GFFStruct
 
 from .strrefs import StrRefResolver
@@ -24,6 +25,12 @@ class PropertyRow:
     display: str
     spec: str
     type_name: str
+    path: Optional[GFFPath] = None
+
+
+def _path_for_label(label):
+    parts = [p for p in str(label).split('.') if p]
+    return GFFPath(tuple(FieldStep(part) for part in parts))
 
 
 def _combine(*prop_lists):
@@ -207,6 +214,7 @@ def build_property_rows(entry, gff, resolver: Optional[StrRefResolver] = None):
                 display=format_property_value(value, resolver),
                 spec=str(prop_list[name]),
                 type_name=_type_name(root, name),
+                path=_path_for_label(name),
             ))
 
     for name in sorted(root.getEntryNames()):
@@ -220,6 +228,7 @@ def build_property_rows(entry, gff, resolver: Optional[StrRefResolver] = None):
             display=format_property_value(value, resolver),
             spec='',
             type_name=_type_name(root, name),
+            path=_path_for_label(name),
         ))
 
     return rows

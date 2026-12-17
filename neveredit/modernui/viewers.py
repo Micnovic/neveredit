@@ -15,6 +15,8 @@ from .area_scene_model import (
     tile_colour as scene_tile_colour,
 )
 from .gff_editor import GFFEditorPanel
+from .property_editor import PropertyEditorPanel
+from .text_editor import TextEditorPanel
 from .gff_tree import populate_gff_tree
 from .strrefs import StrRefResolver
 from .tile_textures import TileTextureCache
@@ -69,18 +71,11 @@ class InfoPanel(wx.Panel):
         self.SetSizer(outer)
 
 
-class TextViewer(wx.Panel):
-    def __init__(self, parent, text):
-        super().__init__(parent)
-        self.editor = wx.stc.StyledTextCtrl(self, -1)
-        self.editor.StyleSetFont(wx.stc.STC_STYLE_DEFAULT, _mono_font())
-        self.editor.SetLexer(wx.stc.STC_LEX_CONTAINER)
-        self.editor.SetWrapMode(wx.stc.STC_WRAP_WORD)
-        self.editor.SetText(text)
-        self.editor.SetReadOnly(True)
-        sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(self.editor, 1, wx.EXPAND)
-        self.SetSizer(sizer)
+class TextViewer(TextEditorPanel):
+    """Editable text / NWScript editor (read-only when no editable workspace is attached)."""
+
+    def __init__(self, parent, text, entry=None, workspace=None):
+        super().__init__(parent, text, entry=entry, workspace=workspace)
 
 
 class HexViewer(wx.Panel):
@@ -150,9 +145,13 @@ class ConversationViewer(wx.Panel):
     MIN_DETAIL_HEIGHT = 72
     MAX_DETAIL_HEIGHT = 260
 
-    def __init__(self, parent, model):
+    def __init__(self, parent, model, gff=None, resolver=None, entry=None, workspace=None):
         super().__init__(parent)
         self.model = model
+        self.gff = gff
+        self.resolver = resolver
+        self.entry = entry
+        self.workspace = workspace
         self.tree = wx.dataview.TreeListCtrl(self, -1)
         self.tree.AppendColumn('Node', width=170)
         self.tree.AppendColumn('Text', width=420)
@@ -160,14 +159,7 @@ class ConversationViewer(wx.Panel):
         self.tree.AppendColumn('Script', width=140)
         self.tree.AppendColumn('Comment', width=180)
 
-        root = self.tree.AppendItem(
-            self.tree.GetRootItem(), model.name or 'Conversation',
-        )
-        self.tree.SetItemData(root, None)
-        self.tree.SetItemText(root, 1, model.summary)
-        for node in model.roots:
-            self._add_node(root, node)
-        self.tree.Expand(root)
+        self._populate_tree(model)
 
         self.detail = wx.TextCtrl(
             self, -1,
@@ -190,6 +182,43 @@ class ConversationViewer(wx.Panel):
         self.tree.Bind(
             wx.dataview.EVT_TREELIST_ITEM_ACTIVATED, self.on_select,
         )
+
+        if self.workspace is not None:
+            self.workspace.subscribe(self._on_workspace_event)
+            self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
+
+    def _populate_tree(self, model):
+        self.tree.DeleteAllItems()
+        root = self.tree.AppendItem(
+            self.tree.GetRootItem(), model.name or 'Conversation',
+        )
+        self.tree.SetItemData(root, None)
+        self.tree.SetItemText(root, 1, model.summary)
+        for node in model.roots:
+            self._add_node(root, node)
+        self.tree.Expand(root)
+
+    def _on_destroy(self, event):
+        if event.GetEventObject() is self and self.workspace is not None:
+            self.workspace.unsubscribe(self._on_workspace_event)
+        event.Skip()
+
+    def _on_workspace_event(self, event):
+        if self.entry is None or event.key != self.entry.key:
+            return
+        if event.kind not in ('document_changed', 'reverted'):
+            return
+        if event.kind == 'reverted':
+            doc = self.workspace.get_document(self.entry.key)
+            if doc is not None:
+                self.gff = doc.model
+        if self.gff is None:
+            return
+        from .conversation_model import build_conversation_model
+        name = getattr(self.entry, 'resref', '') or getattr(self.entry, 'name', '')
+        self.model = build_conversation_model(self.gff, self.resolver, name)
+        self._populate_tree(self.model)
+        self._hide_detail()
 
     def _add_node(self, parent, node):
         item = self.tree.AppendItem(parent, node.label)
@@ -255,32 +284,13 @@ class ConversationViewer(wx.Panel):
             self.Layout()
 
 
-class PropertyViewer(wx.Panel):
-    """Read-only, domain-specific view of a resource's GFF fields."""
+class PropertyViewer(PropertyEditorPanel):
+    """Editable semantic property grid (read-only when no editable workspace is attached)."""
 
-    def __init__(self, parent, rows):
-        super().__init__(parent)
-        self.rows = list(rows)
-        self.grid = wx.propgrid.PropertyGrid(self, -1)
-        self.categories = {}
-
-        for row in self.rows:
-            category = self.categories.get(row.section)
-            if category is None:
-                category = wx.propgrid.PropertyCategory(row.section)
-                self.grid.Append(category)
-                self.categories[row.section] = category
-            prop = wx.propgrid.StringProperty(row.name, value=row.display)
-            self.grid.AppendIn(category, prop)
-            self.grid.SetPropertyReadOnly(prop)
-
-        sizer = wx.BoxSizer(wx.VERTICAL)
-        if self.rows:
-            sizer.Add(self.grid, 1, wx.EXPAND)
-        else:
-            message = wx.StaticText(self, -1, 'No semantic properties available.')
-            sizer.Add(message, 0, wx.ALL, 12)
-        self.SetSizer(sizer)
+    def __init__(self, parent, rows, gff=None, resolver=None, entry=None, workspace=None):
+        super().__init__(
+            parent, rows, gff=gff, resolver=resolver, entry=entry, workspace=workspace,
+        )
 
 
 class ImageViewer(wx.ScrolledWindow):
