@@ -7,6 +7,9 @@ from .area_commands import (
     RotateAreaObjectCommand,
 )
 from .codecs import (
+    BINARY_EDITABLE_EXTENSIONS,
+    BinaryCodec,
+    BinaryDocument,
     GFFCodec,
     ResourceCodec,
     TEXT_EDITABLE_EXTENSIONS,
@@ -26,6 +29,7 @@ from .commands import (
     InsertTwoDARowCommand,
     MoveListItemCommand,
     RenameFieldCommand,
+    ReplaceBytesCommand,
     SetFieldValueCommand,
     SetStructTypeCommand,
     SetTextCommand,
@@ -53,6 +57,9 @@ from .workspace import EditWorkspace, WorkspaceEvent
 
 __all__ = [
     'AddFieldCommand',
+    'BINARY_EDITABLE_EXTENSIONS',
+    'BinaryCodec',
+    'BinaryDocument',
     'Command',
     'CommandStack',
     'DEFAULT_ENCODING',
@@ -74,6 +81,7 @@ __all__ = [
     'MoveAreaObjectCommand',
     'MoveListItemCommand',
     'RenameFieldCommand',
+    'ReplaceBytesCommand',
     'ResourceCodec',
     'ResourceDocument',
     'RotateAreaObjectCommand',

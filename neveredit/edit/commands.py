@@ -478,3 +478,19 @@ class DeleteTwoDARowCommand(Command):
 
     def undo(self):
         self._twoda.rows.insert(self._row_index, list(self._old_row))
+
+
+class ReplaceBytesCommand(Command):
+    """Replace the raw bytes of a :class:`BinaryDocument`."""
+
+    def __init__(self, doc_model, new_bytes):
+        self._model = doc_model
+        self._old_bytes = bytes(doc_model.data)
+        self._new_bytes = bytes(new_bytes)
+        self.label = 'Replace resource bytes'
+
+    def execute(self):
+        self._model.data = self._new_bytes
+
+    def undo(self):
+        self._model.data = self._old_bytes

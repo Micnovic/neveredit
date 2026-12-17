@@ -136,11 +136,37 @@ class TwoDACodec(ResourceCodec):
         return self.decode(self.encode(model))
 
 
+class BinaryDocument:
+    """Mutable wrapper for binary/media resources (images, audio)."""
+
+    def __init__(self, data=b''):
+        self.data = bytes(data)
+
+
+class BinaryCodec(ResourceCodec):
+    """Pass-through codec for replaceable binary/media resources."""
+
+    name = 'binary'
+
+    def decode(self, raw_bytes):
+        return BinaryDocument(raw_bytes)
+
+    def encode(self, model):
+        return bytes(model.data if isinstance(model, BinaryDocument) else model)
+
+    def clone(self, model):
+        return BinaryDocument(self.encode(model))
+
+
 _GFF_CODEC = GFFCodec()
 _TEXT_CODEC = TextCodec()
 _TWODA_CODEC = TwoDACodec()
+_BINARY_CODEC = BinaryCodec()
 
 TEXT_EDITABLE_EXTENSIONS = frozenset({'NSS', 'TXT', 'INI', 'TXI', 'SET', 'DFT', 'NDB'})
+BINARY_EDITABLE_EXTENSIONS = frozenset({
+    'TGA', 'BMP', 'DDS', 'PNG', 'JPG', 'JPEG', 'WAV', 'BMU', 'MP3', 'SSF',
+})
 
 
 def codec_for_extension(ext):
@@ -154,4 +180,6 @@ def codec_for_extension(ext):
         return _TEXT_CODEC
     if upper == '2DA':
         return _TWODA_CODEC
+    if upper in BINARY_EDITABLE_EXTENSIONS:
+        return _BINARY_CODEC
     return None

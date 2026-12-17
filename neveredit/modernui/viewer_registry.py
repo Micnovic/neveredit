@@ -12,7 +12,7 @@ from typing import Any, Callable, Optional
 
 from PIL import Image
 
-from neveredit.edit import TextDocument
+from neveredit.edit import BinaryDocument, TextDocument
 from neveredit.file.GFFFile import GFFFile
 from neveredit.file.TwoDAFile import TwoDAFile
 
@@ -65,9 +65,20 @@ def _make_grid(parent, parsed, entry=None, workspace=None):
     return ViewerPage('2DA', GridViewer(parent, parsed, entry=entry, workspace=workspace))
 
 
-def _make_image(parent, parsed):
-    from .viewers import ImageViewer
-    return ViewerPage('Image', ImageViewer(parent, parsed))
+def _make_image(parent, parsed, entry=None, workspace=None):
+    from .media_viewers import ReplaceableImageViewer
+    return ViewerPage(
+        'Image',
+        ReplaceableImageViewer(parent, parsed, entry=entry, workspace=workspace),
+    )
+
+
+def _make_audio(parent, parsed, entry=None, workspace=None):
+    from .media_viewers import AudioViewer
+    return ViewerPage(
+        'Audio',
+        AudioViewer(parent, parsed, entry=entry, workspace=workspace),
+    )
 
 
 def _make_strings(parent, parsed):
@@ -101,9 +112,15 @@ def _grid_factory(parent, entry, parsed, workspace=None):
     return None
 
 
-def _image_factory(parent, entry, parsed):
-    if isinstance(parsed, Image.Image):
-        return _make_image(parent, parsed)
+def _image_factory(parent, entry, parsed, workspace=None):
+    if isinstance(parsed, (Image.Image, BinaryDocument)):
+        return _make_image(parent, parsed, entry=entry, workspace=workspace)
+    return None
+
+
+def _audio_factory(parent, entry, parsed, workspace=None):
+    if isinstance(parsed, (bytes, bytearray, BinaryDocument)):
+        return _make_audio(parent, parsed, entry=entry, workspace=workspace)
     return None
 
 
@@ -285,7 +302,9 @@ def _fallback_page(parent, entry, parsed, resolver=None, workspace=None):
     if isinstance(parsed, TwoDAFile):
         return _make_grid(parent, parsed, entry=entry, workspace=workspace)
     if isinstance(parsed, Image.Image):
-        return _make_image(parent, parsed)
+        return _make_image(parent, parsed, entry=entry, workspace=workspace)
+    if isinstance(parsed, BinaryDocument):
+        return _make_hex(parent, parsed.data)
     if isinstance(parsed, list) and getattr(entry, 'ext', '').upper() == 'TLK':
         return _make_strings(parent, parsed)
     if isinstance(parsed, (str, TextDocument)):
@@ -350,7 +369,24 @@ class ViewerRegistry:
                 parent, entry, parsed, workspace=_ws(),
             ),
         )
-        self.register('image', 'Image', _image_factory)
+        self.register(
+            'image', 'Image',
+            lambda parent, entry, parsed: _image_factory(
+                parent, entry, parsed, workspace=_ws(),
+            ),
+        )
+        self.register(
+            'audio', 'Audio',
+            lambda parent, entry, parsed: _audio_factory(
+                parent, entry, parsed, workspace=_ws(),
+            ),
+        )
+        self.register(
+            'soundset', 'Audio',
+            lambda parent, entry, parsed: _audio_factory(
+                parent, entry, parsed, workspace=_ws(),
+            ),
+        )
         self.register('strings', 'Strings', _strings_factory)
         self.register(
             'text', 'Text',
