@@ -1,0 +1,416 @@
+"""Editable DLG conversation tree + node editor backed by EditWorkspace."""
+
+import wx
+import wx.dataview
+from wx.lib.wordwrap import wordwrap
+
+from neveredit.edit import (
+    AddFieldCommand,
+    Command,
+    DeleteListItemCommand,
+    FieldStep,
+    GFFPath,
+    SetFieldValueCommand,
+    normalize_loc_string,
+    resolve_node,
+)
+from neveredit.file.GFFFile import GFFStruct
+
+from .conversation_model import build_conversation_model
+
+
+class _AddDialogNodeCommand(Command):
+    """Atomically append a new NPC/PC node and link it into the DLG tree."""
+
+    structural = True
+
+    def __init__(self, gff, parent_struct_path, child_role, initial_text=''):
+        self._gff = gff
+        self._parent_struct_path = parent_struct_path
+        self._child_role = child_role  # 'NPC' or 'PC'
+        self._target_list_name = 'EntryList' if child_role == 'NPC' else 'ReplyList'
+        if parent_struct_path is None:
+            self._link_list_path = GFFPath((FieldStep('StartingList'),))
+        else:
+            link_field = 'RepliesList' if child_role == 'PC' else 'EntriesList'
+            self._link_list_path = parent_struct_path.child_field(link_field)
+        self._initial_text = str(initial_text)
+        self._created_target_list = False
+        self._created_link_list = False
+        self._new_index = None
+        self._new_link_index = None
+        self.affected_path = self._link_list_path
+        self.label = 'Add {} dialogue node'.format(child_role)
+
+    def _ensure_list(self, list_path):
+        parent_node = resolve_node(self._gff, list_path.parent)
+        field_name = list_path.steps[-1].label
+        if field_name not in parent_node.value.entries:
+            parent_node.value.add(field_name, [], 'List')
+            return parent_node.value.entries[field_name][0], True
+        return parent_node.value.entries[field_name][0], False
+
+    def execute(self):
+        target_list_path = GFFPath((FieldStep(self._target_list_name),))
+        target_list, self._created_target_list = self._ensure_list(target_list_path)
+        link_list, self._created_link_list = self._ensure_list(self._link_list_path)
+
+        self._new_index = len(target_list)
+        node_struct = GFFStruct(self._new_index)
+        node_struct.add('Text', (-1, [(0, self._initial_text)]), 'CExoLocString')
+        node_struct.add('Script', '', 'ResRef')
+        node_struct.add('Comment', '', 'CExoString')
+        if self._child_role == 'NPC':
+            node_struct.add('Speaker', '', 'CExoString')
+            node_struct.add('RepliesList', [], 'List')
+        else:
+            node_struct.add('EntriesList', [], 'List')
+        target_list.append(node_struct)
+
+        self._new_link_index = len(link_list)
+        link_struct = GFFStruct(self._new_link_index)
+        link_struct.add('Index', self._new_index, 'DWORD')
+        link_struct.add('Active', '', 'ResRef')
+        if self._parent_struct_path is not None:
+            link_struct.add('IsChild', 0, 'BYTE')
+        link_list.append(link_struct)
+
+    def undo(self):
+        link_node = resolve_node(self._gff, self._link_list_path)
+        link_node.value.pop(self._new_link_index)
+        if self._created_link_list:
+            parent_node = resolve_node(self._gff, self._link_list_path.parent)
+            del parent_node.value.entries[self._link_list_path.steps[-1].label]
+
+        target_list_path = GFFPath((FieldStep(self._target_list_name),))
+        target_node = resolve_node(self._gff, target_list_path)
+        target_node.value.pop(self._new_index)
+        if self._created_target_list:
+            root = self._gff.getRoot()
+            del root.entries[self._target_list_name]
+
+
+class ConversationEditorPanel(wx.Panel):
+    """DLG conversation tree with node editing, add/delete, and EditWorkspace sync."""
+
+    MIN_DETAIL_HEIGHT = 72
+    MAX_DETAIL_HEIGHT = 260
+
+    def __init__(self, parent, model, gff=None, resolver=None, entry=None, workspace=None):
+        super().__init__(parent)
+        self.model = model
+        self.gff = gff
+        self.resolver = resolver
+        self.entry = entry
+        self.workspace = workspace
+        self.editable = bool(
+            workspace is not None
+            and entry is not None
+            and gff is not None
+            and workspace.is_editable(entry)
+            and workspace.get_document(entry.key) is not None
+        )
+        self._selected_node = None
+
+        self.tree = wx.dataview.TreeListCtrl(self, -1)
+        self.tree.AppendColumn('Node', width=170)
+        self.tree.AppendColumn('Text', width=420)
+        self.tree.AppendColumn('Speaker', width=140)
+        self.tree.AppendColumn('Script', width=140)
+        self.tree.AppendColumn('Comment', width=180)
+        self._populate_tree(model)
+
+        outer = wx.BoxSizer(wx.VERTICAL)
+        if self.editable:
+            bar = wx.BoxSizer(wx.HORIZONTAL)
+            self.add_btn = wx.Button(self, -1, 'Add Node', style=wx.BU_EXACTFIT)
+            self.del_btn = wx.Button(self, -1, 'Delete Link', style=wx.BU_EXACTFIT)
+            self.add_btn.Bind(wx.EVT_BUTTON, self._on_add_node)
+            self.del_btn.Bind(wx.EVT_BUTTON, self._on_delete_node)
+            bar.Add(self.add_btn, 0, wx.RIGHT, 4)
+            bar.Add(self.del_btn, 0)
+            bar.AddStretchSpacer(1)
+            outer.Add(bar, 0, wx.EXPAND | wx.ALL, 4)
+
+        outer.Add(self.tree, 1, wx.EXPAND)
+
+        if self.editable:
+            self.editor_panel = self._build_editor_panel()
+            self.editor_panel.Hide()
+            self._detail_sizer_item = outer.Add(
+                self.editor_panel, 0, wx.EXPAND | wx.ALL, 6,
+            )
+            self.detail = None
+        else:
+            self.detail = wx.TextCtrl(
+                self, -1,
+                style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_WORDWRAP,
+            )
+            self.detail.SetMinSize((-1, self.MIN_DETAIL_HEIGHT))
+            self.detail.SetBackgroundColour(self.GetBackgroundColour())
+            self.detail.Hide()
+            self._detail_sizer_item = outer.Add(
+                self.detail, 0, wx.EXPAND | wx.TOP, 4,
+            )
+            self.editor_panel = None
+
+        self.SetSizer(outer)
+
+        self.tree.Bind(wx.dataview.EVT_TREELIST_SELECTION_CHANGED, self.on_select)
+        self.tree.Bind(wx.dataview.EVT_TREELIST_ITEM_ACTIVATED, self.on_select)
+
+        if self.workspace is not None:
+            self.workspace.subscribe(self._on_workspace_event)
+            self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
+
+    def _build_editor_panel(self):
+        panel = wx.Panel(self)
+        grid = wx.FlexGridSizer(cols=2, vgap=6, hgap=8)
+        grid.AddGrowableCol(1, 1)
+
+        grid.Add(wx.StaticText(panel, -1, 'Text:'), 0, wx.ALIGN_TOP)
+        self.text_ctrl = wx.TextCtrl(panel, -1, '', style=wx.TE_MULTILINE, size=(-1, 70))
+        grid.Add(self.text_ctrl, 1, wx.EXPAND)
+
+        self.speaker_label = wx.StaticText(panel, -1, 'Speaker:')
+        self.speaker_ctrl = wx.TextCtrl(panel, -1, '')
+        grid.Add(self.speaker_label, 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(self.speaker_ctrl, 1, wx.EXPAND)
+
+        grid.Add(wx.StaticText(panel, -1, 'Action Script:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.script_ctrl = wx.TextCtrl(panel, -1, '')
+        grid.Add(self.script_ctrl, 1, wx.EXPAND)
+
+        grid.Add(wx.StaticText(panel, -1, 'Condition Script:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.active_ctrl = wx.TextCtrl(panel, -1, '')
+        grid.Add(self.active_ctrl, 1, wx.EXPAND)
+
+        grid.Add(wx.StaticText(panel, -1, 'Comment:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.comment_ctrl = wx.TextCtrl(panel, -1, '')
+        grid.Add(self.comment_ctrl, 1, wx.EXPAND)
+
+        btn_row = wx.BoxSizer(wx.HORIZONTAL)
+        self.error_label = wx.StaticText(panel, -1, '')
+        self.error_label.SetForegroundColour(wx.Colour(190, 30, 30))
+        apply_btn = wx.Button(panel, -1, 'Apply')
+        apply_btn.Bind(wx.EVT_BUTTON, self._on_apply)
+        btn_row.Add(self.error_label, 1, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 8)
+        btn_row.Add(apply_btn, 0)
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(grid, 1, wx.EXPAND | wx.BOTTOM, 6)
+        sizer.Add(btn_row, 0, wx.EXPAND)
+        panel.SetSizer(sizer)
+        return panel
+
+    def _populate_tree(self, model):
+        self.tree.DeleteAllItems()
+        root = self.tree.AppendItem(
+            self.tree.GetRootItem(), model.name or 'Conversation',
+        )
+        self.tree.SetItemData(root, None)
+        self.tree.SetItemText(root, 1, model.summary)
+        for node in model.roots:
+            self._add_node(root, node)
+        self.tree.Expand(root)
+
+    def _add_node(self, parent, node):
+        item = self.tree.AppendItem(parent, node.label)
+        self.tree.SetItemData(item, node)
+        self.tree.SetItemText(item, 1, node.text)
+        self.tree.SetItemText(item, 2, node.speaker)
+        self.tree.SetItemText(item, 3, node.script)
+        self.tree.SetItemText(item, 4, node.comment)
+        for child in node.children:
+            self._add_node(item, child)
+        self.tree.Expand(item)
+
+    def on_select(self, event):
+        item = event.GetItem()
+        node = None
+        if item is not None and item.IsOk():
+            node = self.tree.GetItemData(item)
+        self._selected_node = node if hasattr(node, 'text') else None
+
+        if self._selected_node is None:
+            self._hide_detail()
+            event.Skip()
+            return
+
+        if self.editable:
+            self._load_node_into_editor(self._selected_node)
+        else:
+            self._load_node_into_readonly(self._selected_node)
+        event.Skip()
+
+    def _load_node_into_editor(self, node):
+        is_real = node.struct_path is not None and node.role in ('NPC', 'PC')
+        is_npc = is_real and node.role == 'NPC'
+
+        self.text_ctrl.Enable(is_real)
+        self.text_ctrl.SetValue(node.text if is_real else '')
+        self.speaker_label.Show(is_npc)
+        self.speaker_ctrl.Show(is_npc)
+        self.speaker_ctrl.SetValue(node.speaker if is_npc else '')
+        self.script_ctrl.Enable(is_real)
+        self.script_ctrl.SetValue(node.script if is_real else '')
+        self.active_ctrl.Enable(node.link_path is not None)
+        self.active_ctrl.SetValue(node.active_script or '')
+        self.comment_ctrl.SetValue(node.comment or '')
+        self.error_label.SetLabel('')
+
+        if not self.editor_panel.IsShown():
+            self.editor_panel.Show()
+            self._detail_sizer_item.Show(True)
+        self.editor_panel.Layout()
+        self.Layout()
+
+    def _load_node_into_readonly(self, node):
+        lines = [node.label, '', node.text or '(no text)']
+        metadata = []
+        if node.speaker:
+            metadata.append('Speaker: {}'.format(node.speaker))
+        if node.script:
+            metadata.append('Script: {}'.format(node.script))
+        if node.comment:
+            metadata.append('Comment: {}'.format(node.comment))
+        if metadata:
+            lines.append('')
+            lines.extend(metadata)
+        text = '\n'.join(lines)
+
+        self.detail.SetValue(text)
+        self.detail.SetInsertionPoint(0)
+        self._set_detail_height(text)
+        if not self.detail.IsShown():
+            self.detail.Show()
+            self._detail_sizer_item.Show(True)
+        self.Layout()
+
+    def _set_detail_height(self, text):
+        width = self.detail.GetClientSize().GetWidth()
+        if width <= 0:
+            width = max(self.GetClientSize().GetWidth() - 20, 300)
+        dc = wx.ClientDC(self.detail)
+        dc.SetFont(self.detail.GetFont())
+        wrapped = wordwrap(text, max(width - 12, 120), dc)
+        height = dc.GetMultiLineTextExtent(wrapped).GetHeight() + 20
+        height = min(max(height, self.MIN_DETAIL_HEIGHT), self.MAX_DETAIL_HEIGHT)
+        self.detail.SetMinSize((-1, height))
+
+    def _hide_detail(self):
+        pane = self.editor_panel if self.editable else self.detail
+        if pane is not None and pane.IsShown():
+            pane.Hide()
+            self._detail_sizer_item.Show(False)
+            self.Layout()
+
+    def _set_or_add_field(self, struct_path, field_name, type_name, new_value):
+        struct_node = resolve_node(self.gff, struct_path)
+        if field_name in struct_node.value.entries:
+            field_path = struct_path.child_field(field_name)
+            cur = resolve_node(self.gff, field_path).value
+            if cur == new_value:
+                return
+            cmd = SetFieldValueCommand(self.gff, field_path, new_value)
+        else:
+            cmd = AddFieldCommand(self.gff, struct_path, field_name, type_name, new_value)
+        self.workspace.execute_command(self.entry.key, cmd, source=self)
+
+    def apply_node_edits(self, node, text=None, speaker=None, script=None,
+                         active_script=None, comment=None):
+        """Apply edited fields to *node* via EditWorkspace commands."""
+        if not self.editable or node is None:
+            return False
+        is_real = node.struct_path is not None and node.role in ('NPC', 'PC')
+        if is_real:
+            if text is not None:
+                struct_node = resolve_node(self.gff, node.struct_path)
+                if 'Text' in struct_node.value.entries:
+                    strref, pairs = normalize_loc_string(struct_node.value.entries['Text'][0])
+                    mapping = dict(pairs)
+                    mapping[0] = str(text)
+                    new_loc = normalize_loc_string((strref, sorted(mapping.items())))
+                else:
+                    new_loc = (-1, [(0, str(text))])
+                self._set_or_add_field(node.struct_path, 'Text', 'CExoLocString', new_loc)
+            if speaker is not None and node.role == 'NPC':
+                self._set_or_add_field(node.struct_path, 'Speaker', 'CExoString', str(speaker))
+            if script is not None:
+                self._set_or_add_field(node.struct_path, 'Script', 'ResRef', str(script))
+            if comment is not None:
+                self._set_or_add_field(node.struct_path, 'Comment', 'CExoString', str(comment))
+        if node.link_path is not None:
+            if active_script is not None:
+                self._set_or_add_field(node.link_path, 'Active', 'ResRef', str(active_script))
+            if not is_real and comment is not None:
+                self._set_or_add_field(node.link_path, 'LinkComment', 'CExoString', str(comment))
+        return True
+
+    def add_child_node(self, parent_node=None, initial_text=''):
+        if not self.editable:
+            return False
+        if parent_node is None:
+            parent_path = None
+            child_role = 'NPC'
+        elif parent_node.struct_path is not None and parent_node.role in ('NPC', 'PC'):
+            parent_path = parent_node.struct_path
+            child_role = 'PC' if parent_node.role == 'NPC' else 'NPC'
+        else:
+            return False
+        cmd = _AddDialogNodeCommand(self.gff, parent_path, child_role, initial_text=initial_text)
+        self.workspace.execute_command(self.entry.key, cmd, source=self)
+        return True
+
+    def delete_node(self, node):
+        if not self.editable or node is None or node.link_path is None:
+            return False
+        cmd = DeleteListItemCommand(self.gff, node.link_path)
+        self.workspace.execute_command(self.entry.key, cmd, source=self)
+        return True
+
+    def _on_apply(self, _event):
+        if self._selected_node is None:
+            return
+        try:
+            self.apply_node_edits(
+                self._selected_node,
+                text=self.text_ctrl.GetValue(),
+                speaker=self.speaker_ctrl.GetValue() if self._selected_node.role == 'NPC' else None,
+                script=self.script_ctrl.GetValue().strip(),
+                active_script=self.active_ctrl.GetValue().strip(),
+                comment=self.comment_ctrl.GetValue(),
+            )
+            self.error_label.SetLabel('')
+        except Exception as exc:
+            self.error_label.SetLabel(str(exc))
+            self.editor_panel.Layout()
+
+    def _on_add_node(self, _event):
+        self.add_child_node(self._selected_node, initial_text='New line')
+
+    def _on_delete_node(self, _event):
+        if self._selected_node is not None:
+            self.delete_node(self._selected_node)
+
+    def _on_destroy(self, event):
+        if event.GetEventObject() is self and self.workspace is not None:
+            self.workspace.unsubscribe(self._on_workspace_event)
+        event.Skip()
+
+    def _on_workspace_event(self, event):
+        if self.entry is None or event.key != self.entry.key:
+            return
+        if event.kind not in ('document_changed', 'reverted'):
+            return
+        if event.kind == 'reverted':
+            doc = self.workspace.get_document(self.entry.key)
+            if doc is not None:
+                self.gff = doc.model
+        if self.gff is None:
+            return
+        name = getattr(self.entry, 'resref', '') or getattr(self.entry, 'name', '')
+        self.model = build_conversation_model(self.gff, self.resolver, name)
+        self._populate_tree(self.model)
+        self._selected_node = None
+        self._hide_detail()

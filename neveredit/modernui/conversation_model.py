@@ -9,6 +9,7 @@ inert. Cycles are represented as link nodes instead of recursing forever.
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
+from neveredit.edit.gff_path import FieldStep, GFFPath, ListItemStep
 from neveredit.file.CExoLocString import CExoLocString
 from neveredit.file.GFFFile import GFFFile, GFFStruct
 
@@ -28,6 +29,9 @@ class ConversationNode:
     comment: str = ''
     link_index: Optional[int] = None
     children: List['ConversationNode'] = field(default_factory=list)
+    struct_path: Optional[GFFPath] = None
+    link_path: Optional[GFFPath] = None
+    active_script: str = ''
 
     @property
     def label(self):
@@ -119,7 +123,8 @@ def _node_text(index, role, npc_entries, pc_entries, resolver=None):
     return _loc_text(struct, resolver) if struct is not None else ''
 
 
-def _build_node(index, role, npc_entries, pc_entries, resolver, path, depth=0):
+def _build_node(index, role, npc_entries, pc_entries, resolver, path, depth=0,
+                link_path=None, active_script=''):
     if index < 0 or depth > MAX_DEPTH:
         return None
 
@@ -128,13 +133,21 @@ def _build_node(index, role, npc_entries, pc_entries, resolver, path, depth=0):
         return ConversationNode(
             index=index, role='LINK', link_index=index,
             text='Cycle → {}'.format(index),
+            link_path=link_path,
+            active_script=active_script,
         )
 
     entries = npc_entries if role == 'NPC' else pc_entries
     struct = entries.get(index)
+    list_field = 'EntryList' if role == 'NPC' else 'ReplyList'
+    struct_path = GFFPath((FieldStep(list_field), ListItemStep(index)))
+
     if struct is None:
         return ConversationNode(
             index=index, role=role, text='<missing node {}>'.format(index),
+            struct_path=struct_path,
+            link_path=link_path,
+            active_script=active_script,
         )
 
     node = ConversationNode(
@@ -145,14 +158,19 @@ def _build_node(index, role, npc_entries, pc_entries, resolver, path, depth=0):
                  if role == 'NPC' else 'Player'),
         script=_plain_text(_field(struct, 'Script')),
         comment=_plain_text(_field(struct, 'Comment')),
+        struct_path=struct_path,
+        link_path=link_path,
+        active_script=active_script,
     )
 
     next_path = path | {key}
     child_role = 'PC' if role == 'NPC' else 'NPC'
     child_field = 'RepliesList' if role == 'NPC' else 'EntriesList'
 
-    for child in _entries(struct, child_field):
+    for child_idx, child in enumerate(_entries(struct, child_field)):
         target = _as_int(_field(child, 'Index'), -1)
+        child_link_path = struct_path.child_field(child_field).child_index(child_idx)
+        child_active = _plain_text(_field(child, 'Active'))
         # In the DLG format IsChild == 0 means an embedded real node; 1 marks
         # a terminal link whose Index points at a node in the opposite list.
         real_node = _as_int(_field(child, 'IsChild'), 0) == 0
@@ -160,6 +178,8 @@ def _build_node(index, role, npc_entries, pc_entries, resolver, path, depth=0):
             child_node = _build_node(
                 target, child_role, npc_entries, pc_entries,
                 resolver, next_path, depth + 1,
+                link_path=child_link_path,
+                active_script=child_active,
             )
         else:
             comment = _plain_text(_field(child, 'LinkComment'))
@@ -170,8 +190,10 @@ def _build_node(index, role, npc_entries, pc_entries, resolver, path, depth=0):
                 text=(comment
                       or _node_text(target, child_role, npc_entries, pc_entries, resolver)
                       or 'Link → {}'.format(target)),
-                script=_plain_text(_field(child, 'Active')),
+                script=child_active,
                 comment=comment,
+                link_path=child_link_path,
+                active_script=child_active,
             )
         if child_node is not None:
             node.children.append(child_node)
@@ -190,10 +212,13 @@ def build_conversation_model(gff, resolver: Optional[StrRefResolver] = None,
     pc_entries: Dict[int, GFFStruct] = _indexed(_entries(root, 'ReplyList'))
     roots = []
 
-    for starting in _entries(root, 'StartingList'):
+    for start_idx, starting in enumerate(_entries(root, 'StartingList')):
+        start_link_path = GFFPath((FieldStep('StartingList'), ListItemStep(start_idx)))
         node = _build_node(
             _as_int(_field(starting, 'Index'), -1), 'NPC',
             npc_entries, pc_entries, resolver, set(),
+            link_path=start_link_path,
+            active_script=_plain_text(_field(starting, 'Active')),
         )
         if node is not None:
             roots.append(node)

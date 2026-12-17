@@ -16,7 +16,7 @@ from .properties import build_property_rows, format_property_value
 
 
 _EDITABLE_SCALAR_TYPES = set(INT_RANGES) | {
-    'FLOAT', 'DOUBLE', 'CExoString', 'CResRef', 'VOID',
+    'FLOAT', 'DOUBLE', 'CExoString', 'ResRef', 'VOID',
 }
 
 

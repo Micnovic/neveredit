@@ -14,6 +14,7 @@ from .area_scene_model import (
     object_colour as scene_object_colour,
     tile_colour as scene_tile_colour,
 )
+from .conversation_editor import ConversationEditorPanel
 from .gff_editor import GFFEditorPanel
 from .property_editor import PropertyEditorPanel
 from .text_editor import TextEditorPanel
@@ -121,154 +122,13 @@ class GFFViewer(GFFEditorPanel):
         )
 
 
-class ConversationViewer(wx.Panel):
-    """Read-only tree of NPCs, player replies and link nodes in a DLG file.
-
-    Selecting a row opens a read-only detail pane below the tree with the full
-    word-wrapped text of that node. The tree cell stays a one-line preview so
-    the whole dialogue remains scannable.
-    """
-
-    MIN_DETAIL_HEIGHT = 72
-    MAX_DETAIL_HEIGHT = 260
+class ConversationViewer(ConversationEditorPanel):
+    """Editable DLG conversation tree (read-only when no editable workspace is attached)."""
 
     def __init__(self, parent, model, gff=None, resolver=None, entry=None, workspace=None):
-        super().__init__(parent)
-        self.model = model
-        self.gff = gff
-        self.resolver = resolver
-        self.entry = entry
-        self.workspace = workspace
-        self.tree = wx.dataview.TreeListCtrl(self, -1)
-        self.tree.AppendColumn('Node', width=170)
-        self.tree.AppendColumn('Text', width=420)
-        self.tree.AppendColumn('Speaker', width=140)
-        self.tree.AppendColumn('Script', width=140)
-        self.tree.AppendColumn('Comment', width=180)
-
-        self._populate_tree(model)
-
-        self.detail = wx.TextCtrl(
-            self, -1,
-            style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_WORDWRAP,
+        super().__init__(
+            parent, model, gff=gff, resolver=resolver, entry=entry, workspace=workspace,
         )
-        self.detail.SetMinSize((-1, self.MIN_DETAIL_HEIGHT))
-        self.detail.SetBackgroundColour(self.GetBackgroundColour())
-        self.detail.Hide()
-
-        sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(self.tree, 1, wx.EXPAND)
-        self._detail_sizer_item = sizer.Add(
-            self.detail, 0, wx.EXPAND | wx.TOP, 4,
-        )
-        self.SetSizer(sizer)
-
-        self.tree.Bind(
-            wx.dataview.EVT_TREELIST_SELECTION_CHANGED, self.on_select,
-        )
-        self.tree.Bind(
-            wx.dataview.EVT_TREELIST_ITEM_ACTIVATED, self.on_select,
-        )
-
-        if self.workspace is not None:
-            self.workspace.subscribe(self._on_workspace_event)
-            self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
-
-    def _populate_tree(self, model):
-        self.tree.DeleteAllItems()
-        root = self.tree.AppendItem(
-            self.tree.GetRootItem(), model.name or 'Conversation',
-        )
-        self.tree.SetItemData(root, None)
-        self.tree.SetItemText(root, 1, model.summary)
-        for node in model.roots:
-            self._add_node(root, node)
-        self.tree.Expand(root)
-
-    def _on_destroy(self, event):
-        if event.GetEventObject() is self and self.workspace is not None:
-            self.workspace.unsubscribe(self._on_workspace_event)
-        event.Skip()
-
-    def _on_workspace_event(self, event):
-        if self.entry is None or event.key != self.entry.key:
-            return
-        if event.kind not in ('document_changed', 'reverted'):
-            return
-        if event.kind == 'reverted':
-            doc = self.workspace.get_document(self.entry.key)
-            if doc is not None:
-                self.gff = doc.model
-        if self.gff is None:
-            return
-        from .conversation_model import build_conversation_model
-        name = getattr(self.entry, 'resref', '') or getattr(self.entry, 'name', '')
-        self.model = build_conversation_model(self.gff, self.resolver, name)
-        self._populate_tree(self.model)
-        self._hide_detail()
-
-    def _add_node(self, parent, node):
-        item = self.tree.AppendItem(parent, node.label)
-        self.tree.SetItemData(item, node)
-        self.tree.SetItemText(item, 1, node.text)
-        self.tree.SetItemText(item, 2, node.speaker)
-        self.tree.SetItemText(item, 3, node.script)
-        self.tree.SetItemText(item, 4, node.comment)
-        for child in node.children:
-            self._add_node(item, child)
-        self.tree.Expand(item)
-
-    def on_select(self, event):
-        item = event.GetItem()
-        node = None
-        if item is not None and item.IsOk():
-            node = self.tree.GetItemData(item)
-
-        if not hasattr(node, 'text'):
-            self._hide_detail()
-            event.Skip()
-            return
-
-        lines = [node.label, '', node.text or '(no text)']
-        metadata = []
-        if node.speaker:
-            metadata.append('Speaker: {}'.format(node.speaker))
-        if node.script:
-            metadata.append('Script: {}'.format(node.script))
-        if node.comment:
-            metadata.append('Comment: {}'.format(node.comment))
-        if metadata:
-            lines.append('')
-            lines.extend(metadata)
-        text = '\n'.join(lines)
-
-        self.detail.SetValue(text)
-        self.detail.SetInsertionPoint(0)
-        self._set_detail_height(text)
-        if not self.detail.IsShown():
-            self.detail.Show()
-            self._detail_sizer_item.Show(True)
-        self.Layout()
-        event.Skip()
-
-    def _set_detail_height(self, text):
-        width = self.detail.GetClientSize().GetWidth()
-        if width <= 0:
-            width = max(self.GetClientSize().GetWidth() - 20, 300)
-        dc = wx.ClientDC(self.detail)
-        dc.SetFont(self.detail.GetFont())
-        wrapped = wordwrap(text, max(width - 12, 120), dc)
-        height = dc.GetMultiLineTextExtent(wrapped).GetHeight() + 20
-        height = min(
-            max(height, self.MIN_DETAIL_HEIGHT), self.MAX_DETAIL_HEIGHT,
-        )
-        self.detail.SetMinSize((-1, height))
-
-    def _hide_detail(self):
-        if self.detail.IsShown():
-            self.detail.Hide()
-            self._detail_sizer_item.Show(False)
-            self.Layout()
 
 
 class PropertyViewer(PropertyEditorPanel):
