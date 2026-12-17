@@ -393,3 +393,88 @@ class SetTextCommand(Command):
 
     def undo(self):
         self._model.text = self._old_text
+
+
+class SetTwoDACellCommand(Command):
+    """Set a single cell in a :class:`TwoDAFile`."""
+
+    def __init__(self, twoda, row_index, col_index, new_value):
+        if not (0 <= row_index < len(twoda.rows)):
+            raise IndexError('Row index {} out of range'.format(row_index))
+        col_count = len(twoda.columnLabels)
+        if not (0 <= col_index < col_count):
+            raise IndexError('Column index {} out of range'.format(col_index))
+        self._twoda = twoda
+        self._row_index = row_index
+        self._col_index = col_index
+        row = twoda.rows[row_index]
+        self._old_len = len(row)
+        self._old_value = row[col_index] if col_index < len(row) else ''
+        cleaned = str(new_value).strip()
+        self._new_value = cleaned if cleaned else '****'
+        self.affected_path = (row_index, col_index)
+        self.label = 'Set 2DA cell ({}, {})'.format(row_index, col_index)
+
+    def execute(self):
+        row = self._twoda.rows[self._row_index]
+        while len(row) <= self._col_index:
+            row.append('****')
+        row[self._col_index] = self._new_value
+
+    def undo(self):
+        row = self._twoda.rows[self._row_index]
+        if self._col_index < self._old_len:
+            row[self._col_index] = self._old_value
+        else:
+            del row[self._old_len:]
+
+
+class InsertTwoDARowCommand(Command):
+    """Insert a new row into a :class:`TwoDAFile`."""
+
+    structural = True
+
+    def __init__(self, twoda, row_index=None, values=None):
+        if row_index is None:
+            row_index = len(twoda.rows)
+        if not (0 <= row_index <= len(twoda.rows)):
+            raise IndexError('Row index {} out of range'.format(row_index))
+        col_count = len(twoda.columnLabels)
+        if values is None:
+            new_row = [str(row_index)] + ['****'] * max(0, col_count - 1)
+        else:
+            new_row = [str(v) for v in values]
+            while len(new_row) < col_count:
+                new_row.append('****')
+        self._twoda = twoda
+        self._row_index = row_index
+        self._new_row = new_row
+        self.affected_path = (row_index, 0)
+        self.label = 'Insert 2DA row {}'.format(row_index)
+
+    def execute(self):
+        self._twoda.rows.insert(self._row_index, list(self._new_row))
+
+    def undo(self):
+        self._twoda.rows.pop(self._row_index)
+
+
+class DeleteTwoDARowCommand(Command):
+    """Delete a row from a :class:`TwoDAFile`."""
+
+    structural = True
+
+    def __init__(self, twoda, row_index):
+        if not (0 <= row_index < len(twoda.rows)):
+            raise IndexError('Row index {} out of range'.format(row_index))
+        self._twoda = twoda
+        self._row_index = row_index
+        self._old_row = list(twoda.rows[row_index])
+        self.affected_path = (max(0, row_index - 1), 0)
+        self.label = 'Delete 2DA row {}'.format(row_index)
+
+    def execute(self):
+        self._twoda.rows.pop(self._row_index)
+
+    def undo(self):
+        self._twoda.rows.insert(self._row_index, list(self._old_row))

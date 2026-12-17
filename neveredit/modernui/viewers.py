@@ -17,6 +17,7 @@ from .area_scene_model import (
 from .gff_editor import GFFEditorPanel
 from .property_editor import PropertyEditorPanel
 from .text_editor import TextEditorPanel
+from .twoda_editor import TwoDAEditorPanel
 from .gff_tree import populate_gff_tree
 from .strrefs import StrRefResolver
 from .tile_textures import TileTextureCache
@@ -104,25 +105,11 @@ class MessageViewer(wx.Panel):
         self.SetSizer(sizer)
 
 
-class GridViewer(wx.Panel):
-    def __init__(self, parent, parsed):
-        super().__init__(parent)
-        self.grid = wx.grid.Grid(self, -1)
-        labels = list(parsed.columnLabels)
-        rows = list(parsed.getRows())
-        self.grid.CreateGrid(max(1, len(rows)), max(1, len(labels)))
-        for column, label in enumerate(labels):
-            self.grid.SetColLabelValue(column, label)
-        for row_index, row in enumerate(rows):
-            for column in range(len(labels)):
-                value = row[column] if column < len(row) else ''
-                self.grid.SetCellValue(row_index, column, value)
-        self.grid.EnableEditing(False)
-        self.grid.AutoSizeColumns()
-        self.grid.SetRowLabelSize(60)
-        sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(self.grid, 1, wx.EXPAND)
-        self.SetSizer(sizer)
+class GridViewer(TwoDAEditorPanel):
+    """Editable 2DA grid (read-only when no editable workspace is attached)."""
+
+    def __init__(self, parent, parsed, entry=None, workspace=None):
+        super().__init__(parent, parsed, entry=entry, workspace=workspace)
 
 
 class GFFViewer(GFFEditorPanel):

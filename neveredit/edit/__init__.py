@@ -6,6 +6,7 @@ from .codecs import (
     TEXT_EDITABLE_EXTENSIONS,
     TextCodec,
     TextDocument,
+    TwoDACodec,
     codec_for_extension,
 )
 from .commands import (
@@ -14,12 +15,15 @@ from .commands import (
     CommandStack,
     DeleteFieldCommand,
     DeleteListItemCommand,
+    DeleteTwoDARowCommand,
     InsertListItemCommand,
+    InsertTwoDARowCommand,
     MoveListItemCommand,
     RenameFieldCommand,
     SetFieldValueCommand,
     SetStructTypeCommand,
     SetTextCommand,
+    SetTwoDACellCommand,
 )
 from .document import ResourceDocument
 from .gff_path import FieldStep, GFFPath, ListItemStep, resolve_node
@@ -48,6 +52,7 @@ __all__ = [
     'DEFAULT_ENCODING',
     'DeleteFieldCommand',
     'DeleteListItemCommand',
+    'DeleteTwoDARowCommand',
     'EditWorkspace',
     'FieldStep',
     'GFFCodec',
@@ -55,6 +60,7 @@ __all__ = [
     'GFF_TYPE_NAMES',
     'INT_RANGES',
     'InsertListItemCommand',
+    'InsertTwoDARowCommand',
     'LABEL_MAX_LEN',
     'ListItemStep',
     'MoveListItemCommand',
@@ -64,9 +70,11 @@ __all__ = [
     'SetFieldValueCommand',
     'SetStructTypeCommand',
     'SetTextCommand',
+    'SetTwoDACellCommand',
     'TEXT_EDITABLE_EXTENSIONS',
     'TextCodec',
     'TextDocument',
+    'TwoDACodec',
     'WorkspaceEvent',
     'codec_for_extension',
     'default_gff_value',

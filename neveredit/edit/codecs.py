@@ -4,6 +4,7 @@ import io
 from abc import ABC, abstractmethod
 
 from neveredit.file.GFFFile import GFFFile
+from neveredit.file.TwoDAFile import TwoDAFile
 from neveredit.game.ResourceManager import ResourceManager
 
 
@@ -71,8 +72,73 @@ class TextCodec(ResourceCodec):
         return TextDocument(text)
 
 
+def _format_twoda_cell(value):
+    text = str(value).strip()
+    if not text:
+        return '****'
+    if any(ch.isspace() for ch in text) and not (text.startswith('"') and text.endswith('"')):
+        return '"{}"'.format(text.replace('"', ''))
+    return text
+
+
+class TwoDACodec(ResourceCodec):
+    """Codec for BioWare 2DA table resources."""
+
+    name = '2da'
+
+    def decode(self, raw_bytes):
+        twoda = TwoDAFile()
+        twoda.fromFile(io.StringIO(bytes(raw_bytes).decode('latin1', errors='replace')))
+        return twoda
+
+    def encode(self, model):
+        header_type = getattr(model, 'type', '2DA') or '2DA'
+        header_ver = getattr(model, 'version', 'V2.0') or 'V2.0'
+        labels = list(getattr(model, 'columnLabels', []))
+        rows = list(getattr(model, 'rows', []))
+
+        col_count = len(labels)
+        data_cols = labels[1:] if labels and labels[0] == 'RowNumber' else labels
+
+        formatted_rows = []
+        for idx, row in enumerate(rows):
+            cells = list(row)
+            if len(cells) < col_count:
+                cells.extend(['****'] * (col_count - len(cells)))
+            formatted = [str(cells[0] if cells else idx)]
+            formatted.extend(_format_twoda_cell(c) for c in cells[1:col_count])
+            formatted_rows.append(formatted)
+
+        widths = [max(4, len(str(len(formatted_rows))))]
+        for col_i, col_name in enumerate(data_cols):
+            w = len(str(col_name))
+            for r in formatted_rows:
+                if col_i + 1 < len(r):
+                    w = max(w, len(r[col_i + 1]))
+            widths.append(w)
+
+        lines = ['{} {}'.format(header_type, header_ver), '']
+        header_line = ' ' * (widths[0] + 2) + '  '.join(
+            str(name).ljust(widths[i + 1]) for i, name in enumerate(data_cols)
+        ).rstrip()
+        lines.append(header_line)
+
+        for r in formatted_rows:
+            row_line = '  '.join(
+                r[i].ljust(widths[i]) if i < len(widths) else r[i]
+                for i in range(len(r))
+            ).rstrip()
+            lines.append(row_line)
+
+        return ('\r\n'.join(lines) + '\r\n').encode('latin1', errors='replace')
+
+    def clone(self, model):
+        return self.decode(self.encode(model))
+
+
 _GFF_CODEC = GFFCodec()
 _TEXT_CODEC = TextCodec()
+_TWODA_CODEC = TwoDACodec()
 
 TEXT_EDITABLE_EXTENSIONS = frozenset({'NSS', 'TXT', 'INI', 'TXI', 'SET', 'DFT', 'NDB'})
 
@@ -86,4 +152,6 @@ def codec_for_extension(ext):
         return _GFF_CODEC
     if upper in TEXT_EDITABLE_EXTENSIONS:
         return _TEXT_CODEC
+    if upper == '2DA':
+        return _TWODA_CODEC
     return None

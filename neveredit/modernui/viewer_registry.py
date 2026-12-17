@@ -60,9 +60,9 @@ def _make_property(parent, entry, parsed, resolver=None, workspace=None):
     )
 
 
-def _make_grid(parent, parsed):
+def _make_grid(parent, parsed, entry=None, workspace=None):
     from .viewers import GridViewer
-    return ViewerPage('2DA', GridViewer(parent, parsed))
+    return ViewerPage('2DA', GridViewer(parent, parsed, entry=entry, workspace=workspace))
 
 
 def _make_image(parent, parsed):
@@ -95,9 +95,9 @@ def _gff_factory(parent, entry, parsed):
     return None
 
 
-def _grid_factory(parent, entry, parsed):
+def _grid_factory(parent, entry, parsed, workspace=None):
     if isinstance(parsed, TwoDAFile):
-        return _make_grid(parent, parsed)
+        return _make_grid(parent, parsed, entry=entry, workspace=workspace)
     return None
 
 
@@ -254,7 +254,7 @@ def _fallback_page(parent, entry, parsed, resolver=None, workspace=None):
     if isinstance(parsed, GFFFile):
         return _make_gff(parent, parsed, resolver, entry=entry, workspace=workspace)
     if isinstance(parsed, TwoDAFile):
-        return _make_grid(parent, parsed)
+        return _make_grid(parent, parsed, entry=entry, workspace=workspace)
     if isinstance(parsed, Image.Image):
         return _make_image(parent, parsed)
     if isinstance(parsed, list) and getattr(entry, 'ext', '').upper() == 'TLK':
@@ -315,7 +315,12 @@ class ViewerRegistry:
                 parent, parsed, self.strrefs, entry=entry, workspace=_ws(),
             ),
         )
-        self.register('grid', '2DA', _grid_factory)
+        self.register(
+            'grid', '2DA',
+            lambda parent, entry, parsed: _grid_factory(
+                parent, entry, parsed, workspace=_ws(),
+            ),
+        )
         self.register('image', 'Image', _image_factory)
         self.register('strings', 'Strings', _strings_factory)
         self.register(
