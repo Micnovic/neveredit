@@ -14,7 +14,8 @@ import numpy as np
 from PIL import Image
 from OpenGL.GL import (
     GL_ARRAY_BUFFER, GL_BLEND, GL_COLOR_BUFFER_BIT, GL_DEPTH_BUFFER_BIT,
-    GL_DEPTH_TEST, GL_DEPTH_WRITEMASK, GL_ELEMENT_ARRAY_BUFFER, GL_FLOAT,
+    GL_DEPTH_TEST, GL_DEPTH_WRITEMASK, GL_ELEMENT_ARRAY_BUFFER, GL_EXP2,
+    GL_FLOAT, GL_FOG, GL_FOG_COLOR, GL_FOG_DENSITY, GL_FOG_MODE,
     GL_LINES, GL_LINE_LOOP, GL_LINE_STRIP, GL_LINEAR, GL_MODELVIEW, GL_ONE_MINUS_SRC_ALPHA,
     GL_PROJECTION,
     GL_FALSE, GL_QUADS, GL_REPEAT, GL_RENDER, GL_RGBA, GL_SELECT,
@@ -27,7 +28,7 @@ from OpenGL.GL import (
     glColor3f, glColor3fv, glColor4f, glDeleteBuffers, glDeleteTextures,
     glDepthMask,
     glDisable, glDisableClientState, glDrawElements, glEnable,
-    glEnableClientState, glEnd, glGenBuffers, glGenTextures, glGetBoolean,
+    glEnableClientState, glEnd, glFogf, glFogfv, glFogi, glGenBuffers, glGenTextures, glGetBoolean,
     glInitNames, glIsEnabled, glLoadIdentity, glLoadName, glMatrixMode,
     glNormalPointer, glPixelStorei, glPopMatrix, glPushMatrix, glPushName,
     glRenderMode, glRotatef, glSelectBuffer, glTexCoord2f, glTexCoordPointer,
@@ -150,9 +151,23 @@ class GLRenderer:
         glViewport(0, 0, max(1, int(width)), max(1, int(height)))
 
     def render(self, scene, camera, width, height, textures=True, models=False,
-               draft_polygon=None, walkmesh=None, overlays=None):
+               draft_polygon=None, walkmesh=None, overlays=None, atmosphere=None):
         """Draw *scene* from *camera* into the current GL context."""
+        if atmosphere and atmosphere.get('clear_rgb'):
+            r, g, b = atmosphere['clear_rgb']
+            glClearColor(float(r), float(g), float(b), 1.0)
+        else:
+            glClearColor(0.08, 0.08, 0.10, 1.0)
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+        fog_active = bool(atmosphere and (atmosphere.get('fog_amount') or 0) > 0)
+        if fog_active:
+            fr, fg, fb = atmosphere.get('fog_color', (0.5, 0.5, 0.55))
+            glEnable(GL_FOG)
+            glFogi(GL_FOG_MODE, GL_EXP2)
+            glFogfv(GL_FOG_COLOR, (float(fr), float(fg), float(fb), 1.0))
+            glFogf(GL_FOG_DENSITY, min(0.05, float(atmosphere['fog_amount']) * 0.0025))
+        else:
+            glDisable(GL_FOG)
         self._setup_camera(camera, width, height)
         model_backed_objects = set()
         if models:
@@ -172,6 +187,8 @@ class GLRenderer:
             self._draw_overlays(overlays)
         if draft_polygon:
             self._draw_draft_polygon(draft_polygon)
+        if fog_active:
+            glDisable(GL_FOG)
 
     @staticmethod
     def _draw_walkmesh(triangles):

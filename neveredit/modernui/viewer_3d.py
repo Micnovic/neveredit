@@ -23,9 +23,10 @@ from neveredit.edit import (
     SetStartingLocationCommand,
     resolve_node,
 )
-from neveredit.file.WalkmeshFile import build_area_walkmesh
+from neveredit.file.WalkmeshFile import build_area_walkmesh, walkmesh_height_at
 from .area_props_dialog import AreaPropertiesDialog
 from .instance_props_dialog import InstancePropertiesDialog
+from .tile_lights_dialog import PolygonVerticesDialog, TileLightsDialog
 from .area_map_model import (
     build_area_map_model,
     object_detail,
@@ -83,6 +84,8 @@ class Area3DViewer(wx.Panel):
         self._models_enabled = True
         self._walkmesh_enabled = False
         self._overlays_enabled = True
+        self._snap_enabled = False
+        self._atmosphere_enabled = False
         self._walkmesh_tris = None
         self._selection = None
         self._selected_objects = set()
@@ -133,6 +136,10 @@ class Area3DViewer(wx.Panel):
         self.walkmesh_button.SetValue(False)
         self.overlays_button = wx.ToggleButton(self, -1, 'Overlays')
         self.overlays_button.SetValue(True)
+        self.snap_button = wx.ToggleButton(self, -1, 'Snap')
+        self.snap_button.SetValue(False)
+        self.atmo_button = wx.ToggleButton(self, -1, 'Atmo')
+        self.atmo_button.SetValue(False)
         self.hint = wx.StaticText(
             self, -1, 'LMB: orbit  MMB/RMB: pan  wheel: zoom',
         )
@@ -144,6 +151,8 @@ class Area3DViewer(wx.Panel):
         toolbar.Add(self.model_button, 0, wx.ALL, 2)
         toolbar.Add(self.walkmesh_button, 0, wx.ALL, 2)
         toolbar.Add(self.overlays_button, 0, wx.ALL, 2)
+        toolbar.Add(self.snap_button, 0, wx.ALL, 2)
+        toolbar.Add(self.atmo_button, 0, wx.ALL, 2)
 
         self._edit_buttons = {}
         if self.can_edit_git or self.can_edit_are:
@@ -159,12 +168,14 @@ class Area3DViewer(wx.Panel):
                 ('scale_dn', 'S-', lambda _e: self._on_scale_selected_object(0.9)),
                 ('scale_up', 'S+', lambda _e: self._on_scale_selected_object(1.1)),
                 ('obj_props', 'Props', self._on_edit_selected_object_props),
+                ('edit_poly', 'Poly', self._on_edit_polygon_vertices),
                 ('copy_obj', 'Copy', self._on_copy_selected_object),
                 ('paste_obj', 'Paste', self._on_paste_object),
                 ('del_obj', 'Del Obj', self._on_delete_selected_object),
                 ('rot_tile', 'Rot Tile', self._on_rotate_selected_tile),
                 ('tile_up', 'H+', lambda _e: self._on_adjust_tile_height(1)),
                 ('tile_dn', 'H-', lambda _e: self._on_adjust_tile_height(-1)),
+                ('tile_lights', 'Lights', self._on_edit_tile_lights),
                 ('set_start', 'Set Start', self._on_set_starting_location),
                 ('area_props', 'Area Props', self._on_edit_area_props),
             ):
@@ -244,6 +255,8 @@ class Area3DViewer(wx.Panel):
         self.model_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_models)
         self.walkmesh_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_walkmesh)
         self.overlays_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_overlays)
+        self.snap_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_snap)
+        self.atmo_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_atmosphere)
         self.Bind(wx.EVT_WINDOW_DESTROY, self.on_destroy)
         self._update_edit_buttons()
         if self.workspace is not None:
@@ -284,9 +297,16 @@ class Area3DViewer(wx.Panel):
             self._edit_buttons['paste_obj'].Enable(
                 self.can_edit_git and self._clipboard_object is not None
             )
-        for k in ('rot_tile', 'tile_up', 'tile_dn'):
+        for k in ('rot_tile', 'tile_up', 'tile_dn', 'tile_lights'):
             if k in self._edit_buttons:
                 self._edit_buttons[k].Enable(self.can_edit_are and is_tile)
+        if 'edit_poly' in self._edit_buttons:
+            is_poly = (
+                is_obj
+                and 0 <= self._selection[1] < len(self.area_model.objects)
+                and self.area_model.objects[self._selection[1]].list_name in ('TriggerList', 'Encounter List')
+            )
+            self._edit_buttons['edit_poly'].Enable(self.can_edit_git and is_poly)
         if 'set_start' in self._edit_buttons:
             self._edit_buttons['set_start'].Enable(
                 self.resources is not None and (is_obj or is_tile)
@@ -689,6 +709,7 @@ class Area3DViewer(wx.Panel):
                 draft_polygon=draft,
                 walkmesh=self._walkmesh_tris if self._walkmesh_enabled else None,
                 overlays=self._build_overlays() if self._overlays_enabled else None,
+                atmosphere=self._build_atmosphere() if self._atmosphere_enabled else None,
             )
             self.canvas.SwapBuffers()
         event.Skip()
@@ -750,6 +771,71 @@ class Area3DViewer(wx.Panel):
         self._overlays_enabled = bool(self.overlays_button.GetValue())
         self.canvas.Refresh()
         event.Skip()
+
+    def on_snap(self, event):
+        self._snap_enabled = bool(self.snap_button.GetValue())
+        event.Skip()
+
+    def on_atmosphere(self, event):
+        self._atmosphere_enabled = bool(self.atmo_button.GetValue())
+        self.canvas.Refresh()
+        event.Skip()
+
+    def _build_atmosphere(self):
+        if self.are_gff is None or self.are_gff.getRoot() is None:
+            return None
+        root = self.are_gff.getRoot()
+        is_night = bool(int(root.entries.get('IsNight', (0,))[0] or 0))
+        fog_amt = int(root.entries.get('MoonFogAmount' if is_night else 'SunFogAmount', (0,))[0] or 0)
+        fog_raw = int(root.entries.get('MoonFogColor' if is_night else 'SunFogColor', (0x404050,))[0] or 0)
+        amb_raw = int(root.entries.get('MoonAmbientColor' if is_night else 'SunAmbientColor', (0x181820,))[0] or 0)
+        def _rgb(v):
+            return ((v & 0xFF) / 255.0, ((v >> 8) & 0xFF) / 255.0, ((v >> 16) & 0xFF) / 255.0)
+        return {
+            'clear_rgb': _rgb(fog_raw if fog_amt > 0 else amb_raw),
+            'fog_color': _rgb(fog_raw),
+            'fog_amount': fog_amt,
+        }
+
+    def move_object_snapped(self, obj_index, new_x, new_y, new_z=None, grid_step=1.0):
+        """Move object, snapping X/Y to *grid_step* and Z to walkmesh when Snap is on."""
+        x, y, z = float(new_x), float(new_y), new_z
+        if self._snap_enabled and grid_step > 0:
+            x = round(x / grid_step) * grid_step
+            y = round(y / grid_step) * grid_step
+            if self._walkmesh_tris is None and self.resources is not None:
+                self._walkmesh_tris = build_area_walkmesh(self.area_model, self.resources)
+            if self._walkmesh_tris:
+                wz = walkmesh_height_at(self._walkmesh_tris, x, y)
+                if wz is not None:
+                    z = wz
+        return self.move_object(obj_index, x, y, z)
+
+    def _on_edit_tile_lights(self, _event=None):
+        if not self.can_edit_are or not self._selection or self._selection[0] != 'tile':
+            return
+        tile_idx = self._selection[1]
+        dlg = TileLightsDialog(
+            self, self.are_gff, tile_idx, workspace=self.workspace, are_key=self.are_key,
+        )
+        dlg.ShowModal()
+        dlg.Destroy()
+
+    def _on_edit_polygon_vertices(self, _event=None):
+        if not self.can_edit_git or not self._selection or self._selection[0] != 'object':
+            return
+        idx = self._selection[1]
+        if not (0 <= idx < len(self.area_model.objects)):
+            return
+        obj = self.area_model.objects[idx]
+        if obj.list_name not in ('TriggerList', 'Encounter List') or obj.list_index < 0:
+            return
+        dlg = PolygonVerticesDialog(
+            self, self.git_gff, obj.list_name, obj.list_index,
+            workspace=self.workspace, git_key=self.git_key,
+        )
+        dlg.ShowModal()
+        dlg.Destroy()
 
     def _build_overlays(self):
         """Build 3D overlay data: sound radii, WP_* paths, starting location, selection."""

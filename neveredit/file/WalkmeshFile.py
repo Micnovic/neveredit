@@ -165,3 +165,24 @@ def build_area_walkmesh(area_model, resources):
             ))
 
     return world_tris
+
+
+def walkmesh_height_at(triangles, x, y):
+    """Return the interpolated walkable Z height at ``(x, y)``, or ``None``."""
+    px, py = float(x), float(y)
+    best_z = None
+    for tri in triangles or ():
+        x0, y0, z0 = tri.v0
+        x1, y1, z1 = tri.v1
+        x2, y2, z2 = tri.v2
+        denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+        if abs(denom) < 1e-9:
+            continue
+        w0 = ((y1 - y2) * (px - x2) + (x2 - x1) * (py - y2)) / denom
+        w1 = ((y2 - y0) * (px - x2) + (x0 - x2) * (py - y2)) / denom
+        w2 = 1.0 - w0 - w1
+        if w0 >= -1e-4 and w1 >= -1e-4 and w2 >= -1e-4:
+            z = w0 * z0 + w1 * z1 + w2 * z2
+            if best_z is None or z > best_z:
+                best_z = z
+    return best_z

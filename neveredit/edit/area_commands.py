@@ -354,3 +354,43 @@ class SetStartingLocationCommand(Command):
                 root.entries.pop(name, None)
             else:
                 root.entries[name] = copy.deepcopy(prev)
+
+
+class EditObjectGeometryCommand(Command):
+    """Undoably replace the ``Geometry`` vertex list of a GIT trigger or encounter."""
+
+    structural = True
+
+    def __init__(self, git_gff, list_name, list_index, new_points):
+        from neveredit.file.GFFFile import GFFStruct
+        self._gff = git_gff
+        self._path = GFFPath((FieldStep(list_name), ListItemStep(int(list_index))))
+        self._list_name = list_name
+        struct = resolve_node(git_gff, self._path).value
+        self._had_geom = 'Geometry' in struct.entries
+        self._old_geom = copy.deepcopy(struct.entries['Geometry']) if self._had_geom else None
+        is_trigger = list_name == 'TriggerList'
+        fx, fy, fz = ('PointX', 'PointY', 'PointZ') if is_trigger else ('X', 'Y', 'Z')
+        self._new_structs = []
+        for idx, (px, py, pz) in enumerate(new_points):
+            s = GFFStruct(idx)
+            s.add(fx, float(px), 'FLOAT')
+            s.add(fy, float(py), 'FLOAT')
+            s.add(fz, float(pz), 'FLOAT')
+            self._new_structs.append(s)
+        self.affected_path = self._path
+        self.label = 'Edit {}[{}] polygon'.format(list_name, list_index)
+
+    def execute(self):
+        struct = resolve_node(self._gff, self._path).value
+        if 'Geometry' in struct.entries:
+            struct.entries['Geometry'] = (copy.deepcopy(self._new_structs), struct.entries['Geometry'][1])
+        else:
+            struct.add('Geometry', copy.deepcopy(self._new_structs), 'List')
+
+    def undo(self):
+        struct = resolve_node(self._gff, self._path).value
+        if not self._had_geom:
+            struct.entries.pop('Geometry', None)
+        else:
+            struct.entries['Geometry'] = copy.deepcopy(self._old_geom)
