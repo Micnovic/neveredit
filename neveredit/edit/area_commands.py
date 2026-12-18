@@ -148,3 +148,75 @@ class EditAreaTileCommand(Command):
         struct = resolve_node(self._gff, self._path).value
         for field_name, old_val, _new_val, type_id in self._changes:
             struct.entries[field_name] = (old_val, type_id)
+
+
+class BatchEditAreaTilesCommand(Command):
+    """Atomically update multiple tiles in an ARE ``Tile_List`` (e.g. auto-tiling)."""
+
+    def __init__(self, are_gff, edits, label='Paint tiles'):
+        """*edits* is an iterable of ``(tile_index, tile_id, orientation, height)``."""
+        self._commands = []
+        for item in edits:
+            if hasattr(item, 'tile_index'):
+                tile_index = item.tile_index
+                tile_id = item.tile_id
+                orientation = item.orientation
+                height = item.height
+            else:
+                tile_index, tile_id, orientation, height = item
+            cmd = EditAreaTileCommand(
+                are_gff, tile_index,
+                tile_id=tile_id, orientation=orientation, height=height,
+            )
+            if cmd._changes:
+                self._commands.append(cmd)
+        self.affected_path = GFFPath((FieldStep('Tile_List'),))
+        self.label = label
+
+    @property
+    def is_empty(self):
+        return not self._commands
+
+    def execute(self):
+        for cmd in self._commands:
+            cmd.execute()
+
+    def undo(self):
+        for cmd in reversed(self._commands):
+            cmd.undo()
+
+
+class AddAreaObjectCommand(Command):
+    """Append a new placed object struct to a GIT GFF list (creating the list if absent)."""
+
+    structural = True
+
+    def __init__(self, git_gff, list_name, instance_struct, label=None):
+        self._gff = git_gff
+        self._list_name = str(list_name)
+        self._list_path = GFFPath((FieldStep(self._list_name),))
+        self._struct = copy.deepcopy(instance_struct)
+        self._created_list = False
+        self._inserted_index = None
+        self.affected_path = self._list_path
+        self.label = label or 'Add object to {}'.format(self._list_name)
+
+    def execute(self):
+        root = self._gff.getRoot()
+        if self._list_name not in root.entries:
+            root.add(self._list_name, [], 'List')
+            self._created_list = True
+        list_val = root.entries[self._list_name][0]
+        self._inserted_index = len(list_val)
+        list_val.append(copy.deepcopy(self._struct))
+
+    def undo(self):
+        root = self._gff.getRoot()
+        if self._list_name not in root.entries:
+            return
+        list_val = root.entries[self._list_name][0]
+        if self._inserted_index is not None and 0 <= self._inserted_index < len(list_val):
+            list_val.pop(self._inserted_index)
+        if self._created_list and not list_val:
+            del root.entries[self._list_name]
+            self._created_list = False

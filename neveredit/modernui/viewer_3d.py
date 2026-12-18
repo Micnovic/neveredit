@@ -7,6 +7,8 @@ import wx
 import wx.glcanvas
 
 from neveredit.edit import (
+    AddAreaObjectCommand,
+    BatchEditAreaTilesCommand,
     DeleteAreaObjectCommand,
     EditAreaTileCommand,
     MoveAreaObjectCommand,
@@ -18,14 +20,27 @@ from .area_map_model import (
     tile_detail,
     tileset_resref,
 )
+from .area_palettes import AreaPalettePanel
 from .area_scene_model import (
     MAX_PITCH,
     SceneCamera,
     build_area_scene_model,
+    screen_to_world_on_plane,
+)
+from .autotile import (
+    paint_crosser,
+    paint_group,
+    paint_raw_tile,
+    paint_terrain,
 )
 from .gl_renderer import GLRenderer
 from .model_loader import ModelLoader
+from .object_palette_model import (
+    CATEGORY_BY_KEY,
+    blueprint_to_git_struct,
+)
 from .tile_textures import TileTextureCache
+from .tileset_model import build_tileset_catalog
 
 logger = logging.getLogger('neveredit.modernui')
 
@@ -58,16 +73,31 @@ class Area3DViewer(wx.Panel):
         self._drag = None
         self._gl_ready = False
         self._fallback = None
+        self._tool_mode = 'select'
+        self._active_tile_brush = None
+        self._active_object_brush = None
+        self._tileset_catalog = self._load_tileset_catalog()
+        self.palette_panel = None
+        self.palette_button = None
+        self._splitter = None
+
+        self._editable = self.can_edit_git or self.can_edit_are
+        if self._editable:
+            self._splitter = wx.SplitterWindow(self, -1, style=wx.SP_LIVE_UPDATE)
+            self._splitter.SetMinimumPaneSize(180)
+            viewport_parent = wx.Panel(self._splitter)
+        else:
+            viewport_parent = self
 
         attribs = [
             wx.glcanvas.WX_GL_RGBA,
             wx.glcanvas.WX_GL_DOUBLEBUFFER,
             wx.glcanvas.WX_GL_DEPTH_SIZE, 24,
         ]
-        self.canvas = wx.glcanvas.GLCanvas(self, -1, attribList=attribs)
+        self.canvas = wx.glcanvas.GLCanvas(viewport_parent, -1, attribList=attribs)
         self.context = wx.glcanvas.GLContext(self.canvas)
         self.detail = wx.TextCtrl(
-            self, -1,
+            viewport_parent, -1,
             style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_WORDWRAP,
         )
         self.detail.SetMinSize((-1, MIN_DETAIL_HEIGHT))
@@ -111,17 +141,48 @@ class Area3DViewer(wx.Panel):
                 toolbar.Add(btn, 0, wx.ALL, 2)
                 self._edit_buttons[key] = btn
 
+        if self._editable:
+            self.palette_button = wx.ToggleButton(self, -1, 'Palettes')
+            self.palette_button.SetValue(True)
+            self.palette_button.Bind(wx.EVT_TOGGLEBUTTON, self._on_toggle_palettes)
+            toolbar.AddSpacer(8)
+            toolbar.Add(self.palette_button, 0, wx.ALL, 2)
+
         toolbar.AddStretchSpacer(1)
         toolbar.Add(self.hint, 0, wx.ALIGN_CENTER_VERTICAL | wx.ALL, 4)
 
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(toolbar, 0, wx.EXPAND)
-        sizer.Add(self.canvas, 1, wx.EXPAND)
-        self._detail_item = sizer.Add(
-            self.detail, 0, wx.EXPAND | wx.TOP, 4,
-        )
+        if self._editable:
+            vp_sizer = wx.BoxSizer(wx.VERTICAL)
+            vp_sizer.Add(self.canvas, 1, wx.EXPAND)
+            self._detail_item = vp_sizer.Add(
+                self.detail, 0, wx.EXPAND | wx.TOP, 4,
+            )
+            viewport_parent.SetSizer(vp_sizer)
+            self._detail_item.Show(False)
+            self._viewport_panel = viewport_parent
+
+            self.palette_panel = AreaPalettePanel(
+                self._splitter,
+                catalog=self._tileset_catalog,
+                resources=self.resources,
+                resolver=self.resolver,
+                on_select_tile=self._on_palette_tile_selected,
+                on_select_object=self._on_palette_object_selected,
+                on_select_mode=self.set_select_mode,
+            )
+            self._splitter.SplitVertically(self._viewport_panel, self.palette_panel, -260)
+            self._splitter.SetSashGravity(1.0)
+            sizer.Add(self._splitter, 1, wx.EXPAND)
+        else:
+            self._viewport_panel = self
+            sizer.Add(self.canvas, 1, wx.EXPAND)
+            self._detail_item = sizer.Add(
+                self.detail, 0, wx.EXPAND | wx.TOP, 4,
+            )
+            self._detail_item.Show(False)
         self.SetSizer(sizer)
-        self._detail_item.Show(False)
 
         self._fallback = wx.StaticText(
             self, -1, '3D view is unavailable in this build.',
@@ -141,6 +202,7 @@ class Area3DViewer(wx.Panel):
         self.canvas.Bind(wx.EVT_RIGHT_UP, self.on_pan_end)
         self.canvas.Bind(wx.EVT_MOTION, self.on_motion)
         self.canvas.Bind(wx.EVT_MOUSEWHEEL, self.on_wheel)
+        self.canvas.Bind(wx.EVT_KEY_DOWN, self.on_key_down)
         self.reset_button.Bind(wx.EVT_BUTTON, self.on_reset)
         self.top_button.Bind(wx.EVT_BUTTON, self.on_top)
         self.texture_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_textures)
@@ -224,6 +286,125 @@ class Area3DViewer(wx.Panel):
         )
         self.workspace.execute_command(self.are_key, cmd, source=self)
         return True
+
+    def _load_tileset_catalog(self):
+        resref = ''
+        if self.are_gff is not None:
+            resref = tileset_resref(self.are_gff) or ''
+        if not resref:
+            resref = getattr(self.area_model, 'tileset', '') or ''
+        tileset = (
+            self.resources.get_tileset(resref)
+            if self.resources is not None and resref else None
+        )
+        return build_tileset_catalog(tileset, resref=resref, resolver=self.resolver)
+
+    def _on_toggle_palettes(self, _event):
+        if self._splitter is None or self.palette_panel is None:
+            return
+        show = bool(self.palette_button.GetValue())
+        if show and not self._splitter.IsSplit():
+            self.palette_panel.Show()
+            self._splitter.SplitVertically(self._viewport_panel, self.palette_panel, -260)
+        elif not show and self._splitter.IsSplit():
+            self._splitter.Unsplit(self.palette_panel)
+            self.palette_panel.Hide()
+        self.Layout()
+
+    def set_select_mode(self):
+        self._tool_mode = 'select'
+        self._active_tile_brush = None
+        self._active_object_brush = None
+        if self.palette_panel is not None:
+            self.palette_panel.set_tool_label('Tool: Select')
+
+    def _on_palette_tile_selected(self, kind, brush_obj, orientation, height):
+        self._tool_mode = 'paint_tile'
+        self._active_tile_brush = (kind, brush_obj, orientation, height)
+        self._active_object_brush = None
+        if self.palette_panel is not None:
+            self.palette_panel.object_palette.clear_selection()
+            label = getattr(brush_obj, 'label', None) or getattr(brush_obj, 'model', None) or str(kind)
+            self.palette_panel.set_tool_label('Tile: {}'.format(label))
+
+    def _on_palette_object_selected(self, category_key, resref, name):
+        self._tool_mode = 'paint_object'
+        self._active_object_brush = (category_key, resref, name)
+        self._active_tile_brush = None
+        if self.palette_panel is not None:
+            self.palette_panel.tile_palette.clear_selection()
+            self.palette_panel.set_tool_label('Place: {}'.format(name or resref))
+
+    def paint_tile_at(self, gx, gy, brush_kind, brush_obj, orientation=0, height=None):
+        """Apply a tile brush at grid cell ``(gx, gy)`` via ``BatchEditAreaTilesCommand``."""
+        if not self.can_edit_are:
+            return False
+        catalog = self._tileset_catalog
+        if brush_kind == 'terrain':
+            edits = paint_terrain(
+                self.area_model, catalog, gx, gy, brush_obj.name, tile_height=height,
+            )
+            label = 'Paint terrain {}'.format(brush_obj.label or brush_obj.name)
+        elif brush_kind == 'crosser':
+            edits = paint_crosser(self.area_model, catalog, gx, gy, brush_obj.name)
+            label = 'Paint {}'.format(brush_obj.label or brush_obj.name)
+        elif brush_kind == 'group':
+            edits = paint_group(
+                self.area_model, catalog, gx, gy, brush_obj,
+                orientation=orientation, tile_height=height,
+            )
+            label = 'Place group {}'.format(brush_obj.label or brush_obj.name)
+        elif brush_kind == 'raw':
+            tid = brush_obj.tile_id if hasattr(brush_obj, 'tile_id') else int(brush_obj)
+            edits = paint_raw_tile(
+                self.area_model, gx, gy, tid, orientation=orientation, tile_height=height,
+            )
+            label = 'Place tile #{}'.format(tid)
+        else:
+            return False
+
+        if not edits:
+            return False
+        cmd = BatchEditAreaTilesCommand(self.are_gff, edits, label=label)
+        if cmd.is_empty:
+            return False
+        self.workspace.execute_command(self.are_key, cmd, source=self)
+        return True
+
+    def place_object_at(self, category_key, resref, world_x, world_y, world_z=0.0, bearing_deg=0.0):
+        """Instantiate blueprint *resref* into the area GIT at ``(world_x, world_y, world_z)``."""
+        if not self.can_edit_git:
+            return False
+        spec = CATEGORY_BY_KEY.get(category_key)
+        if spec is None:
+            return False
+        bp_gff = (
+            self.resources.get_parsed_resource(resref, spec.blueprint_ext)
+            if self.resources is not None else None
+        )
+        inst = blueprint_to_git_struct(
+            bp_gff, category_key, world_x, world_y, world_z,
+            bearing_deg=bearing_deg, template_resref=resref,
+        )
+        cmd = AddAreaObjectCommand(
+            self.git_gff, spec.git_list_name, inst,
+            label='Add {} {}'.format(spec.key, resref),
+        )
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+        return True
+
+    def on_key_down(self, event):
+        code = event.GetKeyCode()
+        if code == wx.WXK_ESCAPE and self._tool_mode != 'select':
+            if self.palette_panel is not None:
+                self.palette_panel.clear_brush_selections()
+            self.set_select_mode()
+            return
+        if code in (ord('R'), ord('r')) and self._tool_mode == 'paint_tile':
+            if self.palette_panel is not None:
+                self.palette_panel.tile_palette.rotate_cw()
+            return
+        event.Skip()
 
     def _nudge_selected_object(self, dx, dy, dz):
         if self._selection and self._selection[0] == 'object':
@@ -490,6 +671,25 @@ class Area3DViewer(wx.Panel):
             self.scene, self.camera, x, y, width, height,
             models=self._models_enabled,
         )
+        if self._tool_mode == 'paint_tile' and self._active_tile_brush is not None:
+            if hit is not None and hit[0] == 'tile':
+                tile = self.scene.tiles[hit[1]]
+                kind, brush_obj, ori, h = self._active_tile_brush
+                self.paint_tile_at(tile.x, tile.y, kind, brush_obj, orientation=ori, height=h)
+            return
+        if self._tool_mode == 'paint_object' and self._active_object_brush is not None:
+            cat_key, resref, _name = self._active_object_brush
+            plane_z = 0.0
+            if hit is not None and hit[0] == 'tile':
+                plane_z = self.scene.tiles[hit[1]].z
+            elif hit is not None and hit[0] == 'object':
+                plane_z = self.scene.objects[hit[1]].z
+            world_pt = screen_to_world_on_plane(
+                self.camera, x, y, width, height, plane_z=plane_z,
+            )
+            if world_pt is not None:
+                self.place_object_at(cat_key, resref, world_pt[0], world_pt[1], world_pt[2])
+            return
         if hit is None:
             self._selection = None
             self._hide_detail()
@@ -524,12 +724,14 @@ class Area3DViewer(wx.Panel):
         self._set_detail_height(text)
         self.detail.Show()
         self._detail_item.Show(True)
+        self._viewport_panel.Layout()
         self.Layout()
 
     def _hide_detail(self):
         if self.detail.IsShown():
             self.detail.Hide()
             self._detail_item.Show(False)
+            self._viewport_panel.Layout()
             self.Layout()
 
 

@@ -1,6 +1,8 @@
 """wx-free editing core for neveredit."""
 
 from .area_commands import (
+    AddAreaObjectCommand,
+    BatchEditAreaTilesCommand,
     DeleteAreaObjectCommand,
     EditAreaTileCommand,
     MoveAreaObjectCommand,
@@ -56,8 +58,10 @@ from .gff_types import (
 from .workspace import EditWorkspace, WorkspaceEvent
 
 __all__ = [
+    'AddAreaObjectCommand',
     'AddFieldCommand',
     'BINARY_EDITABLE_EXTENSIONS',
+    'BatchEditAreaTilesCommand',
     'BinaryCodec',
     'BinaryDocument',
     'Command',

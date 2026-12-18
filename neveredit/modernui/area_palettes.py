@@ -1,0 +1,306 @@
+"""Tile and Object palette panels for the 3D area editor."""
+
+import wx
+
+from .object_palette_model import (
+    CORE_OBJECT_CATEGORIES,
+    build_object_palette,
+    filter_palette_nodes,
+)
+from .tileset_model import TilesetCatalog
+
+
+TILE_MODES = (
+    ('Terrains', 'terrain'),
+    ('Crossers (Roads/Streams)', 'crosser'),
+    ('Groups (Features)', 'group'),
+    ('All Tiles (Raw)', 'raw'),
+)
+
+
+class TilePalettePanel(wx.Panel):
+    """Palette of Terrains, Crossers, Groups, and Raw Tiles for the active tileset."""
+
+    def __init__(self, parent, catalog=None, on_select=None):
+        super().__init__(parent)
+        self._catalog = catalog
+        self._on_select = on_select
+        self._items = []
+
+        self.tileset_label = wx.StaticText(self, -1, 'Tileset: (none)')
+        self.tileset_label.SetFont(self.tileset_label.GetFont().Bold())
+
+        self.mode_choice = wx.Choice(
+            self, -1, choices=[label for label, _ in TILE_MODES],
+        )
+        self.mode_choice.SetSelection(0)
+        self.mode_choice.Bind(wx.EVT_CHOICE, self._on_filter_changed)
+
+        self.search = wx.SearchCtrl(self, -1)
+        self.search.SetDescriptiveText('Filter tiles...')
+        self.search.ShowCancelButton(True)
+        self.search.Bind(wx.EVT_TEXT, self._on_filter_changed)
+        self.search.Bind(wx.EVT_SEARCHCTRL_CANCEL_BTN, self._on_search_cancel)
+
+        self.list_box = wx.ListBox(self, -1)
+        self.list_box.Bind(wx.EVT_LISTBOX, self._on_item_selected)
+
+        # Orientation & height controls (used by Groups, Raw Tiles, Terrains)
+        opts_sizer = wx.BoxSizer(wx.HORIZONTAL)
+        opts_sizer.Add(wx.StaticText(self, -1, 'Rot:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        self.rot_choice = wx.Choice(self, -1, choices=['0°', '90°', '180°', '270°'])
+        self.rot_choice.SetSelection(0)
+        self.rot_choice.Bind(wx.EVT_CHOICE, self._on_option_changed)
+        opts_sizer.Add(self.rot_choice, 0, wx.RIGHT, 8)
+
+        opts_sizer.Add(wx.StaticText(self, -1, 'H:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        self.height_spin = wx.SpinCtrl(self, -1, value='0', min=0, max=5, size=(56, -1))
+        self.height_spin.Bind(wx.EVT_SPINCTRL, self._on_option_changed)
+        opts_sizer.Add(self.height_spin, 0)
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(self.tileset_label, 0, wx.EXPAND | wx.ALL, 6)
+        sizer.Add(self.mode_choice, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
+        sizer.Add(self.search, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
+        sizer.Add(self.list_box, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 4)
+        sizer.Add(opts_sizer, 0, wx.EXPAND | wx.ALL, 6)
+        self.SetSizer(sizer)
+
+        self.set_catalog(catalog)
+
+    def set_catalog(self, catalog):
+        self._catalog = catalog
+        if catalog is None or not catalog.tiles:
+            name = catalog.resref if catalog and catalog.resref else '(none)'
+            self.tileset_label.SetLabel('Tileset: {}'.format(name))
+        else:
+            title = catalog.display_name or catalog.resref
+            if catalog.resref and catalog.resref.casefold() not in title.casefold():
+                title = '{} ({})'.format(title, catalog.resref)
+            self.tileset_label.SetLabel('Tileset: {}'.format(title))
+        self._rebuild_list()
+
+    def clear_selection(self):
+        self.list_box.SetSelection(wx.NOT_FOUND)
+
+    def rotate_cw(self):
+        self.rot_choice.SetSelection((self.rot_choice.GetSelection() + 1) % 4)
+        self._emit_current()
+
+    @property
+    def current_mode(self):
+        idx = self.mode_choice.GetSelection()
+        if 0 <= idx < len(TILE_MODES):
+            return TILE_MODES[idx][1]
+        return 'terrain'
+
+    @property
+    def current_orientation(self):
+        return max(0, self.rot_choice.GetSelection()) % 4
+
+    @property
+    def current_height(self):
+        return int(self.height_spin.GetValue())
+
+    def _on_search_cancel(self, _event):
+        self.search.SetValue('')
+        self._rebuild_list()
+
+    def _on_filter_changed(self, _event):
+        self._rebuild_list()
+
+    def _on_option_changed(self, _event):
+        self._emit_current()
+
+    def _rebuild_list(self):
+        self.list_box.Clear()
+        self._items = []
+        if self._catalog is None:
+            return
+        mode = self.current_mode
+        query = self.search.GetValue().strip().casefold()
+
+        if mode == 'terrain':
+            source = [
+                (b.label or b.name, ('terrain', b))
+                for b in self._catalog.terrains
+            ]
+        elif mode == 'crosser':
+            source = [
+                (b.label or b.name, ('crosser', b))
+                for b in self._catalog.crossers
+            ]
+        elif mode == 'group':
+            source = [
+                ('{} ({}x{})'.format(b.label or b.name, b.cols, b.rows), ('group', b))
+                for b in self._catalog.groups
+            ]
+        else:
+            source = [
+                ('#{:03d} {}'.format(t.tile_id, t.model or '(tile)'), ('raw', t))
+                for t in self._catalog.all_tiles
+            ]
+
+        for label, payload in source:
+            if query and query not in label.casefold():
+                continue
+            self._items.append(payload)
+            self.list_box.Append(label)
+
+    def _on_item_selected(self, _event):
+        self._emit_current()
+
+    def _emit_current(self):
+        if self._on_select is None:
+            return
+        idx = self.list_box.GetSelection()
+        if 0 <= idx < len(self._items):
+            kind, obj = self._items[idx]
+            self._on_select(kind, obj, self.current_orientation, self.current_height)
+
+
+class ObjectPalettePanel(wx.Panel):
+    """Palette of placeable NWN blueprints grouped by category dropdown and tree."""
+
+    def __init__(self, parent, resources=None, resolver=None, on_select=None):
+        super().__init__(parent)
+        self._resources = resources
+        self._resolver = resolver
+        self._on_select = on_select
+        self._cache = {}
+
+        self.category_choice = wx.Choice(
+            self, -1, choices=[spec.label for spec in CORE_OBJECT_CATEGORIES],
+        )
+        self.category_choice.SetSelection(0)
+        self.category_choice.Bind(wx.EVT_CHOICE, self._on_category_changed)
+
+        self.search = wx.SearchCtrl(self, -1)
+        self.search.SetDescriptiveText('Filter objects...')
+        self.search.ShowCancelButton(True)
+        self.search.Bind(wx.EVT_TEXT, self._on_search_changed)
+        self.search.Bind(wx.EVT_SEARCHCTRL_CANCEL_BTN, self._on_search_cancel)
+
+        self.tree = wx.TreeCtrl(
+            self, -1,
+            style=wx.TR_DEFAULT_STYLE | wx.TR_HIDE_ROOT | wx.TR_SINGLE,
+        )
+        self._root = self.tree.AddRoot('Objects')
+        self.tree.Bind(wx.EVT_TREE_SEL_CHANGED, self._on_tree_selected)
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(self.category_choice, 0, wx.EXPAND | wx.ALL, 4)
+        sizer.Add(self.search, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
+        sizer.Add(self.tree, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
+        self.SetSizer(sizer)
+
+        self._rebuild_tree()
+
+    @property
+    def current_category_key(self):
+        idx = self.category_choice.GetSelection()
+        if 0 <= idx < len(CORE_OBJECT_CATEGORIES):
+            return CORE_OBJECT_CATEGORIES[idx].key
+        return CORE_OBJECT_CATEGORIES[0].key
+
+    def set_resources(self, resources, resolver=None):
+        self._resources = resources
+        self._resolver = resolver
+        self._cache.clear()
+        self._rebuild_tree()
+
+    def clear_selection(self):
+        self.tree.Unselect()
+
+    def _on_category_changed(self, _event):
+        self._rebuild_tree()
+
+    def _on_search_changed(self, _event):
+        self._rebuild_tree()
+
+    def _on_search_cancel(self, _event):
+        self.search.SetValue('')
+        self._rebuild_tree()
+
+    def _get_roots(self, category_key):
+        if category_key not in self._cache:
+            self._cache[category_key] = build_object_palette(
+                self._resources, category_key, resolver=self._resolver,
+            )
+        return self._cache[category_key]
+
+    def _rebuild_tree(self):
+        self.tree.DeleteChildren(self._root)
+        category_key = self.current_category_key
+        roots = self._get_roots(category_key)
+        query = self.search.GetValue().strip()
+        filtered = filter_palette_nodes(roots, query) if query else roots
+        self._populate(self._root, filtered)
+        if query:
+            self.tree.ExpandAll()
+
+    def _populate(self, parent_item, nodes):
+        for node in nodes:
+            label = node.name
+            if node.is_blueprint and node.resref and node.resref.casefold() != label.casefold():
+                label = '{} [{}]'.format(label, node.resref)
+            item = self.tree.AppendItem(parent_item, label)
+            self.tree.SetItemData(item, node)
+            if node.children:
+                self._populate(item, node.children)
+
+    def _on_tree_selected(self, event):
+        if self._on_select is None:
+            return
+        item = event.GetItem()
+        if not item.IsOk():
+            return
+        node = self.tree.GetItemData(item)
+        if node is not None and node.is_blueprint:
+            self._on_select(node.category_key, node.resref, node.name)
+
+
+class AreaPalettePanel(wx.Panel):
+    """Collapsible right-hand sidebar hosting the Tiles and Objects palettes."""
+
+    def __init__(self, parent, catalog=None, resources=None, resolver=None,
+                 on_select_tile=None, on_select_object=None, on_select_mode=None):
+        super().__init__(parent)
+        self._on_select_mode = on_select_mode
+
+        header = wx.BoxSizer(wx.HORIZONTAL)
+        self.mode_label = wx.StaticText(self, -1, 'Tool: Select')
+        self.mode_label.SetFont(self.mode_label.GetFont().Bold())
+        self.select_btn = wx.Button(self, -1, 'Select', style=wx.BU_EXACTFIT)
+        self.select_btn.Bind(wx.EVT_BUTTON, self._on_select_clicked)
+        header.Add(self.mode_label, 1, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 6)
+        header.Add(self.select_btn, 0, wx.ALL, 4)
+
+        self.notebook = wx.Notebook(self, -1)
+        self.tile_palette = TilePalettePanel(
+            self.notebook, catalog=catalog, on_select=on_select_tile,
+        )
+        self.object_palette = ObjectPalettePanel(
+            self.notebook, resources=resources, resolver=resolver,
+            on_select=on_select_object,
+        )
+        self.notebook.AddPage(self.tile_palette, 'Tiles')
+        self.notebook.AddPage(self.object_palette, 'Objects')
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(header, 0, wx.EXPAND)
+        sizer.Add(self.notebook, 1, wx.EXPAND)
+        self.SetSizer(sizer)
+
+    def set_tool_label(self, text):
+        self.mode_label.SetLabel(text)
+
+    def clear_brush_selections(self):
+        self.tile_palette.clear_selection()
+        self.object_palette.clear_selection()
+
+    def _on_select_clicked(self, _event):
+        self.clear_brush_selections()
+        self.set_tool_label('Tool: Select')
+        if self._on_select_mode is not None:
+            self._on_select_mode()

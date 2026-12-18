@@ -491,3 +491,57 @@ class SceneCamera:
             self.target_x = _clamp(self.target_x, min_x, max_x)
         if max_y > min_y:
             self.target_y = _clamp(self.target_y, min_y, max_y)
+
+
+def _norm3(v):
+    length = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+    if length <= 1e-12:
+        return (0.0, 0.0, 0.0)
+    return (v[0] / length, v[1] / length, v[2] / length)
+
+
+def _cross3(a, b):
+    return (
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    )
+
+
+def screen_to_world_on_plane(camera, x, y, width, height, plane_z=0.0, fov=DEFAULT_FOV):
+    """Intersect a ray from top-left pixel ``(x, y)`` with the horizontal plane ``z = plane_z``.
+
+    Returns ``(world_x, world_y, plane_z)`` or ``None`` if the ray is parallel
+    to or points away from the plane.
+    """
+    if width <= 0 or height <= 0:
+        return None
+    eye = camera.eye()
+    forward = _norm3((
+        camera.target_x - eye[0],
+        camera.target_y - eye[1],
+        camera.target_z - eye[2],
+    ))
+    right = _norm3(_cross3(forward, camera.up()))
+    up = _cross3(right, forward)
+
+    ndc_x = (2.0 * float(x) / float(width)) - 1.0
+    ndc_y = 1.0 - (2.0 * float(y) / float(height))
+    tan_half = math.tan(math.radians(float(fov) * 0.5))
+    aspect = float(width) / float(height)
+
+    ray_dir = _norm3((
+        forward[0] + ndc_x * aspect * tan_half * right[0] + ndc_y * tan_half * up[0],
+        forward[1] + ndc_x * aspect * tan_half * right[1] + ndc_y * tan_half * up[1],
+        forward[2] + ndc_x * aspect * tan_half * right[2] + ndc_y * tan_half * up[2],
+    ))
+    if abs(ray_dir[2]) <= 1e-9:
+        return None
+    t = (float(plane_z) - eye[2]) / ray_dir[2]
+    if t < 0.0:
+        return None
+    return (
+        eye[0] + ray_dir[0] * t,
+        eye[1] + ray_dir[1] * t,
+        float(plane_z),
+    )
