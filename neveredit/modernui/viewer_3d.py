@@ -714,7 +714,7 @@ class Area3DViewer(wx.Panel):
             'last': (event.GetX(), event.GetY()),
             'moved': False,
         }
-        if not self.canvas.HasCapture():
+        if self.canvas.IsShownOnScreen() and not self.canvas.HasCapture():
             self.canvas.CaptureMouse()
         event.Skip()
 
@@ -726,7 +726,7 @@ class Area3DViewer(wx.Panel):
             'last': (event.GetX(), event.GetY()),
             'moved': False,
         }
-        if not self.canvas.HasCapture():
+        if self.canvas.IsShownOnScreen() and not self.canvas.HasCapture():
             self.canvas.CaptureMouse()
         event.Skip()
 
@@ -738,7 +738,7 @@ class Area3DViewer(wx.Panel):
             'last': (event.GetX(), event.GetY()),
             'moved': False,
         }
-        if not self.canvas.HasCapture():
+        if self.canvas.IsShownOnScreen() and not self.canvas.HasCapture():
             self.canvas.CaptureMouse()
         event.Skip()
 

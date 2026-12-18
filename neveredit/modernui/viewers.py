@@ -493,7 +493,8 @@ class AreaMapViewer(wx.Panel):
         position = event.GetPosition()
         start_x, start_y = self._view_start()
         self._pan_start = (position.x, position.y, start_x, start_y)
-        self.canvas.CaptureMouse()
+        if self.canvas.IsShownOnScreen():
+            self.canvas.CaptureMouse()
 
     def on_pan_move(self, event):
         if self._pan_start and event.Dragging() and event.MiddleIsDown():

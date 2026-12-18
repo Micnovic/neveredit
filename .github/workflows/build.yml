@@ -79,11 +79,7 @@ jobs:
         run: xvfb-run -a python -m pytest -q
 
       - name: Build application bundle
-        run: |
-          python ${{ matrix.script }} \
-            --dist-dir ./dist \
-            --build-dir ./build \
-            ${{ matrix.extra_args }}
+        run: python ${{ matrix.script }} --dist-dir ./dist --build-dir ./build ${{ matrix.extra_args }}
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
