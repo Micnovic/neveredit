@@ -87,14 +87,14 @@ class ResourceLibrary:
     def entries(self):
         return list(self._entries)
 
-    def open_archive(self, path):
+    def open_archive(self, path, clear_workspace=True):
         path = os.path.abspath(os.fspath(path))
         if not is_supported_archive(path):
             raise ValueError('unsupported archive type: ' + path)
 
-        self.close_archive()
         erf = ERFFile()
         erf.fromFile(path)
+        self.close_archive(clear_workspace=clear_workspace)
         self.erf = erf
         self.archive_path = path
         self.manager = None  # old game/module keys no longer apply
@@ -102,14 +102,15 @@ class ResourceLibrary:
         self._rebuild_entries()
         return self.entries
 
-    def close_archive(self):
+    def close_archive(self, clear_workspace=True):
         if self.erf is not None:
             self.erf.close()
         self.erf = None
         self.archive_path = None
         self.strrefs = StrRefResolver()
         self.models.clear()
-        self.workspace.clear()
+        if clear_workspace:
+            self.workspace.clear()
         self._entries = []
 
     def attach_game(self, nwn_dir):

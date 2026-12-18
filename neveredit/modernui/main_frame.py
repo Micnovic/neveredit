@@ -300,7 +300,7 @@ class MainFrame(wx.Frame):
         self._set_status('Opening ' + os.path.basename(str(path)) + '...')
 
         def work(cancel):
-            entries = self.library.open_archive(path)
+            entries = self.library.open_archive(path, clear_workspace=False)
             return {'kind': 'open', 'path': os.path.abspath(str(path)), 'count': len(entries)}
 
         self.runner.submit(work)
@@ -583,6 +583,7 @@ class MainFrame(wx.Frame):
         kind = result.get('kind')
 
         if kind == 'open':
+            self.library.workspace.clear()
             path = result['path']
             self.prefs['LastModuleDir'] = os.path.dirname(path)
             recent = [p for p in (self.prefs.values.get('RecentModules') or [])

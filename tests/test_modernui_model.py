@@ -134,3 +134,20 @@ def test_extract_entries_preserves_bytes(tmp_path):
     repeated = extract_entries(library, entries, str(outdir))
     assert any('_1' in os.path.basename(path) for path in repeated)
     library.close()
+
+
+def test_open_archive_can_defer_workspace_clear(tmp_path):
+    first = build_module(tmp_path / 'first.mod')
+    second = build_module(tmp_path / 'second.mod')
+    library = ResourceLibrary()
+    library.open_archive(first)
+
+    events = []
+    library.workspace.subscribe(events.append)
+
+    library.open_archive(second, clear_workspace=False)
+    assert events == []
+
+    library.workspace.clear()
+    assert [e.kind for e in events] == ['cleared']
+    library.close()
