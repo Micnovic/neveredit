@@ -50,9 +50,11 @@ jobs:
           sudo apt-get install -y \
             libgtk-3-0t64 \
             libgl1 \
+            libegl1 \
             libglu1-mesa \
             libsdl2-2.0-0 \
-            libnotify4
+            libnotify4 \
+            xvfb
 
       - name: Install Python dependencies (macOS / Windows)
         if: matrix.platform != 'linux'
@@ -68,8 +70,13 @@ jobs:
             -f https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-24.04 \
             -e ".[gui,build]" pytest
 
-      - name: Run unit tests
+      - name: Run unit tests (macOS / Windows)
+        if: matrix.platform != 'linux'
         run: python -m pytest -q
+
+      - name: Run unit tests (Linux)
+        if: matrix.platform == 'linux'
+        run: xvfb-run -a python -m pytest -q
 
       - name: Build application bundle
         run: |

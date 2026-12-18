@@ -12,7 +12,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parents[1] / 'scripts'
 
 def test_default_pref_path_per_platform(tmp_path):
     mac = Preferences.default_pref_path(platform='darwin', env={}, home='/Users/alice')
-    assert mac.endswith('Library/Application Support/Neveredit/preferences.plist')
+    assert mac.replace('\\', '/').endswith('Library/Application Support/Neveredit/preferences.plist')
 
     win = Preferences.default_pref_path(
         platform='win32',
