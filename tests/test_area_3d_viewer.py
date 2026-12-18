@@ -17,8 +17,14 @@ def _model():
     )
 
 
+_APP = None
+
+
 def _viewer():
-    app = wx.App(False)
+    global _APP
+    if _APP is None:
+        _APP = wx.GetApp() or wx.App(False)
+    app = _APP
     frame = wx.Frame(None, size=(240, 200))
     try:
         viewer = Area3DViewer(frame, _model())

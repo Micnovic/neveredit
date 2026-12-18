@@ -198,6 +198,8 @@ def test_zoomed_map_pans_with_middle_button_and_clicks_use_scrolled_coords():
         wx.Yield()
 
         viewer.on_zoom_in(None)
+        viewer.on_zoom_in(None)
+        wx.Yield()
         viewer.canvas.Scroll(0, 0)
 
         down = wx.MouseEvent(wx.wxEVT_MIDDLE_DOWN)
