@@ -365,3 +365,52 @@ def test_screen_to_world_on_plane_hits_camera_target():
     assert pt[0] == pytest.approx(cam.target_x, abs=1e-3)
     assert pt[1] == pytest.approx(cam.target_y, abs=1e-3)
     assert pt[2] == pytest.approx(0.0)
+
+
+def test_remaining_categories_trigger_encounter_sound_store_roundtrip():
+    from neveredit.modernui.area_map_model import build_area_map_model
+
+    pts = [(10.0, 10.0, 0.0), (14.0, 10.0, 0.0), (14.0, 14.0, 0.0), (10.0, 14.0, 0.0)]
+    trig = blueprint_to_git_struct(
+        None, 'trigger', 0.0, 0.0, 0.0, template_resref='trg_trap', polygon_points=pts,
+    )
+    assert trig.type == 1
+    assert len(trig.entries['Geometry'][0]) == 4
+    assert trig.entries['Geometry'][0][1].entries['PointX'][0] == pytest.approx(4.0)
+
+    enc = blueprint_to_git_struct(
+        None, 'encounter', 0.0, 0.0, 0.0, template_resref='enc_goblins', polygon_points=pts,
+    )
+    assert enc.type == 7
+    assert enc.entries['SpawnPointList'][0] == []
+    assert enc.entries['Geometry'][0][2].entries['Y'][0] == pytest.approx(4.0)
+
+    snd = blueprint_to_git_struct(None, 'sound', 5.0, 7.0, 1.0, template_resref='snd_wind')
+    assert snd.type == 6
+
+    store = blueprint_to_git_struct(None, 'store', 8.0, 9.0, 0.0, template_resref='sto_shop')
+    assert store.type == 11
+
+    are = GFFFile()
+    are_root = GFFStruct(0xFFFFFFFF)
+    are.rootStructure = are_root
+    are_root.add('Width', 2, 'INT')
+    are_root.add('Height', 2, 'INT')
+    are_root.add('Tile_List', [], 'List')
+
+    git = GFFFile()
+    git_root = GFFStruct(0xFFFFFFFF)
+    git.rootStructure = git_root
+    git_root.add('TriggerList', [trig], 'List')
+    git_root.add('Encounter List', [enc], 'List')
+    git_root.add('SoundList', [snd], 'List')
+    git_root.add('StoreList', [store], 'List')
+
+    model = build_area_map_model(are, git)
+    kinds = {obj.kind: obj for obj in model.objects}
+    assert set(kinds.keys()) == {'trigger', 'encounter', 'sound', 'store'}
+    assert len(kinds['trigger'].footprint) == 4
+    assert kinds['trigger'].footprint[1] == pytest.approx((14.0, 10.0, 0.0))
+    assert len(kinds['encounter'].footprint) == 4
+    assert kinds['sound'].x == pytest.approx(5.0)
+    assert kinds['store'].x == pytest.approx(8.0)

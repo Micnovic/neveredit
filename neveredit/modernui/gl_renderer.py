@@ -15,7 +15,7 @@ from PIL import Image
 from OpenGL.GL import (
     GL_ARRAY_BUFFER, GL_BLEND, GL_COLOR_BUFFER_BIT, GL_DEPTH_BUFFER_BIT,
     GL_DEPTH_TEST, GL_DEPTH_WRITEMASK, GL_ELEMENT_ARRAY_BUFFER, GL_FLOAT,
-    GL_LINES, GL_LINE_LOOP, GL_LINEAR, GL_MODELVIEW, GL_ONE_MINUS_SRC_ALPHA,
+    GL_LINES, GL_LINE_LOOP, GL_LINE_STRIP, GL_LINEAR, GL_MODELVIEW, GL_ONE_MINUS_SRC_ALPHA,
     GL_PROJECTION,
     GL_FALSE, GL_QUADS, GL_REPEAT, GL_RENDER, GL_RGBA, GL_SELECT,
     GL_SRC_ALPHA, GL_STATIC_DRAW, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER,
@@ -149,7 +149,8 @@ class GLRenderer:
     def resize(self, width, height):
         glViewport(0, 0, max(1, int(width)), max(1, int(height)))
 
-    def render(self, scene, camera, width, height, textures=True, models=False):
+    def render(self, scene, camera, width, height, textures=True, models=False,
+               draft_polygon=None):
         """Draw *scene* from *camera* into the current GL context."""
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         self._setup_camera(camera, width, height)
@@ -165,6 +166,18 @@ class GLRenderer:
         self._draw_objects(
             scene, skip=model_backed_objects, camera=camera, aspect=aspect,
         )
+        if draft_polygon:
+            self._draw_draft_polygon(draft_polygon)
+
+    @staticmethod
+    def _draw_draft_polygon(points):
+        glDisable(GL_TEXTURE_2D)
+        glColor3f(1.0, 0.92, 0.25)
+        mode = GL_LINE_LOOP if len(points) >= 3 else GL_LINE_STRIP
+        glBegin(mode)
+        for px, py, pz in points:
+            glVertex3f(float(px), float(py), float(pz) + 0.2)
+        glEnd()
 
     def pick(self, scene, camera, x, y, width, height, models=False):
         """Return ``('tile'|'object', index)`` under a top-left pixel."""

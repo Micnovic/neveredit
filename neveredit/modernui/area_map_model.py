@@ -25,6 +25,8 @@ OBJECT_LISTS = (
     ('WaypointList', 'waypoint'),
     ('Encounter List', 'encounter'),
     ('TriggerList', 'trigger'),
+    ('SoundList', 'sound'),
+    ('StoreList', 'store'),
     ('List', 'item'),
 )
 

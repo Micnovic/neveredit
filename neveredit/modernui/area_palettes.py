@@ -269,11 +269,14 @@ class AreaPalettePanel(wx.Panel):
         self._on_select_mode = on_select_mode
 
         header = wx.BoxSizer(wx.HORIZONTAL)
-        self.mode_label = wx.StaticText(self, -1, 'Tool: Select')
+        self.mode_label = wx.StaticText(
+            self, -1, 'Tool: Select', style=wx.ST_ELLIPSIZE_END,
+        )
+        self.mode_label.SetMinSize((10, -1))
         self.mode_label.SetFont(self.mode_label.GetFont().Bold())
         self.select_btn = wx.Button(self, -1, 'Select', style=wx.BU_EXACTFIT)
         self.select_btn.Bind(wx.EVT_BUTTON, self._on_select_clicked)
-        header.Add(self.mode_label, 1, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 6)
+        header.Add(self.mode_label, 1, wx.ALIGN_CENTER_VERTICAL | wx.LEFT | wx.RIGHT, 6)
         header.Add(self.select_btn, 0, wx.ALL, 4)
 
         self.notebook = wx.Notebook(self, -1)
@@ -294,6 +297,8 @@ class AreaPalettePanel(wx.Panel):
 
     def set_tool_label(self, text):
         self.mode_label.SetLabel(text)
+        self.mode_label.SetToolTip(text)
+        self.Layout()
 
     def clear_brush_selections(self):
         self.tile_palette.clear_selection()

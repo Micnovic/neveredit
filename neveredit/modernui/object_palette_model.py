@@ -17,13 +17,14 @@ from neveredit.file.GFFFile import GFFStruct
 class ObjectCategorySpec:
     """Metadata for one object category in the Object Palette."""
 
-    key: str             # 'creature', 'placeable', 'door', 'waypoint', 'item'
+    key: str             # 'creature', 'placeable', 'door', 'waypoint', 'item', 'trigger', 'encounter', 'sound', 'store'
     label: str           # Display name in dropdown
     palette_resref: str  # e.g. 'creaturepalstd'
     blueprint_ext: str   # e.g. 'UTC'
     git_list_name: str   # e.g. 'Creature List'
     git_struct_id: int   # GFF struct ID inside the GIT list
     use_bearing: bool    # True -> X/Y/Z/Bearing; False -> XPosition/YPosition/ZPosition/XOrientation/YOrientation
+    is_polygon: bool = False  # True for Triggers and Encounters (drawn by vertices)
 
 
 CORE_OBJECT_CATEGORIES: Tuple[ObjectCategorySpec, ...] = (
@@ -70,6 +71,44 @@ CORE_OBJECT_CATEGORIES: Tuple[ObjectCategorySpec, ...] = (
         blueprint_ext='UTI',
         git_list_name='List',
         git_struct_id=0,
+        use_bearing=False,
+    ),
+    ObjectCategorySpec(
+        key='trigger',
+        label='Triggers',
+        palette_resref='triggerpalstd',
+        blueprint_ext='UTT',
+        git_list_name='TriggerList',
+        git_struct_id=1,
+        use_bearing=False,
+        is_polygon=True,
+    ),
+    ObjectCategorySpec(
+        key='encounter',
+        label='Encounters',
+        palette_resref='encounterpalstd',
+        blueprint_ext='UTE',
+        git_list_name='Encounter List',
+        git_struct_id=7,
+        use_bearing=False,
+        is_polygon=True,
+    ),
+    ObjectCategorySpec(
+        key='sound',
+        label='Sounds',
+        palette_resref='soundpalstd',
+        blueprint_ext='UTS',
+        git_list_name='SoundList',
+        git_struct_id=6,
+        use_bearing=False,
+    ),
+    ObjectCategorySpec(
+        key='store',
+        label='Stores',
+        palette_resref='storepalstd',
+        blueprint_ext='UTM',
+        git_list_name='StoreList',
+        git_struct_id=11,
         use_bearing=False,
     ),
 )
@@ -238,7 +277,8 @@ def _set_or_add(struct, name, value, gff_type):
 
 
 def blueprint_to_git_struct(blueprint_gff, category_key, x, y, z=0.0,
-                            bearing_deg=0.0, template_resref=None):
+                            bearing_deg=0.0, template_resref=None,
+                            polygon_points=None):
     """Convert a blueprint ``GFFFile`` (or root ``GFFStruct``) into a GIT instance struct."""
     spec = CATEGORY_BY_KEY[category_key]
     if blueprint_gff is not None:
@@ -260,6 +300,43 @@ def blueprint_to_git_struct(blueprint_gff, category_key, x, y, z=0.0,
 
     if template_resref:
         _set_or_add(inst, 'TemplateResRef', str(template_resref).strip().lower(), 'ResRef')
+
+    if spec.is_polygon:
+        pts = list(polygon_points or ())
+        if pts:
+            ox, oy, oz = float(pts[0][0]), float(pts[0][1]), float(pts[0][2])
+        else:
+            ox, oy, oz = float(x), float(y), float(z)
+            pts = [
+                (ox - 2.0, oy - 2.0, oz),
+                (ox + 2.0, oy - 2.0, oz),
+                (ox + 2.0, oy + 2.0, oz),
+                (ox - 2.0, oy + 2.0, oz),
+            ]
+        _set_or_add(inst, 'XPosition', ox, 'FLOAT')
+        _set_or_add(inst, 'YPosition', oy, 'FLOAT')
+        _set_or_add(inst, 'ZPosition', oz, 'FLOAT')
+
+        geom = []
+        if category_key == 'trigger':
+            for px, py, pz in pts:
+                s = GFFStruct(3)
+                s.add('PointX', float(px) - ox, 'FLOAT')
+                s.add('PointY', float(py) - oy, 'FLOAT')
+                s.add('PointZ', float(pz) - oz, 'FLOAT')
+                geom.append(s)
+        else:
+            # Encounter
+            for px, py, pz in pts:
+                s = GFFStruct(1)
+                s.add('X', float(px) - ox, 'FLOAT')
+                s.add('Y', float(py) - oy, 'FLOAT')
+                s.add('Z', float(pz) - oz, 'FLOAT')
+                geom.append(s)
+            if 'SpawnPointList' not in inst.entries:
+                inst.add('SpawnPointList', [], 'List')
+        _set_or_add(inst, 'Geometry', geom, 'List')
+        return inst
 
     rad = math.radians(float(bearing_deg) % 360.0)
     if spec.use_bearing:

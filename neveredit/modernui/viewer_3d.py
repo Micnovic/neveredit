@@ -76,6 +76,8 @@ class Area3DViewer(wx.Panel):
         self._tool_mode = 'select'
         self._active_tile_brush = None
         self._active_object_brush = None
+        self._polygon_points = []
+        self._polygon_hover_point = None
         self._tileset_catalog = self._load_tileset_catalog()
         self.palette_panel = None
         self.palette_button = None
@@ -174,6 +176,7 @@ class Area3DViewer(wx.Panel):
             )
             self._splitter.SplitVertically(self._viewport_panel, self.palette_panel, -260)
             self._splitter.SetSashGravity(1.0)
+            self._splitter.Bind(wx.EVT_SPLITTER_UNSPLIT, self._on_splitter_unsplit)
             sizer.Add(self._splitter, 1, wx.EXPAND)
         else:
             self._viewport_panel = self
@@ -196,11 +199,13 @@ class Area3DViewer(wx.Panel):
         self.canvas.Bind(wx.EVT_ERASE_BACKGROUND, lambda event: None)
         self.canvas.Bind(wx.EVT_LEFT_DOWN, self.on_left_down)
         self.canvas.Bind(wx.EVT_LEFT_UP, self.on_left_up)
+        self.canvas.Bind(wx.EVT_LEFT_DCLICK, self.on_left_dclick)
         self.canvas.Bind(wx.EVT_MIDDLE_DOWN, self.on_pan_start)
         self.canvas.Bind(wx.EVT_MIDDLE_UP, self.on_pan_end)
         self.canvas.Bind(wx.EVT_RIGHT_DOWN, self.on_right_down)
         self.canvas.Bind(wx.EVT_RIGHT_UP, self.on_pan_end)
         self.canvas.Bind(wx.EVT_MOTION, self.on_motion)
+        self.canvas.Bind(wx.EVT_LEAVE_WINDOW, self.on_leave_window)
         self.canvas.Bind(wx.EVT_MOUSEWHEEL, self.on_wheel)
         self.canvas.Bind(wx.EVT_KEY_DOWN, self.on_key_down)
         self.reset_button.Bind(wx.EVT_BUTTON, self.on_reset)
@@ -299,6 +304,22 @@ class Area3DViewer(wx.Panel):
         )
         return build_tileset_catalog(tileset, resref=resref, resolver=self.resolver)
 
+    def _is_palette_open(self):
+        return bool(
+            self._splitter is not None
+            and self.palette_panel is not None
+            and self._splitter.IsSplit()
+            and self.palette_panel.IsShown()
+        )
+
+    def _on_splitter_unsplit(self, event):
+        if self.palette_button is not None:
+            self.palette_button.SetValue(False)
+        if self.palette_panel is not None:
+            self.palette_panel.clear_brush_selections()
+        self.set_select_mode()
+        event.Skip()
+
     def _on_toggle_palettes(self, _event):
         if self._splitter is None or self.palette_panel is None:
             return
@@ -309,31 +330,65 @@ class Area3DViewer(wx.Panel):
         elif not show and self._splitter.IsSplit():
             self._splitter.Unsplit(self.palette_panel)
             self.palette_panel.Hide()
+            self.palette_panel.clear_brush_selections()
+            self.set_select_mode()
+        elif not show:
+            self.palette_panel.clear_brush_selections()
+            self.set_select_mode()
         self.Layout()
 
     def set_select_mode(self):
         self._tool_mode = 'select'
         self._active_tile_brush = None
         self._active_object_brush = None
+        self._polygon_points = []
+        self._polygon_hover_point = None
         if self.palette_panel is not None:
             self.palette_panel.set_tool_label('Tool: Select')
+        self.canvas.Refresh()
 
     def _on_palette_tile_selected(self, kind, brush_obj, orientation, height):
+        if not self._is_palette_open():
+            return
         self._tool_mode = 'paint_tile'
         self._active_tile_brush = (kind, brush_obj, orientation, height)
         self._active_object_brush = None
+        self._polygon_points = []
+        self._polygon_hover_point = None
         if self.palette_panel is not None:
             self.palette_panel.object_palette.clear_selection()
             label = getattr(brush_obj, 'label', None) or getattr(brush_obj, 'model', None) or str(kind)
             self.palette_panel.set_tool_label('Tile: {}'.format(label))
+        self.canvas.Refresh()
 
     def _on_palette_object_selected(self, category_key, resref, name):
-        self._tool_mode = 'paint_object'
+        if not self._is_palette_open():
+            return
+        spec = CATEGORY_BY_KEY.get(category_key)
         self._active_object_brush = (category_key, resref, name)
         self._active_tile_brush = None
+        self._polygon_points = []
+        self._polygon_hover_point = None
+        if spec is not None and spec.is_polygon:
+            self._tool_mode = 'draw_polygon'
+        else:
+            self._tool_mode = 'paint_object'
         if self.palette_panel is not None:
             self.palette_panel.tile_palette.clear_selection()
-            self.palette_panel.set_tool_label('Place: {}'.format(name or resref))
+            self._update_polygon_label()
+        self.canvas.Refresh()
+
+    def _update_polygon_label(self):
+        if self.palette_panel is None or self._active_object_brush is None:
+            return
+        _cat, resref, name = self._active_object_brush
+        label = name or resref
+        if self._tool_mode == 'draw_polygon':
+            self.palette_panel.set_tool_label(
+                'Draw: {} ({} pts — Enter/DblClick)'.format(label, len(self._polygon_points)),
+            )
+        else:
+            self.palette_panel.set_tool_label('Place: {}'.format(label))
 
     def paint_tile_at(self, gx, gy, brush_kind, brush_obj, orientation=0, height=None):
         """Apply a tile brush at grid cell ``(gx, gy)`` via ``BatchEditAreaTilesCommand``."""
@@ -393,9 +448,66 @@ class Area3DViewer(wx.Panel):
         self.workspace.execute_command(self.git_key, cmd, source=self)
         return True
 
+    def place_polygon_object(self, category_key, resref, polygon_points):
+        """Instantiate a polygon object (Trigger/Encounter) from *polygon_points*."""
+        if not self.can_edit_git or len(polygon_points) < 3:
+            return False
+        spec = CATEGORY_BY_KEY.get(category_key)
+        if spec is None or not spec.is_polygon:
+            return False
+        bp_gff = (
+            self.resources.get_parsed_resource(resref, spec.blueprint_ext)
+            if self.resources is not None else None
+        )
+        p0 = polygon_points[0]
+        inst = blueprint_to_git_struct(
+            bp_gff, category_key, p0[0], p0[1], p0[2],
+            template_resref=resref, polygon_points=polygon_points,
+        )
+        cmd = AddAreaObjectCommand(
+            self.git_gff, spec.git_list_name, inst,
+            label='Add {} {}'.format(spec.key, resref),
+        )
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+        return True
+
+    def finish_draft_polygon(self):
+        """Commit the current draft polygon if it has at least 3 vertices."""
+        if self._tool_mode != 'draw_polygon' or self._active_object_brush is None:
+            return False
+        if len(self._polygon_points) < 3:
+            return False
+        cat_key, resref, _name = self._active_object_brush
+        pts = list(self._polygon_points)
+        self._polygon_points = []
+        self._polygon_hover_point = None
+        self._update_polygon_label()
+        ok = self.place_polygon_object(cat_key, resref, pts)
+        self.canvas.Refresh()
+        return ok
+
+    def on_left_dclick(self, event):
+        if self._tool_mode == 'draw_polygon' and len(self._polygon_points) >= 3:
+            self.finish_draft_polygon()
+            return
+        event.Skip()
+
     def on_key_down(self, event):
         code = event.GetKeyCode()
+        if code in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and self._tool_mode == 'draw_polygon':
+            self.finish_draft_polygon()
+            return
+        if code == wx.WXK_BACK and self._tool_mode == 'draw_polygon' and self._polygon_points:
+            self._polygon_points.pop()
+            self._update_polygon_label()
+            self.canvas.Refresh()
+            return
         if code == wx.WXK_ESCAPE and self._tool_mode != 'select':
+            if self._tool_mode == 'draw_polygon' and self._polygon_points:
+                self._polygon_points = []
+                self._update_polygon_label()
+                self.canvas.Refresh()
+                return
             if self.palette_panel is not None:
                 self.palette_panel.clear_brush_selections()
             self.set_select_mode()
@@ -520,10 +632,16 @@ class Area3DViewer(wx.Panel):
         self.context.SetCurrent(self.canvas)
         width, height = self.canvas.GetClientSize()
         if width > 0 and height > 0:
+            draft = None
+            if self._polygon_points:
+                draft = list(self._polygon_points)
+                if self._polygon_hover_point is not None:
+                    draft.append(self._polygon_hover_point)
             self.renderer.render(
                 self.scene, self.camera, width, height,
                 textures=self._textures_enabled,
                 models=self._models_enabled,
+                draft_polygon=draft,
             )
             self.canvas.SwapBuffers()
         event.Skip()
@@ -624,8 +742,24 @@ class Area3DViewer(wx.Panel):
             self.canvas.CaptureMouse()
         event.Skip()
 
+    def on_leave_window(self, event):
+        if self._polygon_hover_point is not None:
+            self._polygon_hover_point = None
+            self.canvas.Refresh()
+        event.Skip()
+
     def on_motion(self, event):
         if self._drag is None:
+            if self._tool_mode == 'draw_polygon' and self._polygon_points:
+                width, height = self.canvas.GetClientSize()
+                plane_z = self._polygon_points[-1][2]
+                pt = screen_to_world_on_plane(
+                    self.camera, event.GetX(), event.GetY(), width, height,
+                    plane_z=plane_z,
+                )
+                if pt != self._polygon_hover_point:
+                    self._polygon_hover_point = pt
+                    self.canvas.Refresh()
             event.Skip()
             return
         drag = self._drag
@@ -671,25 +805,40 @@ class Area3DViewer(wx.Panel):
             self.scene, self.camera, x, y, width, height,
             models=self._models_enabled,
         )
-        if self._tool_mode == 'paint_tile' and self._active_tile_brush is not None:
-            if hit is not None and hit[0] == 'tile':
-                tile = self.scene.tiles[hit[1]]
-                kind, brush_obj, ori, h = self._active_tile_brush
-                self.paint_tile_at(tile.x, tile.y, kind, brush_obj, orientation=ori, height=h)
-            return
-        if self._tool_mode == 'paint_object' and self._active_object_brush is not None:
-            cat_key, resref, _name = self._active_object_brush
-            plane_z = 0.0
-            if hit is not None and hit[0] == 'tile':
-                plane_z = self.scene.tiles[hit[1]].z
-            elif hit is not None and hit[0] == 'object':
-                plane_z = self.scene.objects[hit[1]].z
-            world_pt = screen_to_world_on_plane(
-                self.camera, x, y, width, height, plane_z=plane_z,
-            )
-            if world_pt is not None:
-                self.place_object_at(cat_key, resref, world_pt[0], world_pt[1], world_pt[2])
-            return
+        if self._is_palette_open():
+            if self._tool_mode == 'paint_tile' and self._active_tile_brush is not None:
+                if hit is not None and hit[0] == 'tile':
+                    tile = self.scene.tiles[hit[1]]
+                    kind, brush_obj, ori, h = self._active_tile_brush
+                    self.paint_tile_at(tile.x, tile.y, kind, brush_obj, orientation=ori, height=h)
+                return
+            if self._tool_mode == 'draw_polygon' and self._active_object_brush is not None:
+                plane_z = 0.0
+                if hit is not None and hit[0] == 'tile':
+                    plane_z = self.scene.tiles[hit[1]].z
+                elif hit is not None and hit[0] == 'object':
+                    plane_z = self.scene.objects[hit[1]].z
+                world_pt = screen_to_world_on_plane(
+                    self.camera, x, y, width, height, plane_z=plane_z,
+                )
+                if world_pt is not None:
+                    self._polygon_points.append(world_pt)
+                    self._update_polygon_label()
+                    self.canvas.Refresh()
+                return
+            if self._tool_mode == 'paint_object' and self._active_object_brush is not None:
+                cat_key, resref, _name = self._active_object_brush
+                plane_z = 0.0
+                if hit is not None and hit[0] == 'tile':
+                    plane_z = self.scene.tiles[hit[1]].z
+                elif hit is not None and hit[0] == 'object':
+                    plane_z = self.scene.objects[hit[1]].z
+                world_pt = screen_to_world_on_plane(
+                    self.camera, x, y, width, height, plane_z=plane_z,
+                )
+                if world_pt is not None:
+                    self.place_object_at(cat_key, resref, world_pt[0], world_pt[1], world_pt[2])
+                return
         if hit is None:
             self._selection = None
             self._hide_detail()

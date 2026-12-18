@@ -30,6 +30,8 @@ OBJECT_COLOURS = {
     'waypoint': (150, 226, 150),
     'encounter': (188, 132, 224),
     'trigger': (240, 132, 192),
+    'sound': (96, 214, 214),
+    'store': (244, 152, 76),
     'item': (200, 200, 212),
 }
 DEFAULT_OBJECT_COLOUR = (180, 180, 190)
