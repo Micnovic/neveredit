@@ -164,27 +164,23 @@ What you can do today:
 
 | Group | Extensions | Status |
 | --- | --- | --- |
-| GFF objects | IFO, BIC, UTC, UTI, UTD, UTP, UTW, UTT, UTS, UTE, UTM, FAC, JRL, GUI, ITP, PTM, PTT, GFF, GIC | Editable properties + editable GFF tree |
-| Maps | ARE, GIT | Editable 3D + 2D maps (with tile/object palettes) + editable properties + editable GFF |
-| Dialogs | DLG | Editable conversation tree + editable properties + editable GFF |
+| Domain GFF editors | IFO, BIC, UTC, UTI, UTD, UTP, UTT, UTS, UTE, UTM, FAC, JRL | Dedicated tabbed domain editors (2DA-backed) + editable properties + editable GFF tree |
+| Other GFF objects | UTW, GUI, ITP, PTM, PTT, GFF, GIC | Editable properties + editable GFF tree |
+| Maps | ARE, GIT | Editable 3D + 2D maps (Area Wizard, Resize, palettes, Walkmesh, overlays, Tile Lights, Polygon editor, Snap, Atmosphere) + properties + GFF |
+| Dialogs | DLG | Editable conversation tree (Copy/Paste as Link, reorder, Dialog Props, tokens, Quest/Sound/Anim, Edit/New Script) + properties + GFF |
 | Tables | 2DA | Editable grid |
 | Images | BMP, TGA, DDS, PNG, JPG, JPEG | Image viewer + Replace from File |
 | Audio | WAV, BMU, MP3 | Audio player (Play/Stop) + Replace from File |
-| Text | NSS, TXT, INI, TXI, SET, PLT, MDL | Editable text / NWScript editor (syntax highlighting for NSS) |
-| Strings | TLK | String list (first 1000 entries only) |
-| Hex only | NCS, WOK, DWK, PWK, SSF, DFT, LTR, NDB, INVALID, unknown | Hex fallback |
-
-Every resource can be opened technically, but the last group has no semantic viewer yet.
+| Soundsets | SSF | SoundSet slot table with StrRef labels + Hex fallback |
+| Tilesets & Models | SET, MDL | Searchable Tileset table / Model node & animation inspector + editable text |
+| Scripts & Bytecode | NSS, NCS | NWScript editor (highlighting, autocomplete, calltips, Reference, Find/Replace, `nwn_script_comp`/`nwnsc` + built-in `NCS V1.0` compiler, Script Wizard) & `NCS` bytecode disassembler |
+| Walkmeshes | WOK, DWK, PWK | ASCII walkmesh parser & 2D/3D area overlay |
+| Strings | TLK | Virtualized searchable TLK viewer/editor (full table, no 1000-entry limit) + binary `TLK V3.0` export |
+| Text | TXT, INI, TXI, PLT | Editable text view |
+| Hex only | DFT, LTR, NDB, INVALID, unknown | Hex fallback |
 
 #### Remaining work
 
-Priority order:
-
-1. **SSF sound sets** — `SoundSetFile` already exists; show a table of sound variants with strref labels instead of hex.
-2. **SET tilesets** — a visual grid of all tiles with IDs and TGA names instead of plain text; this fits well with the area map.
-3. **TLK** — a full virtualized table with search and pagination, without the 1000-entry limit; show both `dialog.tlk` and custom module TLK files.
-4. **Walkmeshes (`WOK`, `DWK`, `PWK`)** — parse into a wx-free model and overlay a 2D triangle/edge view on the area map; 3D later.
-5. **MDL viewer** — area tile and object models are parsed with vendored `cleanmodels` and drawn in the 3D map; a standalone node/mesh/animation tree viewer is still pending.
-6. **NCS bytecode disassembler** — NWScript syntax highlighting for `NSS` is done; an `NCS` bytecode disassembler is still pending.
-7. **Small gaps** — classify `DFT`, `LTR` and `NDB` as `TEXT`; show `ITP`/`PTM`/`PTT` palettes and `GIC` as tables/grids.
-8. **Archives (`KEY`/`BIF`/`ERF`)** — an inspector for installed data and module contents.
+1. **3D rendering polish** — equipped creature armour/weapons/cloaks/wings, skeletal skinning/animations, doors, and particle/VFX rendering.
+2. **Standalone 3D model preview** — embed an interactive 3D preview canvas inside `MDLViewerPanel` and creature/item appearance tabs.
+3. **Small gaps** — classify `DFT`, `LTR`, and `NDB` as `TEXT`; show `ITP`/`PTM`/`PTT` palettes and `GIC` as tables/grids; direct audio playback inside `SSFViewerPanel`.
