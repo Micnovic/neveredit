@@ -5,6 +5,15 @@ import os
 
 import wx
 
+from neveredit.edit import (
+    CREATABLE_RESOURCE_TYPES,
+    compile_all_scripts,
+    create_new_module_file,
+    create_template_resource,
+    export_entries_to_erf,
+    import_erf_into_workspace,
+    validate_resref,
+)
 from neveredit.util import Preferences
 from neveredit.util.nwn_paths import configured_nwn_dir, find_nwn_key
 
@@ -12,6 +21,7 @@ from .archive import supported_extensions_label
 from .drop_target import ModuleDropTarget
 from .extraction import extract_entries
 from .log_panel import LogPanel, WxLogHandler
+from .module_props_dialog import ModulePropertiesDialog
 from .prefs_dialog import PreferencesDialog
 from .progress import BackgroundRunner, EVT_PROGRESS, EVT_RESULT
 from .resource_model import ResourceLibrary
@@ -142,6 +152,7 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_TIMER, self.on_filter_timer, self._filter_timer)
         self.resource_list.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_entry_selected)
         self.resource_list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self.on_entry_activated)
+        self.resource_list.Bind(wx.EVT_LIST_ITEM_RIGHT_CLICK, self.on_entry_right_click)
 
         filter_sizer = wx.BoxSizer(wx.HORIZONTAL)
         filter_sizer.Add(self.search, 1, wx.EXPAND | wx.ALL, 4)
@@ -191,6 +202,8 @@ class MainFrame(wx.Frame):
         # Bind by id (not by menu item) so the matching toolbar buttons use the
         # same handlers: EVT_TOOL and EVT_MENU share an event type in wxWidgets.
         file_menu = wx.Menu()
+        self.Bind(wx.EVT_MENU, self.on_new_module, id=wx.ID_NEW)
+        file_menu.Append(wx.ID_NEW, 'New Module...\tCtrl+N')
         self.Bind(wx.EVT_MENU, self.on_open, id=wx.ID_OPEN)
         file_menu.Append(wx.ID_OPEN, 'Open Module...\tCtrl+O')
         self.recent_menu = wx.Menu()
@@ -204,6 +217,14 @@ class MainFrame(wx.Frame):
         self.revert_menu_id = wx.NewIdRef()
         self.Bind(wx.EVT_MENU, self.on_revert_resource, id=self.revert_menu_id)
         self.revert_menu_item = file_menu.Append(self.revert_menu_id, 'Revert Resource')
+        file_menu.AppendSeparator()
+
+        self.import_erf_menu_id = wx.NewIdRef()
+        self.export_erf_menu_id = wx.NewIdRef()
+        self.Bind(wx.EVT_MENU, self.on_import_erf, id=self.import_erf_menu_id)
+        self.import_erf_menu_item = file_menu.Append(self.import_erf_menu_id, 'Import ERF...')
+        self.Bind(wx.EVT_MENU, self.on_export_erf, id=self.export_erf_menu_id)
+        self.export_erf_menu_item = file_menu.Append(self.export_erf_menu_id, 'Export Selected to ERF...')
         file_menu.AppendSeparator()
 
         self.extract_selected_menu_id = wx.NewIdRef()
@@ -224,6 +245,28 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, self.on_redo, id=wx.ID_REDO)
         self.redo_menu_item = edit_menu.Append(wx.ID_REDO, 'Redo\tCtrl+Shift+Z')
 
+        module_menu = wx.Menu()
+        self.module_props_menu_id = wx.NewIdRef()
+        self.new_resource_menu_id = wx.NewIdRef()
+        self.dup_resource_menu_id = wx.NewIdRef()
+        self.rename_resource_menu_id = wx.NewIdRef()
+        self.del_resource_menu_id = wx.NewIdRef()
+        self.compile_all_menu_id = wx.NewIdRef()
+        self.Bind(wx.EVT_MENU, self.on_module_properties, id=self.module_props_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_new_resource, id=self.new_resource_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_duplicate_resource, id=self.dup_resource_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_rename_resource, id=self.rename_resource_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_delete_resource, id=self.del_resource_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_compile_all_scripts, id=self.compile_all_menu_id)
+        self.module_props_menu_item = module_menu.Append(self.module_props_menu_id, 'Module Properties...')
+        module_menu.AppendSeparator()
+        self.new_resource_menu_item = module_menu.Append(self.new_resource_menu_id, 'New Resource...')
+        self.dup_resource_menu_item = module_menu.Append(self.dup_resource_menu_id, 'Duplicate Resource...')
+        self.rename_resource_menu_item = module_menu.Append(self.rename_resource_menu_id, 'Rename Resource...')
+        self.del_resource_menu_item = module_menu.Append(self.del_resource_menu_id, 'Delete Resource')
+        module_menu.AppendSeparator()
+        self.compile_all_menu_item = module_menu.Append(self.compile_all_menu_id, 'Compile All Scripts\tCtrl+Shift+B')
+
         nwn_menu = wx.Menu()
         self.attach_game_menu_id = wx.NewIdRef()
         self.Bind(wx.EVT_MENU, self.on_attach_game, id=self.attach_game_menu_id)
@@ -243,6 +286,7 @@ class MainFrame(wx.Frame):
 
         menubar.Append(file_menu, '&File')
         menubar.Append(edit_menu, '&Edit')
+        menubar.Append(module_menu, '&Module')
         menubar.Append(nwn_menu, '&NWN')
         menubar.Append(view_menu, '&View')
         menubar.Append(help_menu, '&Help')
@@ -613,9 +657,10 @@ class MainFrame(wx.Frame):
         elif kind == 'save':
             saved_path = result['path']
             payload = result.get('payload') or {}
+            removals = result.get('removals') or set()
             in_place = result.get('in_place', True)
             if in_place:
-                self.library.workspace.mark_saved(payload)
+                self.library.workspace.mark_saved(payload, removals)
             self.progress.SetValue(100)
             self._update_edit_ui()
             self.resource_list.Refresh()
@@ -673,7 +718,9 @@ class MainFrame(wx.Frame):
     # ------------------------------------------------------------------
     def _on_workspace_event(self, event):
         self._update_edit_ui()
-        if event.kind in ('dirty_changed', 'saved', 'reverted', 'cleared'):
+        if event.kind in ('resource_added', 'resource_deleted'):
+            self._request_filter(select_first=False)
+        elif event.kind in ('dirty_changed', 'saved', 'reverted', 'cleared'):
             self.resource_list.Refresh()
 
     def _update_edit_ui(self):
@@ -683,11 +730,24 @@ class MainFrame(wx.Frame):
 
         self.save_menu_item.Enable(has_archive and has_dirty)
         self.save_as_menu_item.Enable(has_archive)
+        self.import_erf_menu_item.Enable(has_archive)
+        self.export_erf_menu_item.Enable(has_archive)
+        self.module_props_menu_item.Enable(
+            has_archive and self.library.find_entry('module', 'IFO') is not None
+        )
+        self.new_resource_menu_item.Enable(has_archive)
+        self.compile_all_menu_item.Enable(has_archive)
+
+        entry = self.viewers.current_entry
+        is_mod_entry = bool(entry is not None and getattr(entry, 'source', None) == 'module')
+        self.dup_resource_menu_item.Enable(has_archive and entry is not None)
+        self.rename_resource_menu_item.Enable(has_archive and is_mod_entry)
+        self.del_resource_menu_item.Enable(has_archive and is_mod_entry)
+
         toolbar = self.GetToolBar()
         if toolbar is not None:
             toolbar.EnableTool(wx.ID_SAVE, has_archive and has_dirty)
 
-        entry = self.viewers.current_entry
         doc = ws.get_document(entry.key) if entry is not None else None
         self.revert_menu_item.Enable(doc is not None and doc.is_dirty)
 
@@ -727,9 +787,10 @@ class MainFrame(wx.Frame):
             return False
         if choice == wx.ID_YES:
             payload = self.library.workspace.collect_save_payload()
+            removals = self.library.workspace.collect_removals()
             try:
-                self.library.save_archive(overrides=payload)
-                self.library.workspace.mark_saved(payload)
+                self.library.save_archive(overrides=payload, removals=removals)
+                self.library.workspace.mark_saved(payload, removals)
             except Exception as exc:
                 wx.MessageBox(
                     'Failed to save archive:\n{}'.format(exc),
@@ -743,6 +804,7 @@ class MainFrame(wx.Frame):
             return
         try:
             payload = self.library.workspace.collect_save_payload()
+            removals = self.library.workspace.collect_removals()
         except Exception as exc:
             wx.MessageBox(
                 'Failed to serialize edited resources:\n{}'.format(exc),
@@ -764,12 +826,14 @@ class MainFrame(wx.Frame):
             dest = self.library.save_archive(
                 target_path=target_path,
                 overrides=payload,
+                removals=removals,
                 progress_cb=progress,
             )
             return {
                 'kind': 'save',
                 'path': dest,
                 'payload': payload,
+                'removals': removals,
                 'in_place': in_place,
             }
 
@@ -818,3 +882,267 @@ class MainFrame(wx.Frame):
         cmd = self.library.workspace.redo_any(keys)
         if cmd is not None:
             self._set_status('Redid ' + cmd.label)
+
+    # ------------------------------------------------------------------
+    # Module & Resource Lifecycle handlers (Stage 1)
+    # ------------------------------------------------------------------
+    def _selected_entries(self):
+        selected = []
+        idx = self.resource_list.GetFirstSelected()
+        while idx != -1:
+            if 0 <= idx < len(self._visible_entries):
+                selected.append(self._visible_entries[idx])
+            idx = self.resource_list.GetNextSelected(idx)
+        return selected
+
+    def on_entry_right_click(self, event):
+        if self.library.erf is None:
+            return
+        menu = wx.Menu()
+        menu.Append(self.new_resource_menu_id, 'New Resource...')
+        entry = self.viewers.current_entry
+        if entry is not None:
+            menu.Append(self.dup_resource_menu_id, 'Duplicate Resource...')
+            if getattr(entry, 'source', None) == 'module':
+                menu.Append(self.rename_resource_menu_id, 'Rename Resource...')
+                menu.Append(self.del_resource_menu_id, 'Delete Resource')
+            menu.AppendSeparator()
+            menu.Append(self.export_erf_menu_id, 'Export Selected to ERF...')
+            menu.Append(self.extract_selected_menu_id, 'Extract Selected...')
+        self.PopupMenu(menu)
+        menu.Destroy()
+
+    def on_new_module(self, event):
+        if not self._confirm_discard_dirty():
+            return
+        default_dir = self.prefs.values.get('LastModuleDir') or os.getcwd()
+        dialog = wx.FileDialog(
+            self, 'Create New Module',
+            defaultDir=default_dir,
+            defaultFile='new_module.mod',
+            wildcard='NWN Module (*.mod)|*.mod|All files|*.*',
+            style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
+        )
+        if dialog.ShowModal() != wx.ID_OK:
+            dialog.Destroy()
+            return
+        path = dialog.GetPath()
+        dialog.Destroy()
+        name = os.path.splitext(os.path.basename(path))[0] or 'New Module'
+        try:
+            create_new_module_file(path, name=name, tag=name[:32])
+        except Exception as exc:
+            wx.MessageBox(
+                'Failed to create module:\n{}'.format(exc),
+                'New Module Error', wx.OK | wx.ICON_ERROR, self,
+            )
+            return
+        self.open_archive_path(path)
+
+    def on_new_resource(self, event):
+        if self.library.erf is None:
+            return
+        dlg = wx.Dialog(self, -1, 'New Resource', size=(380, 180))
+        grid = wx.FlexGridSizer(cols=2, vgap=8, hgap=10)
+        grid.AddGrowableCol(1, 1)
+        grid.Add(wx.StaticText(dlg, -1, 'ResRef (<=16 chars):'), 0, wx.ALIGN_CENTER_VERTICAL)
+        resref_ctrl = wx.TextCtrl(dlg, -1, 'new_script')
+        grid.Add(resref_ctrl, 1, wx.EXPAND)
+        grid.Add(wx.StaticText(dlg, -1, 'Type:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        type_choice = wx.Choice(
+            dlg, -1, choices=[label for _ext, label in CREATABLE_RESOURCE_TYPES],
+        )
+        type_choice.SetSelection(0)
+        grid.Add(type_choice, 1, wx.EXPAND)
+        btns = dlg.CreateButtonSizer(wx.OK | wx.CANCEL)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(grid, 1, wx.EXPAND | wx.ALL, 12)
+        sizer.Add(btns, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        dlg.SetSizer(sizer)
+        dlg.CentreOnParent()
+        if dlg.ShowModal() != wx.ID_OK:
+            dlg.Destroy()
+            return
+        raw_resref = resref_ctrl.GetValue()
+        ext = CREATABLE_RESOURCE_TYPES[type_choice.GetSelection()][0]
+        dlg.Destroy()
+        try:
+            clean_resref = validate_resref(raw_resref)
+            raw_bytes = create_template_resource(clean_resref, ext)
+            entry = self.library.add_module_resource(clean_resref, ext, raw_bytes)
+        except Exception as exc:
+            wx.MessageBox(str(exc), 'New Resource Error', wx.OK | wx.ICON_ERROR, self)
+            return
+        self._set_status('Created ' + entry.name)
+
+    def on_duplicate_resource(self, event):
+        entry = self.viewers.current_entry
+        if self.library.erf is None or entry is None:
+            return
+        dlg = wx.TextEntryDialog(
+            self,
+            'New ResRef for copy of {} (<=16 chars):'.format(entry.name),
+            'Duplicate Resource',
+            value=(entry.resref[:12] + '_cpy')[:16],
+        )
+        if dlg.ShowModal() != wx.ID_OK:
+            dlg.Destroy()
+            return
+        new_resref = dlg.GetValue()
+        dlg.Destroy()
+        try:
+            created = self.library.duplicate_module_resource(entry, new_resref)
+        except Exception as exc:
+            wx.MessageBox(str(exc), 'Duplicate Error', wx.OK | wx.ICON_ERROR, self)
+            return
+        self._set_status('Duplicated to ' + created.name)
+
+    def on_rename_resource(self, event):
+        entry = self.viewers.current_entry
+        if self.library.erf is None or entry is None or entry.source != 'module':
+            return
+        dlg = wx.TextEntryDialog(
+            self,
+            'New ResRef for {} (<=16 chars):'.format(entry.name),
+            'Rename Resource',
+            value=entry.resref,
+        )
+        if dlg.ShowModal() != wx.ID_OK:
+            dlg.Destroy()
+            return
+        new_resref = dlg.GetValue()
+        dlg.Destroy()
+        try:
+            renamed = self.library.rename_module_resource(entry, new_resref)
+        except Exception as exc:
+            wx.MessageBox(str(exc), 'Rename Error', wx.OK | wx.ICON_ERROR, self)
+            return
+        self.viewers.clear()
+        self._set_status('Renamed to ' + renamed.name)
+
+    def on_delete_resource(self, event):
+        entry = self.viewers.current_entry
+        if self.library.erf is None or entry is None or entry.source != 'module':
+            return
+        answer = wx.MessageBox(
+            'Delete {} from the module?'.format(entry.name),
+            'Delete Resource',
+            wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+            self,
+        )
+        if answer != wx.YES:
+            return
+        try:
+            self.library.delete_module_resource(entry)
+        except Exception as exc:
+            wx.MessageBox(str(exc), 'Delete Error', wx.OK | wx.ICON_ERROR, self)
+            return
+        self.viewers.clear()
+        self._set_status('Deleted ' + entry.name)
+
+    def on_import_erf(self, event):
+        if self.library.erf is None:
+            return
+        dialog = wx.FileDialog(
+            self, 'Import ERF Archive',
+            wildcard=MODULE_WILDCARD,
+            style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
+        )
+        if dialog.ShowModal() != wx.ID_OK:
+            dialog.Destroy()
+            return
+        path = dialog.GetPath()
+        dialog.Destroy()
+        try:
+            res = import_erf_into_workspace(path, self.library, overwrite=False)
+        except Exception as exc:
+            wx.MessageBox(
+                'Failed to import ERF:\n{}'.format(exc),
+                'Import ERF Error', wx.OK | wx.ICON_ERROR, self,
+            )
+            return
+        msg = 'Imported {} resource(s) ({} overwritten, {} skipped).'.format(
+            len(res.added), len(res.overwritten), len(res.skipped),
+        )
+        self._set_status(msg)
+        wx.MessageBox(msg, 'Import ERF', wx.OK | wx.ICON_INFORMATION, self)
+
+    def on_export_erf(self, event):
+        if self.library.erf is None:
+            return
+        entries = self._selected_entries()
+        if not entries and self.viewers.current_entry is not None:
+            entries = [self.viewers.current_entry]
+        if not entries:
+            wx.MessageBox('Select one or more resources to export.', 'Export ERF', wx.OK, self)
+            return
+        dialog = wx.FileDialog(
+            self, 'Export to ERF Archive',
+            defaultFile='export.erf',
+            wildcard='NWN ERF (*.erf)|*.erf|All files|*.*',
+            style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
+        )
+        if dialog.ShowModal() != wx.ID_OK:
+            dialog.Destroy()
+            return
+        path = dialog.GetPath()
+        dialog.Destroy()
+        try:
+            count = export_entries_to_erf(path, self.library, entries)
+        except Exception as exc:
+            wx.MessageBox(
+                'Failed to export ERF:\n{}'.format(exc),
+                'Export ERF Error', wx.OK | wx.ICON_ERROR, self,
+            )
+            return
+        msg = 'Exported {} resource(s) to {}.'.format(count, os.path.basename(path))
+        self._set_status(msg)
+        wx.MessageBox(msg, 'Export ERF', wx.OK | wx.ICON_INFORMATION, self)
+
+    def on_module_properties(self, event):
+        if self.library.erf is None:
+            return
+        ifo_entry = self.library.find_entry('module', 'IFO')
+        if ifo_entry is None:
+            wx.MessageBox(
+                'No module.ifo found in the current archive.',
+                'Module Properties', wx.OK | wx.ICON_INFORMATION, self,
+            )
+            return
+        doc = self.library.workspace.get_document(ifo_entry.key)
+        if doc is None:
+            raw = self.library.read_bytes(ifo_entry)
+            doc = self.library.workspace.open_document(ifo_entry, raw)
+        if doc is None:
+            return
+        dlg = ModulePropertiesDialog(self, self.library, ifo_entry, doc.model)
+        if dlg.ShowModal() == wx.ID_OK:
+            self._set_status('Updated module.ifo properties')
+        dlg.Destroy()
+
+    def on_compile_all_scripts(self, event):
+        if self.library.erf is None:
+            return
+        comp_path = self.prefs.values.get('ScriptCompilerPath') or None
+        nwn_dir = self.library.game_dir or self.prefs.values.get('NWNAppDir')
+        results = compile_all_scripts(
+            self.library, compiler_path=comp_path, nwn_dir=nwn_dir,
+        )
+        succeeded = 0
+        failed = []
+        for res in results:
+            if res.ok and res.ncs_bytes is not None:
+                self.library.add_module_resource(res.resref, 'NCS', res.ncs_bytes)
+                succeeded += 1
+            else:
+                failed.append('{}: {}'.format(res.resref, res.error or 'error'))
+        summary = 'Compiled {} / {} script(s).'.format(succeeded, len(results))
+        if failed:
+            summary += '\n\nFailed:\n' + '\n'.join(failed[:15])
+        self._set_status('Compiled {}/{} scripts'.format(succeeded, len(results)))
+        wx.MessageBox(
+            summary,
+            'Compile All Scripts',
+            wx.OK | (wx.ICON_WARNING if failed else wx.ICON_INFORMATION),
+            self,
+        )

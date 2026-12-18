@@ -70,6 +70,12 @@ def _manager_reader(manager, key):
     return read
 
 
+def _workspace_reader(workspace, key):
+    def read():
+        return workspace.get_override_bytes(key) or b''
+    return read
+
+
 class ResourceLibrary:
     """Open archives and produce display-ready resource information."""
 
@@ -155,18 +161,68 @@ class ResourceLibrary:
                 return override
         return entry.reader() or b''
 
-    def save_archive(self, target_path=None, overrides=None, progress_cb=None):
-        """Atomically save the open archive with *overrides* (``{key: bytes}``)."""
+    def save_archive(self, target_path=None, overrides=None, removals=None, progress_cb=None):
+        """Atomically save the open archive with *overrides* (``{key: bytes}``) and *removals*."""
         if self.erf is None:
             raise IOError('No archive is currently open')
         dest = self.erf.save_with_overrides(
             target_path=target_path,
             overrides=overrides,
+            removals=removals,
             progress_cb=progress_cb,
         )
         if target_path is None or os.path.abspath(os.fspath(target_path)) == os.path.abspath(self.archive_path):
             self._rebuild_entries()
         return dest
+
+    def add_module_resource(self, resref, ext, raw_bytes, source=None):
+        """Stage a new or replaced resource in the open module and refresh entries."""
+        from neveredit.edit.module_factory import validate_resref
+        if self.erf is None:
+            raise IOError('No archive is currently open')
+        clean_resref = validate_resref(resref)
+        clean_ext = str(ext or '').strip().upper().lstrip('.')
+        key = ResourceManager.keyFromName('{}.{}'.format(clean_resref, clean_ext))
+        self.workspace.add_resource(key, raw_bytes, source=source)
+        self._rebuild_entries()
+        return self.find_entry(clean_resref, clean_ext)
+
+    def delete_module_resource(self, entry, source=None):
+        """Stage deletion of a module resource and refresh entries."""
+        if self.erf is None:
+            raise IOError('No archive is currently open')
+        if entry is None or getattr(entry, 'source', None) != 'module':
+            raise ValueError('Only module resources can be deleted')
+        existed = entry.key in self.erf.entriesByNameAndType
+        self.workspace.delete_resource(entry.key, source=source, existed_in_archive=existed)
+        self._rebuild_entries()
+
+    def rename_module_resource(self, entry, new_resref, source=None):
+        """Rename a module resource to *new_resref* (keeping its extension)."""
+        from neveredit.edit.module_factory import validate_resref
+        if self.erf is None:
+            raise IOError('No archive is currently open')
+        if entry is None or getattr(entry, 'source', None) != 'module':
+            raise ValueError('Only module resources can be renamed')
+        clean_resref = validate_resref(new_resref)
+        clean_ext = entry.ext.upper()
+        new_key = ResourceManager.keyFromName('{}.{}'.format(clean_resref, clean_ext))
+        if new_key == entry.key:
+            return entry
+        raw = self.read_bytes(entry)
+        existed = entry.key in self.erf.entriesByNameAndType
+        self.workspace.rename_resource(
+            entry.key, new_key, raw, source=source, existed_in_archive=existed,
+        )
+        self._rebuild_entries()
+        return self.find_entry(clean_resref, clean_ext)
+
+    def duplicate_module_resource(self, entry, new_resref, source=None):
+        """Duplicate a resource into the open module under *new_resref*."""
+        if entry is None:
+            raise ValueError('No resource selected')
+        raw = self.read_bytes(entry)
+        return self.add_module_resource(new_resref, entry.ext, raw, source=source)
 
     @staticmethod
     def _normalise_resref(resref):
@@ -248,10 +304,35 @@ class ResourceLibrary:
 
     def _rebuild_entries(self):
         entries = []
+        deleted = self.workspace.deleted_keys()
+        added = self.workspace.added_keys()
+        module_keys = set()
 
         if self.erf is not None:
             for key, erf_key in self.erf.entriesByNameAndType.items():
+                if key in deleted:
+                    continue
                 resref = key[0].strip('\0') or erf_key.getPrintableName()
+                type_id = key[1]
+                ext = self._extension(type_id)
+                size = len(added[key]) if key in added else erf_key.size
+                entries.append(ResourceEntry(
+                    key=key,
+                    name='{}.{}'.format(resref, ext),
+                    resref=resref,
+                    ext=ext,
+                    kind=kind_for_extension(ext),
+                    type_id=type_id,
+                    size=size,
+                    source='module',
+                    reader=_erf_reader(self.erf, erf_key),
+                ))
+                module_keys.add(key)
+
+            for key, raw in added.items():
+                if key in module_keys or key in deleted:
+                    continue
+                resref = key[0].strip('\0')
                 type_id = key[1]
                 ext = self._extension(type_id)
                 entries.append(ResourceEntry(
@@ -261,15 +342,16 @@ class ResourceLibrary:
                     ext=ext,
                     kind=kind_for_extension(ext),
                     type_id=type_id,
-                    size=erf_key.size,
+                    size=len(raw),
                     source='module',
-                    reader=_erf_reader(self.erf, erf_key),
+                    reader=_workspace_reader(self.workspace, key),
                 ))
+                module_keys.add(key)
 
         if self.manager is not None:
             for type_id, keys in self.manager.resourcesByType.items():
                 for key in sorted(keys):
-                    if self.erf is not None and key in self.erf.entriesByNameAndType:
+                    if key in module_keys or key in deleted:
                         continue
                     resref = key[0].strip('\0')
                     ext = self._extension(type_id)

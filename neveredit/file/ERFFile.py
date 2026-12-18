@@ -292,35 +292,42 @@ class ERFFile(NeverFile):
                     pass
             raise
 
-    def save_with_overrides(self, target_path=None, overrides=None, progress_cb=None):
-        """Atomically save this ERF archive with optional raw-byte overrides.
+    def save_with_overrides(self, target_path=None, overrides=None, removals=None, progress_cb=None):
+        """Atomically save this ERF archive with optional raw-byte overrides and removals.
 
         *overrides* maps ERF keys ``(padded_name, type_id)`` to ``bytes``.
+        *removals* is an optional iterable of ERF keys to exclude from the saved
+        archive (if a key appears in both *removals* and *overrides*, *overrides*
+        wins).
         When *target_path* is ``None`` or equals ``self.filename``, the open
         archive is replaced atomically and its in-memory entry metadata and
         read handle are updated. When *target_path* is a different file
         (Save As), the live archive and its read handle are left untouched.
         """
         overrides = dict(overrides or {})
+        removed_set = set(removals or ()) - set(overrides.keys())
         dest = os.path.abspath(os.fspath(target_path)) if target_path else os.path.abspath(self.filename)
         same_file = bool(self.filename) and os.path.abspath(self.filename) == dest
         dest_dir = os.path.dirname(dest) or '.'
 
-        # Build an ordered snapshot of (key, id, name, type_id, existing_entry)
-        ordered = []
-        max_id = -1
+        # Build an ordered snapshot of (orig_id, key, existing_entry)
+        raw_ordered = []
         for key, entry in self.entriesByNameAndType.items():
-            eid = int(entry.id)
-            if eid > max_id:
-                max_id = eid
-            ordered.append((eid, key, entry))
-        ordered.sort(key=lambda item: item[0])
+            if key in removed_set:
+                continue
+            raw_ordered.append((int(entry.id), key, entry))
+        raw_ordered.sort(key=lambda item: item[0])
 
-        existing_keys = {key for _, key, _ in ordered}
+        existing_keys = {key for _, key, _ in raw_ordered}
         for key in overrides:
             if key not in existing_keys:
-                max_id += 1
-                ordered.append((max_id, key, None))
+                raw_ordered.append((len(raw_ordered), key, None))
+
+        # Re-assign contiguous IDs 0..N-1 so key IDs stay compact after deletions
+        ordered = [
+            (new_eid, key, entry)
+            for new_eid, (_old_eid, key, entry) in enumerate(raw_ordered)
+        ]
 
         loc_size = sum(
             8 + len(val.encode('latin1') if isinstance(val, str) else val)
@@ -400,12 +407,29 @@ class ERFFile(NeverFile):
                 os.replace(tmp_path, dest)
                 self.filename = dest
                 self.readFileHandle = open(dest, 'rb')
+                for rem_key in removed_set:
+                    self.entriesByNameAndType.pop(rem_key, None)
+                    bucket = self.entriesByType.get(rem_key[1])
+                    if isinstance(bucket, list):
+                        bucket = [e for e in bucket if (e.name, e.type) != rem_key]
+                        if bucket:
+                            self.entriesByType[rem_key[1]] = bucket
+                        else:
+                            self.entriesByType.pop(rem_key[1], None)
+                    elif bucket is not None and (bucket.name, bucket.type) == rem_key:
+                        self.entriesByType.pop(rem_key[1], None)
                 for key, (eid, off, sz) in new_meta.items():
                     entry = self.entriesByNameAndType.get(key)
                     if entry is None:
                         entry = ERFKey(key[0], eid, key[1], off, sz)
                         self.entriesByNameAndType[key] = entry
-                        self.entriesByType.setdefault(key[1], []).append(entry)
+                        bucket = self.entriesByType.get(key[1])
+                        if isinstance(bucket, list):
+                            bucket.append(entry)
+                        elif bucket is not None:
+                            self.entriesByType[key[1]] = [bucket, entry]
+                        else:
+                            self.entriesByType[key[1]] = [entry]
                     else:
                         entry.id = eid
                         entry.offset = off

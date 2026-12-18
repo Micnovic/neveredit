@@ -38,6 +38,24 @@ from .commands import (
     SetTwoDACellCommand,
 )
 from .document import ResourceDocument
+from .erf_io import ImportResult, export_entries_to_erf, import_erf_into_workspace
+from .module_factory import (
+    CREATABLE_RESOURCE_TYPES,
+    MODULE_EVENT_FIELDS,
+    create_blank_module_ifo,
+    create_new_module_file,
+    create_template_resource,
+    validate_resref,
+)
+from .script_compiler import (
+    CompileResult,
+    CompilerDiagnostic,
+    compile_all_scripts,
+    compile_script,
+    find_script_compiler,
+    is_compilable_script,
+    parse_compiler_output,
+)
 from .gff_path import FieldStep, GFFPath, ListItemStep, resolve_node
 from .gff_types import (
     DEFAULT_ENCODING,
@@ -66,6 +84,9 @@ __all__ = [
     'BinaryDocument',
     'Command',
     'CommandStack',
+    'CREATABLE_RESOURCE_TYPES',
+    'CompileResult',
+    'CompilerDiagnostic',
     'DEFAULT_ENCODING',
     'DeleteAreaObjectCommand',
     'DeleteFieldCommand',
@@ -78,10 +99,12 @@ __all__ = [
     'GFFPath',
     'GFF_TYPE_NAMES',
     'INT_RANGES',
+    'ImportResult',
     'InsertListItemCommand',
     'InsertTwoDARowCommand',
     'LABEL_MAX_LEN',
     'ListItemStep',
+    'MODULE_EVENT_FIELDS',
     'MoveAreaObjectCommand',
     'MoveListItemCommand',
     'RenameFieldCommand',
@@ -98,6 +121,17 @@ __all__ = [
     'TextDocument',
     'TwoDACodec',
     'WorkspaceEvent',
+    'compile_all_scripts',
+    'compile_script',
+    'create_blank_module_ifo',
+    'create_new_module_file',
+    'create_template_resource',
+    'export_entries_to_erf',
+    'find_script_compiler',
+    'import_erf_into_workspace',
+    'is_compilable_script',
+    'parse_compiler_output',
+    'validate_resref',
     'codec_for_extension',
     'default_gff_value',
     'format_scalar_text',

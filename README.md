@@ -106,8 +106,8 @@ NeverEdit has been modernized for Python 3 with a new desktop UI (wxPython Phoen
 
 What you can do today:
 
-- **Browse & manage modules** — open `.mod` / `.erf` archives, search and filter resources, drag & drop files, extract assets, and save changes safely with full undo/redo.
-- **Edit almost any NWN file type** — dedicated views for GFF objects and properties, conversation trees (`DLG`), 2DA tables, NWScript and text files (with syntax highlighting), images, and audio playback (with file replacement for images and sounds).
+- **Browse & manage modules** — create new `.mod` modules, open `.mod` / `.erf` archives, add/duplicate/rename/delete resources, import/export `.erf` bundles, edit **Module Properties** (`module.ifo`), search and filter resources, drag & drop files, extract assets, and save changes safely with full undo/redo.
+- **Edit almost any NWN file type** — dedicated views for GFF objects and properties, conversation trees (`DLG`), 2DA tables, NWScript and text files (with syntax highlighting, `nwscript.nss` autocomplete/calltips, searchable Reference sidebar, and `nwn_script_comp`/`nwnsc` script compilation), images, and audio playback (with file replacement for images and sounds).
 - **3D & 2D area editor** — view and edit areas (`ARE`/`GIT`) in 3D using the game's actual tile models, textures, placeables, and creatures, alongside a classic 2D map. Includes tile and object palettes, Aurora-style auto-tiling for roads/streams/walls, and polygon drawing for triggers and encounters.
 - **CLI & standalone builds** — includes the `nevercommand` command-line tool and scripts to package standalone desktop apps for macOS, Windows, and Linux.
 
@@ -136,7 +136,8 @@ What you can do today:
 - **Properties editor**: editable semantic property pages for GFF resources with live sync across sibling tabs.
 - **DLG editor**: editable conversation tree with NPC/PC/link nodes, node add/edit/delete, and a word-wrapped detail pane.
 - **2DA editor**: editable grid backed by `TwoDACodec` with undo/redo.
-- **Text / NWScript editor**: editable text view for `NSS`, `TXT`, `INI`, `TXI`, `SET`, `PLT`, `MDL` with NWScript syntax highlighting (`StyledTextCtrl`).
+- **Text / NWScript editor**: editable text view for `NSS`, `TXT`, `INI`, `TXI`, `SET`, `PLT`, `MDL` with NWScript syntax highlighting (`StyledTextCtrl`), `nwscript.nss` symbol index, autocomplete (`Ctrl+Space`), calltips, collapsible searchable Reference panel, single-script (`F7`) and batch (`Compile All Scripts`) compilation via `nwn_script_comp`/`nwnsc`, clickable compiler diagnostics, and automatic staging of compiled `.ncs` resources.
+- **Module & resource management**: `File > New Module...`, `File > Import ERF...`, `File > Export Selected to ERF...`, `Module > New/Duplicate/Rename/Delete Resource`, right-click context menu in the resource list, and a tabbed **Module Properties** dialog (`General`, `Events`, `Custom Content` HAK/TLK, `Time`, `Variables`) backed by undoable workspace commands.
 - **Audio & Image viewers**: cross-platform audio playback (`WAV`, `BMU`, `MP3`) with Play/Stop and `Replace from File`, plus `ImageViewer` with `Replace from File`.
 - **Document lifecycle**: per-resource and joint Undo/Redo (`Edit > Undo` / `Edit > Redo`), dirty `*` indicators in the resource list and window title, `File > Save`, `File > Save As...`, `File > Revert Resource`, unsaved-changes prompts on open/close, and automatic synchronization of sibling viewer tabs on tab switch.
 

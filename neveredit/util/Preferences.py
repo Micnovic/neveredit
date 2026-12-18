@@ -84,7 +84,8 @@ class Preferences:
                        'ExtractDir':'',
                        'RecentModules':[],
                        'LastResourceFilter':'',
-                        'LastSourceFilter':'module'}
+                        'LastSourceFilter':'module',
+                        'ScriptCompilerPath':''}
 
 
     def __getitem__(self,key):

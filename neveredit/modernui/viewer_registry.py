@@ -87,9 +87,12 @@ def _make_strings(parent, parsed):
     return ViewerPage('Strings', TextViewer(parent, text))
 
 
-def _make_text(parent, parsed, entry=None, workspace=None):
+def _make_text(parent, parsed, entry=None, workspace=None, resources=None):
     from .viewers import TextViewer
-    return ViewerPage('Text', TextViewer(parent, parsed, entry=entry, workspace=workspace))
+    return ViewerPage(
+        'Text',
+        TextViewer(parent, parsed, entry=entry, workspace=workspace, resources=resources),
+    )
 
 
 def _make_hex(parent, parsed):
@@ -130,9 +133,11 @@ def _strings_factory(parent, entry, parsed):
     return None
 
 
-def _text_factory(parent, entry, parsed, workspace=None):
+def _text_factory(parent, entry, parsed, workspace=None, resources=None):
     if isinstance(parsed, (str, TextDocument)):
-        return _make_text(parent, parsed, entry=entry, workspace=workspace)
+        return _make_text(
+            parent, parsed, entry=entry, workspace=workspace, resources=resources,
+        )
     return None
 
 
@@ -404,13 +409,13 @@ class ViewerRegistry:
         self.register(
             'text', 'Text',
             lambda parent, entry, parsed: _text_factory(
-                parent, entry, parsed, workspace=_ws(),
+                parent, entry, parsed, workspace=_ws(), resources=self.resources,
             ),
         )
         self.register(
             'script', 'Text',
             lambda parent, entry, parsed: _text_factory(
-                parent, entry, parsed, workspace=_ws(),
+                parent, entry, parsed, workspace=_ws(), resources=self.resources,
             ),
         )
         self.register('hex', 'Hex', _hex_factory)

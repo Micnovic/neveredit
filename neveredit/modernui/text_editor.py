@@ -1,5 +1,6 @@
 """Editable text and NWScript editor panel backed by EditWorkspace."""
 
+import re
 import wx
 
 try:
@@ -8,6 +9,10 @@ except Exception:  # pragma: no cover - fallback when stc is unavailable
     stc = None
 
 from neveredit.edit import SetTextCommand, TextDocument
+from neveredit.edit.script_compiler import compile_script
+from neveredit.util import Preferences
+
+from .nwscript_index import NWScriptIndex
 
 
 NWSCRIPT_KEYWORDS = (
@@ -15,6 +20,8 @@ NWSCRIPT_KEYWORDS = (
     'if int itemproperty location object return string struct switch talent '
     'vector void while TRUE FALSE OBJECT_SELF OBJECT_INVALID'
 )
+_NWSCRIPT_KEYWORD_LIST = sorted(NWSCRIPT_KEYWORDS.split())
+_IDENT_RE = re.compile(r'[A-Za-z_]\w*$')
 
 
 def _is_script_entry(entry):
@@ -26,14 +33,24 @@ def _is_script_entry(entry):
 
 
 class TextEditorPanel(wx.Panel):
-    """Text / NWScript editor with line numbers, highlighting and EditWorkspace sync."""
+    """Text / NWScript editor with line numbers, highlighting, compile & reference."""
 
     COMMIT_DELAY_MS = 300
 
-    def __init__(self, parent, parsed, entry=None, workspace=None):
+    def __init__(
+        self,
+        parent,
+        parsed,
+        entry=None,
+        workspace=None,
+        resources=None,
+        on_compile_cb=None,
+    ):
         super().__init__(parent)
         self.entry = entry
         self.workspace = workspace
+        self.resources = resources
+        self._on_compile_cb = on_compile_cb
         self.model = parsed if isinstance(parsed, TextDocument) else None
         initial_text = parsed.text if isinstance(parsed, TextDocument) else str(parsed or '')
 
@@ -49,19 +66,67 @@ class TextEditorPanel(wx.Panel):
         self._commit_timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self._on_commit_timer, self._commit_timer)
 
+        self._script_index = None
+        self._diagnostics = []
+        self.compile_btn = None
+        self.ref_toggle_btn = None
+        self.compile_status = None
+        self.ref_panel = None
+        self.ref_search = None
+        self.ref_kind_choice = None
+        self.ref_list = None
+        self.ref_doc = None
+        self._ref_symbols = []
+        self.output_panel = None
+        self.output_list = None
+        self._ref_sizer_item = None
+        self._output_sizer_item = None
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+
+        if self._is_script:
+            toolbar = wx.BoxSizer(wx.HORIZONTAL)
+            self.compile_btn = wx.Button(self, -1, 'Compile (F7)', style=wx.BU_EXACTFIT)
+            self.compile_btn.Enable(self.editable)
+            self.compile_btn.Bind(wx.EVT_BUTTON, self._on_compile_click)
+            toolbar.Add(self.compile_btn, 0, wx.RIGHT, 6)
+
+            self.ref_toggle_btn = wx.ToggleButton(self, -1, 'Reference', style=wx.BU_EXACTFIT)
+            self.ref_toggle_btn.Bind(wx.EVT_TOGGLEBUTTON, self._on_toggle_reference)
+            toolbar.Add(self.ref_toggle_btn, 0, wx.RIGHT, 8)
+
+            self.compile_status = wx.StaticText(self, -1, '')
+            toolbar.Add(self.compile_status, 1, wx.ALIGN_CENTER_VERTICAL)
+            sizer.Add(toolbar, 0, wx.EXPAND | wx.ALL, 4)
+
+        body = wx.BoxSizer(wx.HORIZONTAL)
         if stc is not None:
             self.editor = self._create_stc_editor(initial_text)
         else:
             self.editor = self._create_plain_editor(initial_text)
+        body.Add(self.editor, 1, wx.EXPAND)
 
-        sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(self.editor, 1, wx.EXPAND)
+        if self._is_script:
+            self.ref_panel = self._build_reference_panel()
+            self.ref_panel.Hide()
+            self._ref_sizer_item = body.Add(self.ref_panel, 0, wx.EXPAND | wx.LEFT, 4)
+
+        sizer.Add(body, 1, wx.EXPAND)
+
+        if self._is_script:
+            self.output_panel = self._build_output_panel()
+            self.output_panel.Hide()
+            self._output_sizer_item = sizer.Add(self.output_panel, 0, wx.EXPAND | wx.TOP, 4)
+
         self.SetSizer(sizer)
 
         if self.workspace is not None:
             self.workspace.subscribe(self._on_workspace_event)
             self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
 
+    # ------------------------------------------------------------------
+    # Editor construction
+    # ------------------------------------------------------------------
     def _create_stc_editor(self, initial_text):
         ctrl = stc.StyledTextCtrl(self, -1)
         font = wx.Font(
@@ -70,7 +135,6 @@ class TextEditorPanel(wx.Panel):
         ctrl.StyleSetFont(stc.STC_STYLE_DEFAULT, font)
         ctrl.StyleClearAll()
 
-        # Line numbers in margin 0
         ctrl.SetMarginType(0, stc.STC_MARGIN_NUMBER)
         ctrl.SetMarginWidth(0, 44)
         ctrl.SetTabWidth(4)
@@ -78,6 +142,9 @@ class TextEditorPanel(wx.Panel):
 
         if self._is_script:
             self._configure_nwscript_lexer(ctrl)
+            ctrl.AutoCompSetIgnoreCase(True)
+            ctrl.Bind(stc.EVT_STC_CHARADDED, self._on_char_added)
+            ctrl.Bind(wx.EVT_KEY_DOWN, self._on_key_down)
 
         self._updating = True
         try:
@@ -122,6 +189,265 @@ class TextEditorPanel(wx.Panel):
         ctrl.Bind(wx.EVT_KILL_FOCUS, self._on_kill_focus)
         return ctrl
 
+    # ------------------------------------------------------------------
+    # NWScript Reference & Compiler Output panels
+    # ------------------------------------------------------------------
+    def _ensure_script_index(self):
+        if self._script_index is None:
+            self._script_index = NWScriptIndex.from_library(self.resources)
+        return self._script_index
+
+    def _build_reference_panel(self):
+        panel = wx.Panel(self)
+        panel.SetMinSize((280, -1))
+        sizer = wx.BoxSizer(wx.VERTICAL)
+
+        filter_row = wx.BoxSizer(wx.HORIZONTAL)
+        self.ref_search = wx.SearchCtrl(panel, -1, style=wx.TE_PROCESS_ENTER)
+        self.ref_search.SetDescriptiveText('Search functions/constants...')
+        self.ref_search.Bind(wx.EVT_TEXT, self._on_ref_filter)
+        filter_row.Add(self.ref_search, 1, wx.EXPAND | wx.RIGHT, 4)
+
+        self.ref_kind_choice = wx.Choice(panel, -1, choices=['All', 'Functions', 'Constants'])
+        self.ref_kind_choice.SetSelection(0)
+        self.ref_kind_choice.Bind(wx.EVT_CHOICE, self._on_ref_filter)
+        filter_row.Add(self.ref_kind_choice, 0)
+        sizer.Add(filter_row, 0, wx.EXPAND | wx.BOTTOM, 4)
+
+        self.ref_list = wx.ListBox(panel, -1)
+        self.ref_list.Bind(wx.EVT_LISTBOX, self._on_ref_select)
+        self.ref_list.Bind(wx.EVT_LISTBOX_DCLICK, self._on_ref_insert)
+        sizer.Add(self.ref_list, 1, wx.EXPAND | wx.BOTTOM, 4)
+
+        self.ref_doc = wx.TextCtrl(
+            panel, -1, '',
+            style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_WORDWRAP,
+        )
+        self.ref_doc.SetMinSize((-1, 110))
+        sizer.Add(self.ref_doc, 0, wx.EXPAND)
+
+        panel.SetSizer(sizer)
+        return panel
+
+    def _build_output_panel(self):
+        panel = wx.Panel(self)
+        panel.SetMinSize((-1, 120))
+        sizer = wx.BoxSizer(wx.VERTICAL)
+
+        self.output_list = wx.ListCtrl(panel, -1, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
+        self.output_list.InsertColumn(0, 'Severity', width=75)
+        self.output_list.InsertColumn(1, 'File', width=140)
+        self.output_list.InsertColumn(2, 'Line', width=55)
+        self.output_list.InsertColumn(3, 'Message', width=420)
+        self.output_list.Bind(wx.EVT_LIST_ITEM_SELECTED, self._on_diagnostic_jump)
+        self.output_list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self._on_diagnostic_jump)
+        sizer.Add(self.output_list, 1, wx.EXPAND)
+
+        panel.SetSizer(sizer)
+        return panel
+
+    def _on_toggle_reference(self, _event):
+        if self.ref_panel is None:
+            return
+        show = bool(self.ref_toggle_btn.GetValue())
+        if show:
+            self._refresh_reference_list()
+        self.ref_panel.Show(show)
+        self._ref_sizer_item.Show(show)
+        self.Layout()
+
+    def _refresh_reference_list(self):
+        index = self._ensure_script_index()
+        query = self.ref_search.GetValue() if self.ref_search is not None else ''
+        sel = self.ref_kind_choice.GetSelection() if self.ref_kind_choice is not None else 0
+        kind = {1: 'function', 2: 'constant'}.get(sel)
+        self._ref_symbols = index.search(query=query, kind=kind)
+        self.ref_list.Set([sym.name for sym in self._ref_symbols])
+        self.ref_doc.SetValue('')
+
+    def _on_ref_filter(self, _event):
+        self._refresh_reference_list()
+
+    def _on_ref_select(self, _event):
+        idx = self.ref_list.GetSelection()
+        if 0 <= idx < len(self._ref_symbols):
+            sym = self._ref_symbols[idx]
+            text = sym.signature
+            if sym.doc:
+                text += '\n\n' + sym.doc
+            self.ref_doc.SetValue(text)
+
+    def _on_ref_insert(self, _event):
+        if not self.editable:
+            return
+        idx = self.ref_list.GetSelection()
+        if not (0 <= idx < len(self._ref_symbols)):
+            return
+        sym = self._ref_symbols[idx]
+        snippet = '{}()'.format(sym.name) if sym.kind == 'function' else sym.name
+        if stc is not None and isinstance(self.editor, stc.StyledTextCtrl):
+            self.editor.ReplaceSelection(snippet)
+            if sym.kind == 'function':
+                pos = self.editor.GetCurrentPos()
+                self.editor.GotoPos(max(0, pos - 1))
+            self.editor.SetFocus()
+        else:
+            self.editor.WriteText(snippet)
+
+    # ------------------------------------------------------------------
+    # Autocomplete & Calltips
+    # ------------------------------------------------------------------
+    def _current_word_prefix(self):
+        if stc is None or not isinstance(self.editor, stc.StyledTextCtrl):
+            return ''
+        pos = self.editor.GetCurrentPos()
+        line_num = self.editor.LineFromPosition(pos)
+        line_start = self.editor.PositionFromLine(line_num)
+        before = self.editor.GetTextRange(line_start, pos)
+        match = _IDENT_RE.search(before)
+        return match.group(0) if match else ''
+
+    def _show_autocomplete(self, min_len=3):
+        if stc is None or not isinstance(self.editor, stc.StyledTextCtrl):
+            return
+        prefix = self._current_word_prefix()
+        if len(prefix) < min_len:
+            return
+        index = self._ensure_script_index()
+        candidates = list(index.completions(prefix))
+        low = prefix.lower()
+        for kw in _NWSCRIPT_KEYWORD_LIST:
+            if kw.lower().startswith(low) and kw not in candidates:
+                candidates.append(kw)
+        if not candidates:
+            return
+        candidates.sort(key=str.lower)
+        self.editor.AutoCompShow(len(prefix), ' '.join(candidates[:60]))
+
+    def _on_char_added(self, event):
+        key = event.GetKey()
+        if stc is not None and isinstance(self.editor, stc.StyledTextCtrl):
+            if key == ord('('):
+                pos = self.editor.GetCurrentPos()
+                line_num = self.editor.LineFromPosition(pos)
+                line_start = self.editor.PositionFromLine(line_num)
+                before = self.editor.GetTextRange(line_start, max(line_start, pos - 1)).rstrip()
+                match = _IDENT_RE.search(before)
+                if match:
+                    sym = self._ensure_script_index().lookup(match.group(0))
+                    if sym is not None and sym.kind == 'function':
+                        tip = sym.signature
+                        if sym.doc:
+                            tip += '\n' + sym.doc.splitlines()[0]
+                        self.editor.CallTipShow(pos, tip)
+            elif key == ord(')'):
+                if self.editor.CallTipActive():
+                    self.editor.CallTipCancel()
+            elif (65 <= key <= 90) or (97 <= key <= 122) or key == ord('_'):
+                self._show_autocomplete(min_len=3)
+        event.Skip()
+
+    def _on_key_down(self, event):
+        keycode = event.GetKeyCode()
+        if keycode == wx.WXK_F7 and self._is_script and self.editable:
+            self.compile_current_script()
+            return
+        if keycode == wx.WXK_SPACE and event.ControlDown() and self._is_script:
+            self._show_autocomplete(min_len=1)
+            return
+        event.Skip()
+
+    # ------------------------------------------------------------------
+    # Compilation
+    # ------------------------------------------------------------------
+    def _on_compile_click(self, _event):
+        self.compile_current_script()
+
+    def compile_current_script(self, compiler_path=None):
+        """Commit text, compile this NSS script, display diagnostics, and stage NCS."""
+        if not self._is_script or self.entry is None:
+            return None
+        self.commit_now()
+        source_text = self.get_text()
+        prefs = Preferences.getPreferences()
+        comp_path = compiler_path or prefs.values.get('ScriptCompilerPath') or None
+        nwn_dir = (
+            getattr(self.resources, 'game_dir', None)
+            if self.resources is not None else None
+        ) or prefs.values.get('NWNAppDir')
+
+        result = compile_script(
+            source_text,
+            self.entry.resref,
+            library=self.resources,
+            compiler_path=comp_path,
+            nwn_dir=nwn_dir,
+        )
+        self.show_compile_result(result)
+
+        if result.ok and result.ncs_bytes is not None and self.resources is not None:
+            self.resources.add_module_resource(
+                self.entry.resref, 'NCS', result.ncs_bytes, source=self,
+            )
+            if result.ndb_bytes is not None:
+                self.resources.add_module_resource(
+                    self.entry.resref, 'NDB', result.ndb_bytes, source=self,
+                )
+        if callable(self._on_compile_cb):
+            self._on_compile_cb(result)
+        return result
+
+    def show_compile_result(self, result):
+        """Display compiler status and diagnostics in the bottom output panel."""
+        if self.compile_status is not None:
+            if result.ok:
+                self.compile_status.SetLabel(
+                    'Compiled {}.ncs ({} bytes)'.format(
+                        result.resref, len(result.ncs_bytes or b''),
+                    )
+                )
+            else:
+                self.compile_status.SetLabel('Compile failed: ' + (result.error or 'Unknown error'))
+
+        if self.output_panel is None or self.output_list is None:
+            return
+        self._diagnostics = list(result.diagnostics or [])
+        self.output_list.DeleteAllItems()
+        for diag in self._diagnostics:
+            row = self.output_list.InsertItem(
+                self.output_list.GetItemCount(), diag.severity.upper(),
+            )
+            self.output_list.SetItem(row, 1, diag.filename)
+            self.output_list.SetItem(row, 2, str(diag.line) if diag.line is not None else '')
+            self.output_list.SetItem(row, 3, diag.message)
+        if not self._diagnostics and not result.ok and result.error:
+            row = self.output_list.InsertItem(0, 'ERROR')
+            self.output_list.SetItem(row, 3, result.error)
+
+        show_output = bool(self._diagnostics) or (not result.ok)
+        self.output_panel.Show(show_output)
+        self._output_sizer_item.Show(show_output)
+        self.Layout()
+
+    def _on_diagnostic_jump(self, event):
+        idx = event.GetIndex()
+        if not (0 <= idx < len(self._diagnostics)):
+            return
+        diag = self._diagnostics[idx]
+        if diag.line is not None and diag.line > 0:
+            self.goto_line(diag.line)
+
+    def goto_line(self, line_number):
+        """Move editor caret to 1-based *line_number*."""
+        target = max(0, int(line_number) - 1)
+        if stc is not None and isinstance(self.editor, stc.StyledTextCtrl):
+            self.editor.GotoLine(target)
+            self.editor.EnsureCaretVisible()
+            self.editor.SetFocus()
+
+    # ------------------------------------------------------------------
+    # Text get/set and EditWorkspace sync
+    # ------------------------------------------------------------------
     def get_text(self):
         if stc is not None and isinstance(self.editor, stc.StyledTextCtrl):
             return self.editor.GetText()

@@ -89,8 +89,8 @@ class InfoPanel(wx.Panel):
 class TextViewer(TextEditorPanel):
     """Editable text / NWScript editor (read-only when no editable workspace is attached)."""
 
-    def __init__(self, parent, text, entry=None, workspace=None):
-        super().__init__(parent, text, entry=entry, workspace=workspace)
+    def __init__(self, parent, text, entry=None, workspace=None, resources=None):
+        super().__init__(parent, text, entry=entry, workspace=workspace, resources=resources)
 
 
 class HexViewer(wx.Panel):

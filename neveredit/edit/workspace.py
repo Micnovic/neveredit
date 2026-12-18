@@ -11,7 +11,7 @@ from .document import ResourceDocument
 class WorkspaceEvent:
     """Notification emitted when a document or archive state changes."""
 
-    kind: str  # 'document_changed', 'dirty_changed', 'reverted', 'saved', 'cleared'
+    kind: str  # 'document_changed', 'dirty_changed', 'reverted', 'saved', 'cleared', 'resource_added', 'resource_deleted'
     key: Optional[tuple] = None
     path: Any = None
     source: Any = None
@@ -23,6 +23,8 @@ class EditWorkspace:
 
     def __init__(self):
         self._documents = {}
+        self._added = {}
+        self._deleted = set()
         self._listeners = []
         self._seq = 0
 
@@ -175,14 +177,63 @@ class EditWorkspace:
         return True
 
     def is_dirty(self, key):
+        if key in self._added or key in self._deleted:
+            return True
         doc = self._documents.get(key)
         return doc.is_dirty if doc is not None else False
 
     def dirty_keys(self):
-        return [key for key, doc in self._documents.items() if doc.is_dirty]
+        keys = {key for key, doc in self._documents.items() if doc.is_dirty}
+        keys.update(self._added.keys())
+        keys.update(self._deleted)
+        return list(keys)
 
     def has_dirty(self):
-        return any(doc.is_dirty for doc in self._documents.values())
+        return (
+            bool(self._added)
+            or bool(self._deleted)
+            or any(doc.is_dirty for doc in self._documents.values())
+        )
+
+    def add_resource(self, key, raw_bytes, source=None):
+        """Stage a new or replaced raw resource in the workspace."""
+        was_dirty = self.is_dirty(key)
+        self._deleted.discard(key)
+        self._documents.pop(key, None)
+        self._added[key] = bytes(raw_bytes)
+        self._emit(WorkspaceEvent(kind='resource_added', key=key, source=source, structural=True))
+        if not was_dirty:
+            self._emit(WorkspaceEvent(kind='dirty_changed', key=key, source=source))
+
+    def delete_resource(self, key, source=None, existed_in_archive=True):
+        """Stage deletion of *key* from the open archive."""
+        was_dirty = self.is_dirty(key)
+        self._added.pop(key, None)
+        self._documents.pop(key, None)
+        if existed_in_archive:
+            self._deleted.add(key)
+        else:
+            self._deleted.discard(key)
+        self._emit(WorkspaceEvent(kind='resource_deleted', key=key, source=source, structural=True))
+        if self.is_dirty(key) != was_dirty:
+            self._emit(WorkspaceEvent(kind='dirty_changed', key=key, source=source))
+
+    def rename_resource(self, old_key, new_key, raw_bytes, source=None, existed_in_archive=True):
+        """Stage a rename from *old_key* to *new_key*."""
+        if old_key == new_key:
+            return
+        self.add_resource(new_key, raw_bytes, source=source)
+        self.delete_resource(old_key, source=source, existed_in_archive=existed_in_archive)
+
+    def added_keys(self):
+        return dict(self._added)
+
+    def deleted_keys(self):
+        return set(self._deleted)
+
+    def collect_removals(self):
+        """Return the set of archive keys staged for deletion."""
+        return set(self._deleted)
 
     def get_override_model(self, key):
         doc = self._documents.get(key)
@@ -191,33 +242,53 @@ class EditWorkspace:
         return None
 
     def get_override_bytes(self, key):
+        if key in self._deleted:
+            return None
         doc = self._documents.get(key)
         if doc is not None and doc.is_dirty:
             return doc.serialize()
+        if key in self._added:
+            return self._added[key]
         return None
 
     def collect_save_payload(self):
-        """Serialize all dirty documents to ``{key: bytes}`` (call on UI thread)."""
-        return {
-            key: doc.serialize()
-            for key, doc in self._documents.items()
-            if doc.is_dirty
-        }
+        """Serialize all dirty and added resources to ``{key: bytes}`` (call on UI thread)."""
+        payload = {}
+        for key, raw in self._added.items():
+            if key not in self._deleted:
+                payload[key] = bytes(raw)
+        for key, doc in self._documents.items():
+            if key in self._deleted:
+                continue
+            if doc.is_dirty:
+                payload[key] = doc.serialize()
+        return payload
 
-    def mark_saved(self, saved_payload=None):
-        """Mark all (or specified) dirty documents as saved after disk write."""
+    def mark_saved(self, saved_payload=None, removed_keys=None):
+        """Mark all (or specified) dirty/added/deleted resources as saved after disk write."""
         saved_payload = saved_payload or {}
-        changed_keys = []
+        removed_keys = set(removed_keys) if removed_keys is not None else set(self._deleted)
+        changed_keys = set()
+        for key in list(self._added.keys()):
+            if not saved_payload or key in saved_payload:
+                self._added.pop(key, None)
+                changed_keys.add(key)
+        for key in list(self._deleted):
+            if key in removed_keys:
+                self._deleted.discard(key)
+                changed_keys.add(key)
         for key, doc in self._documents.items():
             if key in saved_payload or doc.is_dirty:
                 was_dirty = doc.is_dirty
                 doc.mark_saved(saved_payload.get(key))
                 if was_dirty:
-                    changed_keys.append(key)
+                    changed_keys.add(key)
         for key in changed_keys:
             self._emit(WorkspaceEvent(kind='dirty_changed', key=key))
         self._emit(WorkspaceEvent(kind='saved'))
 
     def clear(self):
         self._documents.clear()
+        self._added.clear()
+        self._deleted.clear()
         self._emit(WorkspaceEvent(kind='cleared'))
