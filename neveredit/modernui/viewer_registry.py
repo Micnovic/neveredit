@@ -82,9 +82,8 @@ def _make_audio(parent, parsed, entry=None, workspace=None):
 
 
 def _make_strings(parent, parsed):
-    from .viewers import TextViewer
-    text = '\n'.join(str(line) for line in parsed)
-    return ViewerPage('Strings', TextViewer(parent, text))
+    from .tlk_editor import TLKEditorPanel
+    return ViewerPage('Strings', TLKEditorPanel(parent, parsed))
 
 
 def _make_text(parent, parsed, entry=None, workspace=None, resources=None):
@@ -402,26 +401,52 @@ class ViewerRegistry:
                 parent, entry, parsed, workspace=_ws(),
             ),
         )
-        self.register(
-            'soundset', 'Audio',
-            lambda parent, entry, parsed: _audio_factory(
-                parent, entry, parsed, workspace=_ws(),
-            ),
-        )
+        def _soundset_factory(parent, entry, parsed):
+            ext = str(getattr(entry, 'ext', '')).upper()
+            if ext == 'SSF' and isinstance(parsed, (bytes, bytearray)):
+                from .extra_viewers import SSFViewerPanel
+                return [
+                    ViewerPage('SoundSet', SSFViewerPanel(parent, parsed, resolver=self.strrefs), order=20),
+                    _make_hex(parent, parsed),
+                ]
+            return _audio_factory(parent, entry, parsed, workspace=_ws())
+
+        def _text_or_extra_factory(parent, entry, parsed):
+            ext = str(getattr(entry, 'ext', '')).upper()
+            pages = []
+            if ext == 'SET':
+                from .extra_viewers import SETViewerPanel
+                raw_txt = parsed.text if isinstance(parsed, TextDocument) else str(parsed or '')
+                pages.append(ViewerPage('Tileset', SETViewerPanel(parent, raw_txt), order=20))
+            elif ext == 'MDL':
+                from .extra_viewers import MDLViewerPanel
+                raw_txt = parsed.text if isinstance(parsed, TextDocument) else parsed
+                pages.append(ViewerPage('Model', MDLViewerPanel(parent, raw_txt), order=20))
+            base = _text_factory(parent, entry, parsed, workspace=_ws(), resources=self.resources)
+            if base is not None:
+                pages.append(base)
+            return pages or None
+
+        def _hex_or_ncs_factory(parent, entry, parsed):
+            ext = str(getattr(entry, 'ext', '')).upper()
+            if ext == 'NCS' and isinstance(parsed, (bytes, bytearray)):
+                from .extra_viewers import NCSViewerPanel
+                return [
+                    ViewerPage('Disassembly', NCSViewerPanel(parent, parsed), order=20),
+                    _make_hex(parent, parsed),
+                ]
+            return _hex_factory(parent, entry, parsed)
+
+        self.register('soundset', 'SoundSet', _soundset_factory)
         self.register('strings', 'Strings', _strings_factory)
-        self.register(
-            'text', 'Text',
-            lambda parent, entry, parsed: _text_factory(
-                parent, entry, parsed, workspace=_ws(), resources=self.resources,
-            ),
-        )
+        self.register('text', 'Text', _text_or_extra_factory)
         self.register(
             'script', 'Text',
             lambda parent, entry, parsed: _text_factory(
                 parent, entry, parsed, workspace=_ws(), resources=self.resources,
             ),
         )
-        self.register('hex', 'Hex', _hex_factory)
+        self.register('hex', 'Hex', _hex_or_ncs_factory)
 
         # GFF-backed semantic kinds get a property page plus the raw tree.
         property_hints = (

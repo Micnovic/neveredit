@@ -389,7 +389,7 @@ class ResourceLibrary:
                 output.write(data)
             tlk = TalkTableFile()
             tlk.fromFile(path)
-            count = min(getattr(tlk, 'stringCount', 0), TLK_LIMIT)
+            count = int(getattr(tlk, 'stringCount', 0) or 0)
             lines = []
             for index in range(count):
                 try:

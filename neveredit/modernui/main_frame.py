@@ -18,6 +18,7 @@ from neveredit.edit import (
     update_blueprint_instances,
     validate_resref,
 )
+from neveredit.edit.module_builder import build_module_report, launch_test_module
 from neveredit.util import Preferences
 from neveredit.util.nwn_paths import configured_nwn_dir, find_nwn_key
 
@@ -25,11 +26,13 @@ from .archive import supported_extensions_label
 from .area_wizard_dialog import AreaWizardDialog, ResizeAreaDialog
 from .drop_target import ModuleDropTarget
 from .extraction import extract_entries
+from .find_in_module import FindInModuleDialog
 from .log_panel import LogPanel, WxLogHandler
 from .module_props_dialog import ModulePropertiesDialog
 from .prefs_dialog import PreferencesDialog
 from .progress import BackgroundRunner, EVT_PROGRESS, EVT_RESULT
 from .resource_model import ResourceLibrary
+from .script_wizard import ScriptWizardDialog
 from .viewers import ViewerNotebook
 
 
@@ -141,7 +144,11 @@ class MainFrame(wx.Frame):
         splitter = wx.SplitterWindow(self, -1)
 
         left = wx.Panel(splitter)
-        self.search = wx.SearchCtrl(left, -1, style=wx.TE_PROCESS_ENTER)
+        left_nb = wx.Notebook(left, -1)
+
+        # Tab 1: All Resources (existing virtual list + search + source filter)
+        res_tab = wx.Panel(left_nb)
+        self.search = wx.SearchCtrl(res_tab, -1, style=wx.TE_PROCESS_ENTER)
         self.search.SetDescriptiveText('Filter resources...')
         self.search.ShowCancelButton(True)
         self.search.SetValue(self.filter_text)
@@ -151,7 +158,7 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_SEARCHCTRL_CANCEL_BTN, self.on_search_cancel, self.search)
 
         self.resource_list = ResourceListCtrl(
-            left, is_dirty_cb=self.library.workspace.is_dirty,
+            res_tab, is_dirty_cb=self.library.workspace.is_dirty,
         )
         self._filter_timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.on_filter_timer, self._filter_timer)
@@ -162,7 +169,7 @@ class MainFrame(wx.Frame):
         filter_sizer = wx.BoxSizer(wx.HORIZONTAL)
         filter_sizer.Add(self.search, 1, wx.EXPAND | wx.ALL, 4)
         self.source_choice = wx.Choice(
-            left, -1, choices=[label for label, _ in SOURCE_FILTERS],
+            res_tab, -1, choices=[label for label, _ in SOURCE_FILTERS],
         )
         labels = [value for _, value in SOURCE_FILTERS]
         self.source_choice.SetSelection(
@@ -171,9 +178,26 @@ class MainFrame(wx.Frame):
         self.source_choice.Bind(wx.EVT_CHOICE, self.on_source_filter)
         filter_sizer.Add(self.source_choice, 0, wx.ALL, 4)
 
+        res_tab_sizer = wx.BoxSizer(wx.VERTICAL)
+        res_tab_sizer.Add(filter_sizer, 0, wx.EXPAND)
+        res_tab_sizer.Add(self.resource_list, 1, wx.EXPAND)
+        res_tab.SetSizer(res_tab_sizer)
+
+        # Tab 2: Aurora-style Module Tree
+        tree_tab = wx.Panel(left_nb)
+        self.module_tree = wx.TreeCtrl(
+            tree_tab, -1, style=wx.TR_DEFAULT_STYLE | wx.TR_HIDE_ROOT,
+        )
+        self.module_tree.Bind(wx.EVT_TREE_SEL_CHANGED, self._on_module_tree_select)
+        tree_tab_sizer = wx.BoxSizer(wx.VERTICAL)
+        tree_tab_sizer.Add(self.module_tree, 1, wx.EXPAND)
+        tree_tab.SetSizer(tree_tab_sizer)
+
+        left_nb.AddPage(res_tab, 'All Resources')
+        left_nb.AddPage(tree_tab, 'Module Tree')
+
         left_sizer = wx.BoxSizer(wx.VERTICAL)
-        left_sizer.Add(filter_sizer, 0, wx.EXPAND)
-        left_sizer.Add(self.resource_list, 1, wx.EXPAND)
+        left_sizer.Add(left_nb, 1, wx.EXPAND)
         left.SetSizer(left_sizer)
 
         right = wx.Panel(splitter)
@@ -250,6 +274,10 @@ class MainFrame(wx.Frame):
         self.undo_menu_item = edit_menu.Append(wx.ID_UNDO, 'Undo\tCtrl+Z')
         self.Bind(wx.EVT_MENU, self.on_redo, id=wx.ID_REDO)
         self.redo_menu_item = edit_menu.Append(wx.ID_REDO, 'Redo\tCtrl+Shift+Z')
+        edit_menu.AppendSeparator()
+        self.find_in_mod_id = wx.NewIdRef()
+        self.Bind(wx.EVT_MENU, self.on_find_in_module, id=self.find_in_mod_id)
+        self.find_in_mod_item = edit_menu.Append(self.find_in_mod_id, 'Find in Module...\tCtrl+Shift+F')
 
         module_menu = wx.Menu()
         self.module_props_menu_id = wx.NewIdRef()
@@ -261,6 +289,9 @@ class MainFrame(wx.Frame):
         self.del_resource_menu_id = wx.NewIdRef()
         self.sync_bp_menu_id = wx.NewIdRef()
         self.compile_all_menu_id = wx.NewIdRef()
+        self.script_wiz_menu_id = wx.NewIdRef()
+        self.build_mod_menu_id = wx.NewIdRef()
+        self.test_mod_menu_id = wx.NewIdRef()
         self.Bind(wx.EVT_MENU, self.on_module_properties, id=self.module_props_menu_id)
         self.Bind(wx.EVT_MENU, self.on_new_area, id=self.new_area_menu_id)
         self.Bind(wx.EVT_MENU, self.on_resize_area, id=self.resize_area_menu_id)
@@ -270,6 +301,9 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, self.on_delete_resource, id=self.del_resource_menu_id)
         self.Bind(wx.EVT_MENU, self.on_update_blueprint_instances, id=self.sync_bp_menu_id)
         self.Bind(wx.EVT_MENU, self.on_compile_all_scripts, id=self.compile_all_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_script_wizard, id=self.script_wiz_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_build_module, id=self.build_mod_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_test_module, id=self.test_mod_menu_id)
         self.module_props_menu_item = module_menu.Append(self.module_props_menu_id, 'Module Properties...')
         module_menu.AppendSeparator()
         self.new_area_menu_item = module_menu.Append(self.new_area_menu_id, 'New Area...')
@@ -282,6 +316,10 @@ class MainFrame(wx.Frame):
         self.sync_bp_menu_item = module_menu.Append(self.sync_bp_menu_id, 'Update Instances from Blueprint')
         module_menu.AppendSeparator()
         self.compile_all_menu_item = module_menu.Append(self.compile_all_menu_id, 'Compile All Scripts\tCtrl+Shift+B')
+        self.script_wiz_menu_item = module_menu.Append(self.script_wiz_menu_id, 'Script Wizard...')
+        module_menu.AppendSeparator()
+        self.build_mod_menu_item = module_menu.Append(self.build_mod_menu_id, 'Build Module...')
+        self.test_mod_menu_item = module_menu.Append(self.test_mod_menu_id, 'Test Module')
 
         nwn_menu = wx.Menu()
         self.attach_game_menu_id = wx.NewIdRef()
@@ -660,6 +698,7 @@ class MainFrame(wx.Frame):
             # The first row is selected when filtering finishes, so an
             # async list does not try to parse from an empty model.
             self._request_filter(select_first=True)
+            self._rebuild_module_tree()
             # Attaching game data then rebuilds the viewer with textures.
             if self.library.manager is None:
                 self._auto_attach_game()
@@ -736,6 +775,7 @@ class MainFrame(wx.Frame):
         self._update_edit_ui()
         if event.kind in ('resource_added', 'resource_deleted'):
             self._request_filter(select_first=False)
+            self._rebuild_module_tree()
         elif event.kind in ('dirty_changed', 'saved', 'reverted', 'cleared'):
             self.resource_list.Refresh()
 
@@ -754,6 +794,10 @@ class MainFrame(wx.Frame):
         self.new_area_menu_item.Enable(has_archive)
         self.new_resource_menu_item.Enable(has_archive)
         self.compile_all_menu_item.Enable(has_archive)
+        self.script_wiz_menu_item.Enable(has_archive)
+        self.build_mod_menu_item.Enable(has_archive)
+        self.test_mod_menu_item.Enable(has_archive)
+        self.find_in_mod_item.Enable(has_archive)
 
         entry = self.viewers.current_entry
         is_mod_entry = bool(entry is not None and getattr(entry, 'source', None) == 'module')
@@ -1236,3 +1280,95 @@ class MainFrame(wx.Frame):
         msg = 'Updated {} placed instance(s) from {}.'.format(count, entry.name)
         self._set_status(msg)
         wx.MessageBox(msg, 'Update Instances', wx.OK | wx.ICON_INFORMATION, self)
+
+    def _rebuild_module_tree(self):
+        self.module_tree.DeleteAllItems()
+        root = self.module_tree.AddRoot('Module')
+        buckets = [
+            ('Areas', ('ARE',)),
+            ('Conversations', ('DLG',)),
+            ('Scripts', ('NSS',)),
+            ('Creatures', ('UTC', 'BIC')),
+            ('Items', ('UTI',)),
+            ('Placeables & Doors', ('UTP', 'UTD')),
+            ('Waypoints & Triggers', ('UTW', 'UTT')),
+            ('Encounters, Sounds & Stores', ('UTE', 'UTS', 'UTM')),
+            ('Journal & Factions', ('JRL', 'FAC')),
+        ]
+        mod_entries = self.library.list_entries(source='module')
+        assigned = set()
+        for title, exts in buckets:
+            matched = [e for e in mod_entries if e.ext.upper() in exts]
+            if not matched:
+                continue
+            cat = self.module_tree.AppendItem(root, '{} ({})'.format(title, len(matched)))
+            for e in matched:
+                item = self.module_tree.AppendItem(cat, e.name)
+                self.module_tree.SetItemData(item, e)
+                assigned.add(e.key)
+        others = [e for e in mod_entries if e.key not in assigned]
+        if others:
+            cat = self.module_tree.AppendItem(root, 'Other ({})'.format(len(others)))
+            for e in others:
+                item = self.module_tree.AppendItem(cat, e.name)
+                self.module_tree.SetItemData(item, e)
+
+    def _on_module_tree_select(self, event):
+        item = event.GetItem()
+        if item and item.IsOk():
+            entry = self.module_tree.GetItemData(item)
+            if entry is not None:
+                self._open_resource_entry(entry)
+        event.Skip()
+
+    def on_find_in_module(self, event):
+        if self.library.erf is None:
+            return
+        dlg = FindInModuleDialog(self, self.library, on_open_entry=self._open_resource_entry)
+        dlg.ShowModal()
+        dlg.Destroy()
+
+    def on_script_wizard(self, event):
+        if self.library.erf is None:
+            return
+        dlg = ScriptWizardDialog(self)
+        if dlg.ShowModal() == wx.ID_OK and dlg.result:
+            resref, code = dlg.result
+            entry = self.library.add_module_resource(
+                resref, 'NSS', code.encode('latin1', errors='replace'),
+            )
+            self._open_resource_entry(entry)
+            self._set_status('Created script ' + entry.name)
+        dlg.Destroy()
+
+    def on_build_module(self, event):
+        if self.library.erf is None:
+            return
+        comp_path = self.prefs.values.get('ScriptCompilerPath') or None
+        nwn_dir = self.library.game_dir or self.prefs.values.get('NWNAppDir')
+        report = build_module_report(
+            self.library, compile_scripts=bool(comp_path),
+            compiler_path=comp_path, nwn_dir=nwn_dir,
+        )
+        lines = [
+            'Build finished: {} script(s) compiled, {} failed, {} issue(s).'.format(
+                report.compiled_ok, report.compiled_failed, len(report.issues),
+            )
+        ]
+        for issue in report.issues[:20]:
+            lines.append('[{}] {}: {}'.format(issue.severity.upper(), issue.resource, issue.message))
+        wx.MessageBox(
+            '\n'.join(lines),
+            'Build Module',
+            wx.OK | (wx.ICON_INFORMATION if report.ok else wx.ICON_WARNING),
+            self,
+        )
+
+    def on_test_module(self, event):
+        if self.library.erf is None or not self.library.archive_path:
+            return
+        nwn_dir = self.library.game_dir or self.prefs.values.get('NWNAppDir')
+        ok, msg = launch_test_module(self.library.archive_path, nwn_dir=nwn_dir)
+        self._set_status(msg)
+        if not ok:
+            wx.MessageBox(msg, 'Test Module', wx.OK | wx.ICON_WARNING, self)
