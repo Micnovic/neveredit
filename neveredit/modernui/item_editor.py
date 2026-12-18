@@ -1,14 +1,20 @@
-"""Dedicated Item (UTI) editor backed by EditWorkspace."""
+"""Dedicated Item (UTI) editor with 2DA BaseItem/ItemProperty names and cost estimation."""
 
-import copy
 import wx
 
 from neveredit.file.GFFFile import GFFStruct
 from .entity_widgets import VarTablePanel, execute_gff_updates, get_loc_text, set_loc_text
+from .twoda_resolver import TwoDAResolver
+
+
+def estimate_item_cost(base_cost, props, add_cost=0):
+    """Estimate NWN item GP cost from base cost, property count/cost values, and add_cost."""
+    prop_bonus = sum(max(1, int(p[3]) + 1) * 250 for p in (props or ()))
+    return max(0, int(base_cost) + prop_bonus + int(add_cost))
 
 
 class ItemEditorPanel(wx.Panel):
-    """Tabbed Item (UTI) editor: General, Properties, Appearance, Variables."""
+    """Tabbed Item (UTI) editor: General, 2DA Item Properties, Appearance, Variables."""
 
     def __init__(self, parent, gff, resolver=None, entry=None, workspace=None, resources=None):
         super().__init__(parent)
@@ -16,6 +22,7 @@ class ItemEditorPanel(wx.Panel):
         self.entry = entry
         self.workspace = workspace
         self.resources = resources
+        self.twoda = TwoDAResolver(resources, resolver)
         self.editable = bool(
             workspace is not None
             and entry is not None
@@ -45,15 +52,28 @@ class ItemEditorPanel(wx.Panel):
     def _val(self, name, default=0):
         return self._root.entries[name][0] if name in self._root.entries else default
 
+    def _parse_id(self, ctrl, default=0):
+        raw = ctrl.GetValue().strip()
+        if ':' in raw:
+            raw = raw.split(':', 1)[0].strip()
+        try:
+            return int(raw)
+        except ValueError:
+            return int(default)
+
     def _build_general_tab(self, nb):
         panel = wx.Panel(nb)
         grid = wx.FlexGridSizer(cols=2, vgap=6, hgap=8)
         grid.AddGrowableCol(1, 1)
 
+        base_opts = self.twoda.options('baseitems', name_col='Name', label_col='label')
+        cur_base = max(0, int(self._val('BaseItem', 0) or 0))
+        base_init = self.twoda.label_for('baseitems', cur_base, name_col='Name', label_col='label')
+
         self.name_ctrl = wx.TextCtrl(panel, -1, get_loc_text(self._root, 'LocalizedName'))
         self.tag_ctrl = wx.TextCtrl(panel, -1, str(self._val('Tag', '')))
         self.resref_ctrl = wx.TextCtrl(panel, -1, str(self._val('TemplateResRef', '')))
-        self.base_item_ctrl = wx.SpinCtrl(panel, -1, min=0, max=999, initial=max(0, int(self._val('BaseItem', 0) or 0)))
+        self.base_item_ctrl = wx.ComboBox(panel, -1, value=base_init, choices=[d for _, d in base_opts])
         self.cost_ctrl = wx.SpinCtrl(panel, -1, min=0, max=9999999, initial=max(0, int(self._val('Cost', 0) or 0)))
         self.add_cost_ctrl = wx.SpinCtrl(panel, -1, min=0, max=9999999, initial=max(0, int(self._val('AddCost', 0) or 0)))
         self.stack_ctrl = wx.SpinCtrl(panel, -1, min=1, max=999, initial=max(1, int(self._val('StackSize', 1) or 1)))
@@ -63,7 +83,7 @@ class ItemEditorPanel(wx.Panel):
             ('Name:', self.name_ctrl),
             ('Tag:', self.tag_ctrl),
             ('TemplateResRef:', self.resref_ctrl),
-            ('BaseItem ID:', self.base_item_ctrl),
+            ('Base Item:', self.base_item_ctrl),
             ('Base Cost:', self.cost_ctrl),
             ('Additional Cost:', self.add_cost_ctrl),
             ('Stack Size:', self.stack_ctrl),
@@ -120,18 +140,22 @@ class ItemEditorPanel(wx.Panel):
         sizer = wx.BoxSizer(wx.VERTICAL)
         self.prop_list = wx.ListCtrl(panel, -1, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
         for col, (title, w) in enumerate((
-            ('Property', 80), ('Subtype', 75), ('CostTable', 80),
+            ('Property', 180), ('Subtype', 75), ('CostTable', 80),
             ('CostVal', 70), ('Param1', 70), ('Param1Val', 75), ('Chance%', 70),
         )):
             self.prop_list.InsertColumn(col, title, width=w)
         sizer.Add(self.prop_list, 1, wx.EXPAND | wx.ALL, 6)
 
+        self.cost_est_label = wx.StaticText(panel, -1, '')
+        sizer.Add(self.cost_est_label, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
+
         if self.editable:
+            ip_opts = self.twoda.options('itempropdef', name_col='GameStrRef', label_col='Label')
             row = wx.BoxSizer(wx.HORIZONTAL)
-            self.p_name = wx.SpinCtrl(panel, -1, min=0, max=65535, initial=6, size=(70, -1))
-            self.p_sub = wx.SpinCtrl(panel, -1, min=0, max=65535, initial=0, size=(70, -1))
-            self.p_ct = wx.SpinCtrl(panel, -1, min=0, max=255, initial=2, size=(60, -1))
-            self.p_cv = wx.SpinCtrl(panel, -1, min=0, max=65535, initial=1, size=(60, -1))
+            self.p_name = wx.ComboBox(panel, -1, value='6', choices=[d for _, d in ip_opts], size=(180, -1))
+            self.p_sub = wx.SpinCtrl(panel, -1, min=0, max=65535, initial=0, size=(65, -1))
+            self.p_ct = wx.SpinCtrl(panel, -1, min=0, max=255, initial=2, size=(55, -1))
+            self.p_cv = wx.SpinCtrl(panel, -1, min=0, max=65535, initial=1, size=(55, -1))
             add_btn = wx.Button(panel, -1, 'Add Prop', style=wx.BU_EXACTFIT)
             del_btn = wx.Button(panel, -1, 'Remove', style=wx.BU_EXACTFIT)
             add_btn.Bind(wx.EVT_BUTTON, self._on_add_prop)
@@ -150,13 +174,18 @@ class ItemEditorPanel(wx.Panel):
     def _refresh_props(self):
         self.prop_list.DeleteAllItems()
         for tup in self._props:
-            r = self.prop_list.InsertItem(self.prop_list.GetItemCount(), str(tup[0]))
+            prop_label = self.twoda.label_for(
+                'itempropdef', tup[0], name_col='GameStrRef', label_col='Label',
+            )
+            r = self.prop_list.InsertItem(self.prop_list.GetItemCount(), prop_label)
             for c in range(1, len(tup)):
                 self.prop_list.SetItem(r, c, str(tup[c]))
+        est = estimate_item_cost(self.cost_ctrl.GetValue(), self._props, self.add_cost_ctrl.GetValue())
+        self.cost_est_label.SetLabel('Estimated GP Value: {}'.format(est))
 
     def _on_add_prop(self, _event):
         self.add_item_property(
-            self.p_name.GetValue(), self.p_sub.GetValue(),
+            self._parse_id(self.p_name, 6), self.p_sub.GetValue(),
             self.p_ct.GetValue(), self.p_cv.GetValue(),
         )
 
@@ -216,7 +245,7 @@ class ItemEditorPanel(wx.Panel):
             ('LocalizedName', 'CExoLocString', set_loc_text(self._root, 'LocalizedName', self.name_ctrl.GetValue())),
             ('Tag', 'CExoString', self.tag_ctrl.GetValue()),
             ('TemplateResRef', 'ResRef', self.resref_ctrl.GetValue().strip()),
-            ('BaseItem', 'INT', int(self.base_item_ctrl.GetValue())),
+            ('BaseItem', 'INT', max(0, self._parse_id(self.base_item_ctrl, 0))),
             ('Cost', 'DWORD', int(self.cost_ctrl.GetValue())),
             ('AddCost', 'DWORD', int(self.add_cost_ctrl.GetValue())),
             ('StackSize', 'WORD', int(self.stack_ctrl.GetValue())),
