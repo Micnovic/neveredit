@@ -2,6 +2,8 @@
 
 import wx
 
+from neveredit.file.TLKWriter import write_tlk_bytes
+
 
 class _VirtualTLKList(wx.ListCtrl):
     def __init__(self, parent, rows):
@@ -56,8 +58,11 @@ class TLKEditorPanel(wx.Panel):
         self.edit_ctrl = wx.TextCtrl(self, -1, '')
         update_btn = wx.Button(self, -1, 'Update Entry', style=wx.BU_EXACTFIT)
         update_btn.Bind(wx.EVT_BUTTON, self._on_update_entry)
+        save_btn = wx.Button(self, -1, 'Save As .tlk...', style=wx.BU_EXACTFIT)
+        save_btn.Bind(wx.EVT_BUTTON, self._on_save_tlk)
         edit_row.Add(self.edit_ctrl, 1, wx.EXPAND | wx.RIGHT, 6)
-        edit_row.Add(update_btn, 0)
+        edit_row.Add(update_btn, 0, wx.RIGHT, 4)
+        edit_row.Add(save_btn, 0)
 
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(top, 0, wx.EXPAND | wx.ALL, 6)
@@ -75,6 +80,19 @@ class TLKEditorPanel(wx.Panel):
                 if q in str(sid) or q in txt.lower()
             ]
         self.list_ctrl.set_rows(self._filtered)
+
+    def _on_save_tlk(self, _event):
+        dlg = wx.FileDialog(
+            self, 'Save Talk Table',
+            defaultFile='custom.tlk',
+            wildcard='NWN Talk Table (*.tlk)|*.tlk|All files|*.*',
+            style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
+        )
+        if dlg.ShowModal() == wx.ID_OK:
+            path = dlg.GetPath()
+            with open(path, 'wb') as out:
+                out.write(write_tlk_bytes(self._all_rows))
+        dlg.Destroy()
         self.count_label.SetLabel('{}/{} entries'.format(len(self._filtered), len(self._all_rows)))
 
     def _on_select(self, event):
@@ -95,3 +113,16 @@ class TLKEditorPanel(wx.Panel):
                 self._all_rows[i] = (sid, new_text)
                 break
         self.list_ctrl.set_rows(self._filtered)
+
+    def _on_save_tlk(self, _event):
+        dlg = wx.FileDialog(
+            self, 'Save Talk Table',
+            defaultFile='custom.tlk',
+            wildcard='NWN Talk Table (*.tlk)|*.tlk|All files|*.*',
+            style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
+        )
+        if dlg.ShowModal() == wx.ID_OK:
+            path = dlg.GetPath()
+            with open(path, 'wb') as out:
+                out.write(write_tlk_bytes(self._all_rows))
+        dlg.Destroy()

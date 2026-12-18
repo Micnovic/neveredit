@@ -134,6 +134,69 @@ class _PasteLinkNodeCommand(Command):
             del parent_node.value.entries[self._link_list_path.steps[-1].label]
 
 
+NWN_DIALOG_TOKENS = (
+    '<FirstName>', '<LastName>', '<FullName>', '<Boy/Girl>',
+    '<Brother/Sister>', '<Lad/Lass>', '<Lord/Lady>', '<Sir/Madam>',
+    '<Race>', '<Class>', '<Alignment>', '<CUSTOM0>',
+)
+
+
+class _DialogPropsDialog(wx.Dialog):
+    """Edit root-level DLG properties (EndConversation, EndConverAbort, PreventZoomIn)."""
+
+    def __init__(self, parent, gff, entry, workspace):
+        super().__init__(parent, -1, 'Conversation Properties', size=(400, 250))
+        self.gff = gff
+        self.entry = entry
+        self.workspace = workspace
+        root = gff.getRoot()
+
+        grid = wx.FlexGridSizer(cols=2, vgap=8, hgap=8)
+        grid.AddGrowableCol(1, 1)
+        self.end_ctrl = wx.TextCtrl(self, -1, str(root.entries.get('EndConversation', ('',))[0] or ''))
+        self.abort_ctrl = wx.TextCtrl(self, -1, str(root.entries.get('EndConverAbort', ('',))[0] or ''))
+        self.delay_e = wx.SpinCtrl(self, -1, min=0, max=60000, initial=max(0, int(root.entries.get('DelayEntry', (0,))[0] or 0)))
+        self.delay_r = wx.SpinCtrl(self, -1, min=0, max=60000, initial=max(0, int(root.entries.get('DelayReply', (0,))[0] or 0)))
+        self.no_zoom_cb = wx.CheckBox(self, -1, 'Prevent Zoom In')
+        self.no_zoom_cb.SetValue(bool(int(root.entries.get('PreventZoomIn', (0,))[0] or 0)))
+
+        for lbl, ctrl in (
+            ('End Conversation Script:', self.end_ctrl),
+            ('Aborted Script:', self.abort_ctrl),
+            ('Delay Entry (ms):', self.delay_e),
+            ('Delay Reply (ms):', self.delay_r),
+        ):
+            grid.Add(wx.StaticText(self, -1, lbl), 0, wx.ALIGN_CENTER_VERTICAL)
+            grid.Add(ctrl, 1, wx.EXPAND)
+
+        btns = self.CreateButtonSizer(wx.OK | wx.CANCEL)
+        self.Bind(wx.EVT_BUTTON, self._on_ok, id=wx.ID_OK)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(grid, 0, wx.EXPAND | wx.ALL, 10)
+        sizer.Add(self.no_zoom_cb, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        sizer.Add(btns, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        self.SetSizer(sizer)
+        self.CentreOnParent()
+
+    def apply_changes(self):
+        from .entity_widgets import execute_gff_updates
+        updates = [
+            ('EndConversation', 'ResRef', self.end_ctrl.GetValue().strip()),
+            ('EndConverAbort', 'ResRef', self.abort_ctrl.GetValue().strip()),
+            ('DelayEntry', 'DWORD', int(self.delay_e.GetValue())),
+            ('DelayReply', 'DWORD', int(self.delay_r.GetValue())),
+            ('PreventZoomIn', 'BYTE', 1 if self.no_zoom_cb.GetValue() else 0),
+        ]
+        return execute_gff_updates(
+            self.gff, updates, entry=self.entry, workspace=self.workspace,
+            source=self, label='Edit Conversation Properties',
+        )
+
+    def _on_ok(self, _event):
+        self.apply_changes()
+        self.EndModal(wx.ID_OK)
+
+
 class ConversationEditorPanel(wx.Panel):
     """DLG conversation tree with node editing, add/delete, and EditWorkspace sync."""
 
@@ -177,15 +240,21 @@ class ConversationEditorPanel(wx.Panel):
             self.move_up_btn = wx.Button(self, -1, 'Move Up', style=wx.BU_EXACTFIT)
             self.move_down_btn = wx.Button(self, -1, 'Move Down', style=wx.BU_EXACTFIT)
             self.del_btn = wx.Button(self, -1, 'Delete Link', style=wx.BU_EXACTFIT)
+            self.dlg_props_btn = wx.Button(self, -1, 'Dialog Props...', style=wx.BU_EXACTFIT)
+            self.token_choice = wx.Choice(self, -1, choices=['Insert Token...'] + list(NWN_DIALOG_TOKENS))
+            self.token_choice.SetSelection(0)
             self.add_btn.Bind(wx.EVT_BUTTON, self._on_add_node)
             self.copy_btn.Bind(wx.EVT_BUTTON, self._on_copy_node)
             self.paste_link_btn.Bind(wx.EVT_BUTTON, self._on_paste_link)
             self.move_up_btn.Bind(wx.EVT_BUTTON, lambda _e: self.move_node(self._selected_node, -1))
             self.move_down_btn.Bind(wx.EVT_BUTTON, lambda _e: self.move_node(self._selected_node, 1))
             self.del_btn.Bind(wx.EVT_BUTTON, self._on_delete_node)
+            self.dlg_props_btn.Bind(wx.EVT_BUTTON, self._on_dialog_props)
+            self.token_choice.Bind(wx.EVT_CHOICE, self._on_insert_token)
             for btn in (
                 self.add_btn, self.copy_btn, self.paste_link_btn,
                 self.move_up_btn, self.move_down_btn, self.del_btn,
+                self.dlg_props_btn, self.token_choice,
             ):
                 bar.Add(btn, 0, wx.RIGHT, 4)
             bar.AddStretchSpacer(1)
@@ -508,6 +577,20 @@ class ConversationEditorPanel(wx.Panel):
 
     def _on_paste_link(self, _event):
         self.paste_as_link(self._selected_node)
+
+    def _on_dialog_props(self, _event):
+        if not self.editable or self.gff is None:
+            return
+        dlg = _DialogPropsDialog(self, self.gff, self.entry, self.workspace)
+        dlg.ShowModal()
+        dlg.Destroy()
+
+    def _on_insert_token(self, _event):
+        sel = self.token_choice.GetSelection()
+        if sel > 0 and self.editable and hasattr(self, 'text_ctrl'):
+            token = NWN_DIALOG_TOKENS[sel - 1]
+            self.text_ctrl.WriteText(token)
+        self.token_choice.SetSelection(0)
 
     def add_child_node(self, parent_node=None, initial_text=''):
         if not self.editable:

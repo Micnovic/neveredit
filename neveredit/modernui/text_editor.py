@@ -70,6 +70,11 @@ class TextEditorPanel(wx.Panel):
         self._diagnostics = []
         self.compile_btn = None
         self.ref_toggle_btn = None
+        self.find_toggle_btn = None
+        self.find_bar = None
+        self.find_ctrl = None
+        self.replace_ctrl = None
+        self._find_sizer_item = None
         self.compile_status = None
         self.ref_panel = None
         self.ref_search = None
@@ -93,11 +98,19 @@ class TextEditorPanel(wx.Panel):
 
             self.ref_toggle_btn = wx.ToggleButton(self, -1, 'Reference', style=wx.BU_EXACTFIT)
             self.ref_toggle_btn.Bind(wx.EVT_TOGGLEBUTTON, self._on_toggle_reference)
-            toolbar.Add(self.ref_toggle_btn, 0, wx.RIGHT, 8)
+            toolbar.Add(self.ref_toggle_btn, 0, wx.RIGHT, 6)
+
+            self.find_toggle_btn = wx.ToggleButton(self, -1, 'Find/Replace', style=wx.BU_EXACTFIT)
+            self.find_toggle_btn.Bind(wx.EVT_TOGGLEBUTTON, self._on_toggle_find_bar)
+            toolbar.Add(self.find_toggle_btn, 0, wx.RIGHT, 8)
 
             self.compile_status = wx.StaticText(self, -1, '')
             toolbar.Add(self.compile_status, 1, wx.ALIGN_CENTER_VERTICAL)
             sizer.Add(toolbar, 0, wx.EXPAND | wx.ALL, 4)
+
+            self.find_bar = self._build_find_bar()
+            self.find_bar.Hide()
+            self._find_sizer_item = sizer.Add(self.find_bar, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
 
         body = wx.BoxSizer(wx.HORIZONTAL)
         if stc is not None:
@@ -196,6 +209,65 @@ class TextEditorPanel(wx.Panel):
         if self._script_index is None:
             self._script_index = NWScriptIndex.from_library(self.resources)
         return self._script_index
+
+    def _build_find_bar(self):
+        panel = wx.Panel(self)
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        self.find_ctrl = wx.TextCtrl(panel, -1, '', style=wx.TE_PROCESS_ENTER)
+        self.find_ctrl.SetHint('Find...')
+        self.find_ctrl.Bind(wx.EVT_TEXT_ENTER, lambda _e: self.find_next())
+        self.replace_ctrl = wx.TextCtrl(panel, -1, '')
+        self.replace_ctrl.SetHint('Replace with...')
+        find_btn = wx.Button(panel, -1, 'Find Next', style=wx.BU_EXACTFIT)
+        rep_all_btn = wx.Button(panel, -1, 'Replace All', style=wx.BU_EXACTFIT)
+        find_btn.Bind(wx.EVT_BUTTON, lambda _e: self.find_next())
+        rep_all_btn.Bind(wx.EVT_BUTTON, lambda _e: self.replace_all())
+        row.Add(self.find_ctrl, 1, wx.RIGHT, 4)
+        row.Add(self.replace_ctrl, 1, wx.RIGHT, 4)
+        row.Add(find_btn, 0, wx.RIGHT, 4)
+        row.Add(rep_all_btn, 0)
+        panel.SetSizer(row)
+        return panel
+
+    def _on_toggle_find_bar(self, _event=None):
+        if self.find_bar is None:
+            return
+        show = bool(self.find_toggle_btn.GetValue())
+        self.find_bar.Show(show)
+        self._find_sizer_item.Show(show)
+        self.Layout()
+        if show and self.find_ctrl is not None:
+            self.find_ctrl.SetFocus()
+
+    def find_next(self, needle=None):
+        query = (needle if needle is not None else (self.find_ctrl.GetValue() if self.find_ctrl else '')).strip()
+        if not query:
+            return -1
+        text = self.get_text()
+        if stc is not None and isinstance(self.editor, stc.StyledTextCtrl):
+            start = self.editor.GetSelectionEnd()
+            idx = text.lower().find(query.lower(), start)
+            if idx == -1:
+                idx = text.lower().find(query.lower(), 0)
+            if idx != -1:
+                self.editor.SetSelection(idx, idx + len(query))
+                self.editor.EnsureCaretVisible()
+            return idx
+        return text.lower().find(query.lower())
+
+    def replace_all(self, needle=None, replacement=None):
+        if not self.editable:
+            return 0
+        query = needle if needle is not None else (self.find_ctrl.GetValue() if self.find_ctrl else '')
+        repl = replacement if replacement is not None else (self.replace_ctrl.GetValue() if self.replace_ctrl else '')
+        if not query:
+            return 0
+        text = self.get_text()
+        count = text.count(query)
+        if count > 0:
+            self.set_text(text.replace(query, repl))
+            self.commit_now()
+        return count
 
     def _build_reference_panel(self):
         panel = wx.Panel(self)
