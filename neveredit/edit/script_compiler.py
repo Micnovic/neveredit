@@ -169,12 +169,23 @@ def compile_script(
     include_dirs=None,
     generate_ndb=False,
     timeout=30,
+    use_builtin_fallback=True,
 ):
     """Compile *source_text* for *resref* into ``.ncs`` (and optional ``.ndb``) bytes."""
     clean_resref = str(resref or '').strip().lower()
     effective_nwn_dir = nwn_dir or (getattr(library, 'game_dir', None) if library is not None else None)
     compiler = find_script_compiler(preferred_path=compiler_path, nwn_dir=effective_nwn_dir)
     if not compiler:
+        if use_builtin_fallback:
+            from .nwscript_builtin import compile_nwscript_builtin
+            ncs_bytes, diags = compile_nwscript_builtin(source_text, clean_resref, library=library)
+            return CompileResult(
+                ok=ncs_bytes is not None,
+                resref=clean_resref,
+                ncs_bytes=ncs_bytes,
+                diagnostics=diags,
+                error=diags[0].message if diags else '',
+            )
         return CompileResult(
             ok=False,
             resref=clean_resref,

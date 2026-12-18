@@ -18,6 +18,7 @@ from neveredit.edit import (
     update_blueprint_instances,
     validate_resref,
 )
+from neveredit.edit.dir_module import export_module_to_directory, pack_directory_to_module
 from neveredit.edit.module_builder import build_module_report, launch_test_module
 from neveredit.util import Preferences
 from neveredit.util.nwn_paths import configured_nwn_dir, find_nwn_key
@@ -255,6 +256,12 @@ class MainFrame(wx.Frame):
         self.import_erf_menu_item = file_menu.Append(self.import_erf_menu_id, 'Import ERF...')
         self.Bind(wx.EVT_MENU, self.on_export_erf, id=self.export_erf_menu_id)
         self.export_erf_menu_item = file_menu.Append(self.export_erf_menu_id, 'Export Selected to ERF...')
+        self.export_dir_menu_id = wx.NewIdRef()
+        self.pack_dir_menu_id = wx.NewIdRef()
+        self.Bind(wx.EVT_MENU, self.on_export_dir, id=self.export_dir_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_pack_dir, id=self.pack_dir_menu_id)
+        self.export_dir_menu_item = file_menu.Append(self.export_dir_menu_id, 'Export Module to Folder (Git Mode)...')
+        file_menu.Append(self.pack_dir_menu_id, 'Pack Folder to Module (.mod)...')
         file_menu.AppendSeparator()
 
         self.extract_selected_menu_id = wx.NewIdRef()
@@ -788,6 +795,7 @@ class MainFrame(wx.Frame):
         self.save_as_menu_item.Enable(has_archive)
         self.import_erf_menu_item.Enable(has_archive)
         self.export_erf_menu_item.Enable(has_archive)
+        self.export_dir_menu_item.Enable(has_archive)
         self.module_props_menu_item.Enable(
             has_archive and self.library.find_entry('module', 'IFO') is not None
         )
@@ -1372,3 +1380,35 @@ class MainFrame(wx.Frame):
         self._set_status(msg)
         if not ok:
             wx.MessageBox(msg, 'Test Module', wx.OK | wx.ICON_WARNING, self)
+
+    def on_export_dir(self, event):
+        if self.library.erf is None:
+            return
+        dlg = wx.DirDialog(self, 'Export Module to Folder (Git Mode)')
+        if dlg.ShowModal() == wx.ID_OK:
+            path = dlg.GetPath()
+            count = export_module_to_directory(self.library, path)
+            msg = 'Exported {} resource(s) to {}.'.format(count, path)
+            self._set_status(msg)
+            wx.MessageBox(msg, 'Export to Folder', wx.OK | wx.ICON_INFORMATION, self)
+        dlg.Destroy()
+
+    def on_pack_dir(self, event):
+        src_dlg = wx.DirDialog(self, 'Select Unpacked Module Folder')
+        if src_dlg.ShowModal() != wx.ID_OK:
+            src_dlg.Destroy()
+            return
+        src_dir = src_dlg.GetPath()
+        src_dlg.Destroy()
+        out_dlg = wx.FileDialog(
+            self, 'Save Packed Module',
+            defaultFile='packed.mod',
+            wildcard='NWN Module (*.mod)|*.mod|All files|*.*',
+            style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
+        )
+        if out_dlg.ShowModal() == wx.ID_OK:
+            out_path = out_dlg.GetPath()
+            count = pack_directory_to_module(src_dir, out_path)
+            self._set_status('Packed {} resource(s) into {}'.format(count, os.path.basename(out_path)))
+            self.open_module(out_path)
+        out_dlg.Destroy()

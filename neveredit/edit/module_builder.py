@@ -28,6 +28,27 @@ class BuildReport:
         return self.compiled_failed == 0 and not any(i.severity == 'error' for i in self.issues)
 
 
+def find_duplicate_tags(library):
+    """Return ``{tag: [resource_names...]}`` for tags appearing on >1 module GFF."""
+    tag_map = {}
+    if library is None:
+        return {}
+    for entry in library.list_entries(source='module'):
+        if entry.ext.upper() not in (
+            'ARE', 'UTC', 'UTI', 'UTP', 'UTD', 'UTW', 'UTT', 'UTS', 'UTE', 'UTM',
+        ):
+            continue
+        try:
+            gff = library.parse_entry(entry)
+            if isinstance(gff, GFFFile) and gff.getRoot() is not None:
+                tag = str(gff.getRoot().entries.get('Tag', ('',))[0] or '').strip()
+                if tag:
+                    tag_map.setdefault(tag, []).append(entry.name)
+        except Exception:
+            continue
+    return {t: names for t, names in tag_map.items() if len(names) > 1}
+
+
 def build_module_report(library, compile_scripts=True, compiler_path=None, nwn_dir=None):
     """Compile module scripts (optional) and validate module references."""
     report = BuildReport()
@@ -96,6 +117,13 @@ def build_module_report(library, compile_scripts=True, compiler_path=None, nwn_d
                             inst.entries.get('Tag', ('?',))[0], conv,
                         ),
                     ))
+
+    # Check duplicate tags
+    for tag, names in find_duplicate_tags(library).items():
+        report.issues.append(BuildIssue(
+            'warning', ', '.join(names[:3]),
+            'Duplicate Tag {!r} used by {} resources'.format(tag, len(names)),
+        ))
 
     return report
 
