@@ -24,6 +24,7 @@ class EditWorkspace:
     def __init__(self):
         self._documents = {}
         self._listeners = []
+        self._seq = 0
 
     def subscribe(self, callback):
         if callback not in self._listeners:
@@ -65,6 +66,8 @@ class EditWorkspace:
         """Execute *command* on the document for *key* and emit notifications."""
         doc = self._documents[key]
         was_dirty = doc.is_dirty
+        self._seq += 1
+        command._workspace_seq = self._seq
         doc.execute(command)
         self._emit(WorkspaceEvent(
             kind='document_changed',
@@ -110,6 +113,54 @@ class EditWorkspace:
         if doc.is_dirty != was_dirty:
             self._emit(WorkspaceEvent(kind='dirty_changed', key=key, source=source))
         return cmd
+
+    def peek_undo(self, keys):
+        """Return ``(key, command)`` for the most recent undoable command in *keys*."""
+        best_key = None
+        best_cmd = None
+        best_seq = -1
+        for key in keys or ():
+            doc = self._documents.get(key)
+            if doc is None or not doc.can_undo:
+                continue
+            cmd = doc.command_stack.peek_undo()
+            seq = getattr(cmd, '_workspace_seq', 0)
+            if seq > best_seq:
+                best_seq = seq
+                best_key = key
+                best_cmd = cmd
+        return best_key, best_cmd
+
+    def peek_redo(self, keys):
+        """Return ``(key, command)`` for the next chronological redoable command in *keys*."""
+        best_key = None
+        best_cmd = None
+        best_seq = None
+        for key in keys or ():
+            doc = self._documents.get(key)
+            if doc is None or not doc.can_redo:
+                continue
+            cmd = doc.command_stack.peek_redo()
+            seq = getattr(cmd, '_workspace_seq', 0)
+            if best_seq is None or seq < best_seq:
+                best_seq = seq
+                best_key = key
+                best_cmd = cmd
+        return best_key, best_cmd
+
+    def undo_any(self, keys, source=None):
+        """Undo the most recent command across *keys*."""
+        key, _cmd = self.peek_undo(keys)
+        if key is None:
+            return None
+        return self.undo(key, source=source)
+
+    def redo_any(self, keys, source=None):
+        """Redo the next chronological command across *keys*."""
+        key, _cmd = self.peek_redo(keys)
+        if key is None:
+            return None
+        return self.redo(key, source=source)
 
     def revert_document(self, key, source=None):
         doc = self._documents.get(key)

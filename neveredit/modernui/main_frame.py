@@ -164,6 +164,10 @@ class MainFrame(wx.Frame):
         self.viewers = ViewerNotebook(
             right, strrefs=self.library.strrefs, resources=self.library,
         )
+        self.viewers.Bind(
+            wx.EVT_NOTEBOOK_PAGE_CHANGED,
+            lambda event: (self._update_edit_ui(), event.Skip()),
+        )
         right_sizer = wx.BoxSizer(wx.VERTICAL)
         right_sizer.Add(self.viewers, 1, wx.EXPAND)
         right.SetSizer(right_sizer)
@@ -686,15 +690,18 @@ class MainFrame(wx.Frame):
         doc = ws.get_document(entry.key) if entry is not None else None
         self.revert_menu_item.Enable(doc is not None and doc.is_dirty)
 
-        if doc is not None and doc.can_undo:
-            self.undo_menu_item.SetItemLabel('Undo {}\tCtrl+Z'.format(doc.command_stack.undo_label))
+        active_keys = self.viewers.active_editable_keys()
+        _undo_key, undo_cmd = ws.peek_undo(active_keys)
+        if undo_cmd is not None:
+            self.undo_menu_item.SetItemLabel('Undo {}\tCtrl+Z'.format(undo_cmd.label))
             self.undo_menu_item.Enable(True)
         else:
             self.undo_menu_item.SetItemLabel('Undo\tCtrl+Z')
             self.undo_menu_item.Enable(False)
 
-        if doc is not None and doc.can_redo:
-            self.redo_menu_item.SetItemLabel('Redo {}\tCtrl+Shift+Z'.format(doc.command_stack.redo_label))
+        _redo_key, redo_cmd = ws.peek_redo(active_keys)
+        if redo_cmd is not None:
+            self.redo_menu_item.SetItemLabel('Redo {}\tCtrl+Shift+Z'.format(redo_cmd.label))
             self.redo_menu_item.Enable(True)
         else:
             self.redo_menu_item.SetItemLabel('Redo\tCtrl+Shift+Z')
@@ -796,17 +803,17 @@ class MainFrame(wx.Frame):
             self._set_status('Reverted ' + entry.name)
 
     def on_undo(self, event):
-        entry = self.viewers.current_entry
-        if entry is None:
+        keys = self.viewers.active_editable_keys()
+        if not keys:
             return
-        cmd = self.library.workspace.undo(entry.key)
+        cmd = self.library.workspace.undo_any(keys)
         if cmd is not None:
             self._set_status('Undid ' + cmd.label)
 
     def on_redo(self, event):
-        entry = self.viewers.current_entry
-        if entry is None:
+        keys = self.viewers.active_editable_keys()
+        if not keys:
             return
-        cmd = self.library.workspace.redo(entry.key)
+        cmd = self.library.workspace.redo_any(keys)
         if cmd is not None:
             self._set_status('Redid ' + cmd.label)

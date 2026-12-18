@@ -216,3 +216,83 @@ def test_area_3d_viewer_editing_and_live_sync():
         frame.Destroy()
         if hasattr(app, 'ProcessPendingEvents'):
             app.ProcessPendingEvents()
+
+
+def test_joint_are_git_opening_and_chronological_undo_redo():
+    """Opening ARE auto-opens sibling GIT; undo/redo follows chronological order across both."""
+    from neveredit.modernui.viewer_registry import ViewerRegistry
+
+    wx = pytest.importorskip('wx')
+    app = wx.App.Get() or wx.App(False)
+    frame = wx.Frame(None)
+    try:
+        ws = EditWorkspace()
+        are_entry = _make_entry('area01', 'ARE')
+        git_entry = _make_entry('area01', 'GIT')
+        are_bytes = _make_are_bytes()
+        git_bytes = _make_git_bytes()
+
+        class StubResources:
+            workspace = ws
+
+            def find_entry(self, resref, ext):
+                if resref != 'area01':
+                    return None
+                return {'ARE': are_entry, 'GIT': git_entry}.get(ext.upper())
+
+            def read_bytes(self, entry):
+                return are_bytes if entry.ext == 'ARE' else git_bytes
+
+            def get_parsed_resource(self, resref, ext):
+                return None
+
+            def get_tileset(self, resref):
+                return None
+
+        # Open ONLY ARE first (as when user clicks area01.are)
+        are_doc = ws.open_document(are_entry, are_bytes)
+        assert ws.get_document(git_entry.key) is None
+
+        registry = ViewerRegistry(resources=StubResources())
+        pages = registry.create_pages(frame, are_entry, are_doc.model)
+
+        # Sibling GIT was automatically opened in EditWorkspace!
+        assert ws.get_document(git_entry.key) is not None
+
+        map_page = next(p for p in pages if p.title == 'Map')
+        map_viewer = map_page.window
+        assert map_viewer.can_edit_are is True
+        assert map_viewer.can_edit_git is True
+        keys = map_viewer.editable_keys()
+        assert set(keys) == {are_entry.key, git_entry.key}
+
+        # 1) Edit tile in ARE, then 2) Move object in GIT
+        assert map_viewer.edit_tile(0, 0, height=3) is True
+        assert map_viewer.move_object(0, 11.0, 12.0) is True
+        assert set(ws.collect_save_payload().keys()) == {are_entry.key, git_entry.key}
+
+        # Chronological Undo #1 -> undoes GIT move (most recent)
+        cmd1 = ws.undo_any(keys)
+        assert cmd1 is not None and 'Move' in cmd1.label
+        assert ws.is_dirty(git_entry.key) is False
+        assert ws.is_dirty(are_entry.key) is True
+
+        # Chronological Undo #2 -> undoes ARE tile edit
+        cmd2 = ws.undo_any(keys)
+        assert cmd2 is not None and 'tile' in cmd2.label
+        assert ws.is_dirty(are_entry.key) is False
+
+        # Chronological Redo #1 -> redoes ARE tile edit first
+        rcmd1 = ws.redo_any(keys)
+        assert rcmd1 is not None and 'tile' in rcmd1.label
+        assert ws.is_dirty(are_entry.key) is True
+        assert ws.is_dirty(git_entry.key) is False
+
+        # Chronological Redo #2 -> redoes GIT move
+        rcmd2 = ws.redo_any(keys)
+        assert rcmd2 is not None and 'Move' in rcmd2.label
+        assert ws.is_dirty(git_entry.key) is True
+    finally:
+        frame.Destroy()
+        if hasattr(app, 'ProcessPendingEvents'):
+            app.ProcessPendingEvents()

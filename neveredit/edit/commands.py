@@ -56,6 +56,12 @@ class CommandStack:
     def redo_label(self):
         return self._undone[-1].label if self._undone else ''
 
+    def peek_undo(self):
+        return self._done[-1] if self._done else None
+
+    def peek_redo(self):
+        return self._undone[-1] if self._undone else None
+
     @property
     def is_dirty(self):
         return len(self._done) != self._save_point

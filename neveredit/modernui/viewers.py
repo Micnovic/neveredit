@@ -312,6 +312,9 @@ class AreaMapViewer(wx.Panel):
             and self.workspace.get_document(self.are_key) is not None
         )
 
+    def editable_keys(self):
+        return [k for k in (self.are_key, self.git_key) if k is not None]
+
     # Image loading is intentionally lazy: game data may be attached after the
     # module was opened, and only visible tiles need a bitmap.
     def _source_image(self, resref):
@@ -738,6 +741,20 @@ class AreaMapViewer(wx.Panel):
             if 0 <= idx < len(self.model.tiles):
                 self.edit_tile(tx, ty, height=self.model.tiles[idx].height + delta)
 
+    def active_editable_keys(self):
+        """Return the workspace document keys edited by the currently visible tab."""
+        sel = self.GetSelection()
+        if sel != wx.NOT_FOUND:
+            page = self.GetPage(sel)
+            getter = getattr(page, 'editable_keys', None)
+            if callable(getter):
+                keys = list(getter())
+                if keys:
+                    return keys
+        if self.current_entry is not None:
+            return [self.current_entry.key]
+        return []
+
     def _on_destroy(self, event):
         if event.GetEventObject() is self and self.workspace is not None:
             self.workspace.unsubscribe(self._on_workspace_event)
@@ -835,6 +852,20 @@ class ViewerNotebook(wx.Notebook):
             self._workspace.subscribe(self._on_workspace_event)
             self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
         self.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self._on_page_changed)
+
+    def active_editable_keys(self):
+        """Return the workspace document keys edited by the currently visible tab."""
+        sel = self.GetSelection()
+        if sel != wx.NOT_FOUND:
+            page = self.GetPage(sel)
+            getter = getattr(page, 'editable_keys', None)
+            if callable(getter):
+                keys = list(getter())
+                if keys:
+                    return keys
+        if self.current_entry is not None:
+            return [self.current_entry.key]
+        return []
 
     def _on_destroy(self, event):
         if event.GetEventObject() is self and self._workspace is not None:

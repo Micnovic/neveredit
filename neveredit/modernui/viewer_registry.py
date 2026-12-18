@@ -224,13 +224,29 @@ def _area_factory(parent, entry, parsed, resolver=None, resources=None, workspac
         return _call_property_factory(parent, entry, parsed, resolver, workspace=workspace)
 
     resref = getattr(entry, 'resref', '') or getattr(entry, 'name', '')
+    entry_key = getattr(entry, 'key', None)
     are = parsed if ext == 'ARE' else None
     git = parsed if ext == 'GIT' else None
-    if resources is not None:
-        if are is None:
-            are = resources.get_parsed_resource(resref, 'ARE')
-        if git is None:
-            git = resources.get_parsed_resource(resref, 'GIT')
+    are_key = entry_key if ext == 'ARE' else None
+    git_key = entry_key if ext == 'GIT' else None
+
+    def _open_sibling(sib_ext):
+        if resources is None:
+            return None, None
+        find_entry = getattr(resources, 'find_entry', None)
+        sib_entry = find_entry(resref, sib_ext) if find_entry is not None else None
+        if sib_entry is not None and workspace is not None and workspace.is_editable(sib_entry):
+            doc = workspace.get_document(sib_entry.key)
+            if doc is None:
+                doc = workspace.open_document(sib_entry, resources.read_bytes(sib_entry))
+            if doc is not None:
+                return doc.model, sib_entry.key
+        return resources.get_parsed_resource(resref, sib_ext), None
+
+    if are is None:
+        are, are_key = _open_sibling('ARE')
+    if git is None:
+        git, git_key = _open_sibling('GIT')
 
     if are is None:
         return _call_property_factory(parent, entry, parsed, resolver, workspace=workspace)
@@ -243,9 +259,6 @@ def _area_factory(parent, entry, parsed, resolver=None, resources=None, workspac
         are, git, tileset, name=name, resref=resref, resolver=resolver,
         object_models=ObjectModelResolver(resources),
     )
-    entry_key = getattr(entry, 'key', None)
-    are_key = entry_key if ext == 'ARE' else None
-    git_key = entry_key if ext == 'GIT' else None
     if workspace is None:
         area_3d_page = _make_area_3d(parent, model, resources)
         area_page = _make_area(parent, model, resources)

@@ -168,6 +168,9 @@ class Area3DViewer(wx.Panel):
             and self.workspace.get_document(self.are_key) is not None
         )
 
+    def editable_keys(self):
+        return [k for k in (self.are_key, self.git_key) if k is not None]
+
     def _update_edit_buttons(self):
         if not self._edit_buttons:
             return
