@@ -7,6 +7,7 @@ import wx
 
 from neveredit.edit import (
     CREATABLE_RESOURCE_TYPES,
+    EXT_TO_GIT_LIST,
     ResizeAreaCommand,
     add_area_to_module,
     compile_all_scripts,
@@ -14,6 +15,7 @@ from neveredit.edit import (
     create_template_resource,
     export_entries_to_erf,
     import_erf_into_workspace,
+    update_blueprint_instances,
     validate_resref,
 )
 from neveredit.util import Preferences
@@ -257,6 +259,7 @@ class MainFrame(wx.Frame):
         self.dup_resource_menu_id = wx.NewIdRef()
         self.rename_resource_menu_id = wx.NewIdRef()
         self.del_resource_menu_id = wx.NewIdRef()
+        self.sync_bp_menu_id = wx.NewIdRef()
         self.compile_all_menu_id = wx.NewIdRef()
         self.Bind(wx.EVT_MENU, self.on_module_properties, id=self.module_props_menu_id)
         self.Bind(wx.EVT_MENU, self.on_new_area, id=self.new_area_menu_id)
@@ -265,6 +268,7 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, self.on_duplicate_resource, id=self.dup_resource_menu_id)
         self.Bind(wx.EVT_MENU, self.on_rename_resource, id=self.rename_resource_menu_id)
         self.Bind(wx.EVT_MENU, self.on_delete_resource, id=self.del_resource_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_update_blueprint_instances, id=self.sync_bp_menu_id)
         self.Bind(wx.EVT_MENU, self.on_compile_all_scripts, id=self.compile_all_menu_id)
         self.module_props_menu_item = module_menu.Append(self.module_props_menu_id, 'Module Properties...')
         module_menu.AppendSeparator()
@@ -275,6 +279,7 @@ class MainFrame(wx.Frame):
         self.dup_resource_menu_item = module_menu.Append(self.dup_resource_menu_id, 'Duplicate Resource...')
         self.rename_resource_menu_item = module_menu.Append(self.rename_resource_menu_id, 'Rename Resource...')
         self.del_resource_menu_item = module_menu.Append(self.del_resource_menu_id, 'Delete Resource')
+        self.sync_bp_menu_item = module_menu.Append(self.sync_bp_menu_id, 'Update Instances from Blueprint')
         module_menu.AppendSeparator()
         self.compile_all_menu_item = module_menu.Append(self.compile_all_menu_id, 'Compile All Scripts\tCtrl+Shift+B')
 
@@ -759,6 +764,10 @@ class MainFrame(wx.Frame):
         self.dup_resource_menu_item.Enable(has_archive and entry is not None)
         self.rename_resource_menu_item.Enable(has_archive and is_mod_entry)
         self.del_resource_menu_item.Enable(has_archive and is_mod_entry)
+        self.sync_bp_menu_item.Enable(
+            has_archive and is_mod_entry
+            and getattr(entry, 'ext', '').upper() in EXT_TO_GIT_LIST
+        )
 
         toolbar = self.GetToolBar()
         if toolbar is not None:
@@ -1218,3 +1227,12 @@ class MainFrame(wx.Frame):
         cmd = ResizeAreaCommand(doc.model, new_w, new_h)
         self.library.workspace.execute_command(are_entry.key, cmd, source=self)
         self._set_status('Resized {} to {}x{}'.format(are_entry.resref, new_w, new_h))
+
+    def on_update_blueprint_instances(self, event):
+        entry = self.viewers.current_entry
+        if self.library.erf is None or entry is None:
+            return
+        count = update_blueprint_instances(self.library, entry, source=self)
+        msg = 'Updated {} placed instance(s) from {}.'.format(count, entry.name)
+        self._set_status(msg)
+        wx.MessageBox(msg, 'Update Instances', wx.OK | wx.ICON_INFORMATION, self)

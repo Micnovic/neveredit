@@ -17,6 +17,7 @@ from .area_factory import (
     create_area_gffs,
     make_default_tile_struct,
 )
+from .blueprint_sync import EXT_TO_GIT_LIST, update_blueprint_instances
 from .codecs import (
     BINARY_EDITABLE_EXTENSIONS,
     BinaryCodec,
@@ -102,6 +103,7 @@ __all__ = [
     'DeleteFieldCommand',
     'DeleteListItemCommand',
     'DeleteTwoDARowCommand',
+    'EXT_TO_GIT_LIST',
     'EditAreaTileCommand',
     'EditWorkspace',
     'FieldStep',
@@ -147,6 +149,7 @@ __all__ = [
     'is_compilable_script',
     'make_default_tile_struct',
     'parse_compiler_output',
+    'update_blueprint_instances',
     'validate_resref',
     'codec_for_extension',
     'default_gff_value',

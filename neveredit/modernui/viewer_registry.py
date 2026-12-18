@@ -425,9 +425,7 @@ class ViewerRegistry:
 
         # GFF-backed semantic kinds get a property page plus the raw tree.
         property_hints = (
-            'module', 'creature', 'item', 'door', 'placeable',
-            'waypoint', 'trigger', 'sound_object', 'encounter', 'merchant',
-            'faction', 'journal', 'gui', 'palette',
+            'module', 'waypoint', 'gui', 'palette',
         )
         for hint in property_hints:
             self.register(
@@ -436,6 +434,49 @@ class ViewerRegistry:
                     parent, entry, parsed, self.strrefs, workspace=_ws(),
                 ),
             )
+
+        def _with_domain_page(title, panel_cls, parent, entry, parsed, pass_resources=False):
+            if not isinstance(parsed, GFFFile):
+                return None
+            kwargs = {'entry': entry, 'workspace': _ws()}
+            if pass_resources:
+                kwargs['resources'] = self.resources
+            if panel_cls.__name__ in ('CreatureEditorPanel', 'BlueprintEditorPanel'):
+                kwargs['on_open_resource'] = self.on_open_resource
+            if panel_cls.__name__ != 'FactionEditorPanel':
+                kwargs['resolver'] = self.strrefs
+            return [
+                ViewerPage(title, panel_cls(parent, parsed, **kwargs), order=15),
+                _make_property(parent, entry, parsed, self.strrefs, workspace=_ws()),
+                _make_gff(parent, parsed, self.strrefs, entry=entry, workspace=_ws()),
+            ]
+
+        def _journal_factory(parent, entry, parsed):
+            from .journal_editor import JournalEditorPanel
+            return _with_domain_page('Journal', JournalEditorPanel, parent, entry, parsed)
+
+        def _faction_factory(parent, entry, parsed):
+            from .faction_editor import FactionEditorPanel
+            return _with_domain_page('Factions', FactionEditorPanel, parent, entry, parsed)
+
+        def _item_factory(parent, entry, parsed):
+            from .item_editor import ItemEditorPanel
+            return _with_domain_page('Item', ItemEditorPanel, parent, entry, parsed, pass_resources=True)
+
+        def _creature_factory(parent, entry, parsed):
+            from .creature_editor import CreatureEditorPanel
+            return _with_domain_page('Creature', CreatureEditorPanel, parent, entry, parsed, pass_resources=True)
+
+        def _blueprint_factory(parent, entry, parsed):
+            from .blueprint_editor import BlueprintEditorPanel
+            return _with_domain_page('Blueprint', BlueprintEditorPanel, parent, entry, parsed, pass_resources=True)
+
+        self.register('journal', 'Journal', _journal_factory)
+        self.register('faction', 'Factions', _faction_factory)
+        self.register('item', 'Item', _item_factory)
+        self.register('creature', 'Creature', _creature_factory)
+        for bp_hint in ('merchant', 'placeable', 'door', 'trigger', 'encounter', 'sound_object'):
+            self.register(bp_hint, 'Blueprint', _blueprint_factory)
 
         # ARE and GIT resources get a 2D map backed by their sibling file.
         # GIC has no geometry, so it keeps the generic property pages.
