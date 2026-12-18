@@ -92,6 +92,12 @@ python scripts/build_app.py --dry-run        # print commands only
 
 The obsolete `neveredit/ui` package is excluded from bundles. Python 2 compatibility shims live in `neveredit/util/` (`compat.py`, `numeric_compat.py`, `plistlib.py`), and Pillow replaces the legacy top-level `Image` imports.
 
+> **macOS Gatekeeper note:** CI builds are ad-hoc signed (not notarized with an Apple Developer ID). If macOS reports that a downloaded `NeverEdit.app` is damaged, remove the quarantine attribute once before opening:
+>
+> ```sh
+> xattr -cr /path/to/NeverEdit.app
+> ```
+
 ---
 
 ## Current status

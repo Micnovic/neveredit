@@ -76,12 +76,18 @@ def main(argv=None):
     print('Built {}'.format(app_path))
 
     if args.make_zip:
-        archive_base = app_path.parent / (args.name + '-macos')
-        archive = shutil.make_archive(
-            str(archive_base), 'zip',
-            root_dir=str(app_path.parent),
-            base_dir=app_path.name,
-        )
+        archive = app_path.parent / (args.name + '-macos.zip')
+        if archive.exists():
+            archive.unlink()
+        ditto = shutil.which('ditto')
+        if ditto is not None:
+            run([ditto, '-c', '-k', '--sequesterRsrc', '--keepParent', str(app_path), str(archive)], env)
+        else:
+            shutil.make_archive(
+                str(archive.with_suffix('')), 'zip',
+                root_dir=str(app_path.parent),
+                base_dir=app_path.name,
+            )
         print('Archived {}'.format(archive))
 
     return 0
