@@ -243,29 +243,30 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
         self.setProgress(100.0 if key_files else 0.0)
         files = os.listdir(self.getAppDir())
         for f in files:
-            if f == 'dialog.tlk':
+            fl = f.lower()
+            if fl == 'dialog.tlk':
                 self.mainDialogFile = neveredit.file\
                                       .TalkTableFile.TalkTableFile()
                 self.mainDialogFile.fromFile(os.path.join(self.getAppDir(),f))
-            if f == 'override':
+            if fl == 'override' and os.path.isdir(os.path.join(self.getAppDir(),f)):
                 for over in os.listdir(os.path.join(self.getAppDir(),f)):
                     pass #should add override files here
-            if f == 'hak':
+            if fl == 'hak' and os.path.isdir(os.path.join(self.getAppDir(),f)):
                 for hak in os.listdir(os.path.join(self.getAppDir(),f)):
-                    if hak[-4:] == '.hak':
+                    if hak.lower().endswith('.hak'):
                         self.hakFileNames.append(hak)
-            if f == 'modules':
+            if fl == 'modules' and os.path.isdir(os.path.join(self.getAppDir(),f)):
                 for mod in os.listdir(os.path.join(self.getAppDir(),f)):
-                    if mod[-4:] == '.mod':
+                    if mod.lower().endswith('.mod'):
                         #self.addMODFile(os.path.join(self.getAppDir(),f,mod))
                         self.modMap[os.path.basename(f)] = os.path.join(self.getAppDir(),f)
-            if f == 'music':
+            if fl == 'music' and os.path.isdir(os.path.join(self.getAppDir(),f)):
                 for mus in os.listdir(os.path.join(self.getAppDir(),f)):
-                    if mus[-4:] == '.bmu':
+                    if mus.lower().endswith('.bmu'):
                         self.BMUFileNames.append(mus)
-            if f == 'ambient':
+            if fl == 'ambient' and os.path.isdir(os.path.join(self.getAppDir(),f)):
                 for ambsound in os.listdir(os.path.join(self.getAppDir(),f)):
-                    if ambsound[-4:] == '.wav':
+                    if ambsound.lower().endswith('.wav'):
                         self.ambientSoundFileNames.append(ambsound)
 
         # Enhanced Edition keeps the main TLK under lang/<language>/data.

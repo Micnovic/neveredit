@@ -4,12 +4,63 @@ import io
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 
 import wx
 from PIL import Image
 
 from neveredit.edit import BinaryDocument, ReplaceBytesCommand
+
+
+def audio_player_command(path, ext='wav', platform=None, which=shutil.which):
+    """Return a subprocess command list to play *path*, or None if unavailable.
+
+    On Windows, WAV files can also be played via ``winsound`` (handled directly
+    in :class:`AudioViewer`), so this helper returns ``['__winsound__']`` for
+    ``.wav`` when ``winsound`` is available, or falls back to ``ffplay`` /
+    ``powershell`` for MP3/BMU.
+    """
+    plat = sys.platform if platform is None else platform
+    ext_l = (ext or 'wav').lower()
+
+    if plat == 'darwin':
+        afplay = which('afplay')
+        return [afplay, path] if afplay else None
+
+    if plat.startswith('win'):
+        if ext_l == 'wav':
+            return ['__winsound__', path]
+        ffplay = which('ffplay')
+        if ffplay:
+            return [ffplay, '-nodisp', '-autoexit', '-loglevel', 'quiet', path]
+        powershell = which('powershell') or which('pwsh')
+        if powershell:
+            escaped = path.replace("'", "''")
+            script = (
+                "Add-Type -AssemblyName presentationCore; "
+                "$p = New-Object System.Windows.Media.MediaPlayer; "
+                "$p.Open([uri]'{}'); $p.Play(); "
+                "Start-Sleep -Milliseconds 300; "
+                "while ($p.Position -lt $p.NaturalDuration.TimeSpan) {{ Start-Sleep -Milliseconds 200 }}"
+            ).format(escaped)
+            return [powershell, '-NoProfile', '-Command', script]
+        return None
+
+    # Linux / other POSIX
+    candidates = [
+        ('ffplay', ['-nodisp', '-autoexit', '-loglevel', 'quiet', path]),
+        ('mpv', ['--no-video', '--really-quiet', path]),
+        ('pw-play', [path]),
+        ('paplay', [path]),
+    ]
+    if ext_l == 'wav':
+        candidates.append(('aplay', ['-q', path]))
+    for binary, args in candidates:
+        found = which(binary)
+        if found:
+            return [found] + args
+    return None
 
 
 def _pil_to_wx_image(pil_image):
@@ -82,10 +133,6 @@ class AudioViewer(wx.Panel):
 
     def _on_play(self, _event):
         self._stop_playback()
-        player = shutil.which('afplay')
-        if not player:
-            self.status_label.SetLabel('Audio playback requires afplay (macOS).')
-            return
         ext = str(getattr(self.entry, 'ext', 'wav')).lower()
         if ext == 'bmu':
             ext = 'mp3'
@@ -93,8 +140,20 @@ class AudioViewer(wx.Panel):
         try:
             with os.fdopen(fd, 'wb') as out:
                 out.write(self.raw_bytes)
+            cmd = audio_player_command(path, ext=ext)
+            if not cmd:
+                os.unlink(path)
+                self.status_label.SetLabel(
+                    'No audio player found (install ffplay/mpv/paplay or use macOS/Windows).'
+                )
+                return
             self._temp_path = path
-            self._proc = subprocess.Popen([player, path])
+            if cmd[0] == '__winsound__':
+                import winsound
+                winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+                self._proc = '__winsound__'
+            else:
+                self._proc = subprocess.Popen(cmd)
             self.stop_btn.Enable(True)
             self.status_label.SetLabel('Playing...')
         except Exception as exc:
@@ -106,9 +165,17 @@ class AudioViewer(wx.Panel):
         self.status_label.SetLabel('Stopped.')
 
     def _stop_playback(self):
-        if self._proc is not None:
+        if self._proc == '__winsound__':
+            try:
+                import winsound
+                winsound.PlaySound(None, 0)
+            except Exception:
+                pass
+            self._proc = None
+        elif self._proc is not None:
             try:
                 self._proc.terminate()
+                self._proc.wait(timeout=1.5)
             except Exception:
                 pass
             self._proc = None

@@ -22,4 +22,4 @@ The project's Python 3.12 virtual environment lives at `~/.venvs/neveredit`.
   ~/.venvs/neveredit/bin/python -m pip install -r requirements.txt
   ```
 
-See [PORTING.md](PORTING.md) for full setup, CLI, UI, and macOS app build commands.
+See [README.md](README.md#instructions) for full setup, CLI, UI, and cross-platform app build commands.

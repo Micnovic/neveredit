@@ -1,0 +1,86 @@
+name: Build NeverEdit
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+    paths:
+      - 'scripts/**'
+      - 'pyproject.toml'
+      - 'requirements.txt'
+      - '.github/workflows/build.yml'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: macos
+            script: scripts/build_app_macos.py
+            extra_args: --zip
+            artifact_path: dist/NeverEdit-macos.zip
+          - os: windows-latest
+            platform: windows
+            script: scripts/build_app_windows.py
+            extra_args: --zip
+            artifact_path: dist/NeverEdit-windows.zip
+          - os: ubuntu-24.04
+            platform: linux
+            script: scripts/build_app_linux.py
+            extra_args: --tar
+            artifact_path: dist/NeverEdit-linux.tar.gz
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Linux GTK3/OpenGL dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-0t64 \
+            libgl1 \
+            libglu1-mesa \
+            libsdl2-2.0-0 \
+            libnotify4
+
+      - name: Install Python dependencies (macOS / Windows)
+        if: matrix.platform != 'linux'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[gui,build]" pytest
+
+      - name: Install Python dependencies (Linux)
+        if: matrix.platform == 'linux'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install \
+            -f https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-24.04 \
+            -e ".[gui,build]" pytest
+
+      - name: Run unit tests
+        run: python -m pytest -q
+
+      - name: Build application bundle
+        run: |
+          python ${{ matrix.script }} \
+            --dist-dir ./dist \
+            --build-dir ./build \
+            ${{ matrix.extra_args }}
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NeverEdit-${{ matrix.platform }}
+          path: ${{ matrix.artifact_path }}
+          if-no-files-found: error

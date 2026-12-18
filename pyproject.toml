@@ -19,6 +19,7 @@ neveredit-modern = "neveredit.modernui.app:main"
 [tool.setuptools]
 packages = [
     "neveredit",
+    "neveredit.edit",
     "neveredit.file",
     "neveredit.game",
     "neveredit.modernui",

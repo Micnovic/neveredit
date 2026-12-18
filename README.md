@@ -2,15 +2,99 @@
 
 ![image](https://user-images.githubusercontent.com/9730025/150209340-9aa060a7-240d-4019-8639-7ab7956e22ff.png)
 
-This is an import of an old sourceforge project. Neveredit is an editor for Bioware's Neverwinter Nights game. 
+This is an import of an old SourceForge project. Neveredit is an editor for BioWare's Neverwinter Nights game.
 
-It also includes all the low level libraries and a command line tool to read and write the binary format files that the game uses.
+It also includes all the low-level libraries and a command-line tool to read and write the binary format files that the game uses.
 
-The modern viewer renders NWN areas in **3D** using the game's own tile models, object models and textures, alongside the classic 2D top-down map.
+The modern editor renders NWN areas in **3D** using the game's own tile models, object models and textures, alongside the classic 2D top-down map.
 
-Note that this used an external open source Neverwinter Nights script compiler written in C - not included here.
+Note that this used an external open source Neverwinter Nights script compiler written in C — not included here.
 
-![image](https://user-images.githubusercontent.com/9730025/150209168-d003adc6-a10b-47c4-8bb3-4c579e344e96.png)
+![NeverEdit](screenshots/1.png)
+
+## Instructions
+
+### Setup
+
+Python 3.10+ (tested on Python 3.12) is required. On macOS, the project uses an isolated virtualenv stored **outside** the repository at `~/.venvs/neveredit`:
+
+```sh
+brew install python@3.12
+/opt/homebrew/bin/python3.12 -m venv ~/.venvs/neveredit
+~/.venvs/neveredit/bin/python -m pip install -U pip
+~/.venvs/neveredit/bin/python -m pip install -r requirements.txt
+```
+
+To activate the environment in a shell:
+
+```sh
+source ~/.venvs/neveredit/bin/activate
+```
+
+Alternatively, install only core + GUI + tests via extras:
+
+```sh
+python -m pip install -e ".[gui]" pytest
+```
+
+On Linux (Ubuntu 24.04), prebuilt `wxPython` wheels can be installed from the wxPython extras index:
+
+```sh
+python -m pip install -f https://extras.wxpython.org/wxPython4/extras/linux/gtk3/ubuntu-24.04 -e ".[gui]" pytest
+```
+
+### Running the modern editor
+
+```sh
+~/.venvs/neveredit/bin/python -m neveredit.modernui
+~/.venvs/neveredit/bin/python neveredit/run/neveredit_modern path/to/module.mod
+```
+
+### Running tests
+
+```sh
+~/.venvs/neveredit/bin/python -m pytest -q
+```
+
+### CLI
+
+```sh
+~/.venvs/neveredit/bin/python neveredit/run/nevercommand --help
+~/.venvs/neveredit/bin/python neveredit/run/nevercommand -d /path/to/nwn lookup NSS
+~/.venvs/neveredit/bin/python neveredit/run/nevercommand -d /path/to/nwn get module.ifo
+~/.venvs/neveredit/bin/python neveredit/run/nevercommand strref 0x13
+~/.venvs/neveredit/bin/python neveredit/run/nevercommand extract module.mod --outdir ./extracted
+```
+
+The NWN directory can also be set with `NWN_DIR`, with `nevercommand setpref NWNAppDir <path>`, or with `-d`. Common macOS, Windows, and Linux locations are auto-detected via `neveredit/util/nwn_paths.py` (shared by the CLI and the GUI).
+
+### Building desktop apps (macOS, Windows, Linux)
+
+PyInstaller is kept in a separate optional extra (`build`). Because PyInstaller builds for the host OS (no cross-compilation), each script runs on its target platform (or automatically in CI via `.github/workflows/build.yml`):
+
+```sh
+python -m pip install -e ".[build]"
+
+# Auto-detect current OS:
+python scripts/build_app.py
+
+# Or invoke a platform script directly:
+python scripts/build_app_macos.py --zip      # -> ~/.cache/neveredit/dist/NeverEdit.app + .zip
+python scripts/build_app_windows.py --zip    # -> ~/.cache/neveredit/dist/NeverEdit/NeverEdit.exe + .zip
+python scripts/build_app_linux.py --tar      # -> ~/.cache/neveredit/dist/NeverEdit/NeverEdit + .tar.gz
+```
+
+Common options across all three scripts:
+
+```sh
+python scripts/build_app.py --clean          # rebuild from scratch
+python scripts/build_app.py --console        # keep stdout/stderr
+python scripts/build_app.py --dry-run        # print commands only
+```
+
+The obsolete `neveredit/ui` package is excluded from bundles. Python 2 compatibility shims live in `neveredit/util/` (`compat.py`, `numeric_compat.py`, `plistlib.py`), and Pillow replaces the legacy top-level `Image` imports.
+
+---
 
 ## Current status of the wxPython port
 
@@ -18,30 +102,32 @@ Note that this used an external open source Neverwinter Nights script compiler w
 
 **Backend and infrastructure**
 
-- The NeverEdit core has been ported to Python 3: file formats, CLI and the OpenGL vector math.
-- A modern wxPython Phoenix browser: resource list, search, source filter, drag & drop, extraction, log, preferences and background tasks.
+- The NeverEdit core has been ported to Python 3: file formats, CLI and OpenGL vector math.
+- A modern wxPython Phoenix editor: resource list, search, source filter, drag & drop, extraction, log, preferences and background tasks.
 - Resources are classified with a wx-free `ResourceKind` and dispatched through `ViewerRegistry` using `viewer_hint`. String references are resolved by a separate wx-free `StrRefResolver`.
-- A wx-free editing core (`neveredit/edit`) provides `EditWorkspace`, `ResourceDocument`, per-resource `CommandStack` undo/redo, `GFFCodec`, GFF path resolution (`GFFPath`), and typed field validation/formatting.
+- A wx-free editing core (`neveredit/edit`) provides `EditWorkspace`, `ResourceDocument`, per-resource and grouped `CommandStack` undo/redo, `GFFCodec`, `TwoDACodec`, `TextCodec`, `BinaryCodec`, GFF path resolution (`GFFPath`), and typed field validation/formatting.
 - Binary serialization in `GFFFile`, `BinaryDataHandler`, and `ERFFile` supports full GFF round-trips and atomic archive saving via `save_with_overrides`.
-- Both classic and Enhanced Edition installations are supported: keys in `data/`, TLK files in `lang/`, automatic attachment when a module is opened, and `/Applications/Neverwinter Nights Enhanced Edition` as the default macOS path.
-- Builds are produced with PyInstaller as `dist/NeverEdit.app`.
+- Both classic and Enhanced Edition installations are supported across macOS, Windows, and Linux: keys in `data/`, TLK files in `lang/`, case-insensitive lookup on Linux, and automatic attachment when a module is opened.
+- Cross-platform PyInstaller build scripts (`scripts/build_app_macos.py`, `build_app_windows.py`, `build_app_linux.py`) and GitHub Actions workflow (`.github/workflows/build.yml`).
 
-**Editing (GFF)**
+**Editing**
 
-- Resources from the open module/archive (`source == 'module'`) are editable in the **GFF** tab; game and HAK resources remain read-only.
-- **Value editing**: 3-column GFF tree (`Field | Type | Value`) paired with a typed inspector for scalars, `Struct ID`, `VOID` hex blobs, and `CExoLocString` (StrRef with TLK preview and per-language text table).
-- **Structural editing**: toolbar actions and right-click context menu to add, rename, and delete fields, and to add, duplicate, delete, or reorder (`Up`/`Down`) `LIST` items.
-- **Document lifecycle**: per-resource Undo/Redo (`Edit > Undo` / `Edit > Redo`), dirty `*` indicators in the resource list and window title, `File > Save`, `File > Save As...`, `File > Revert Resource`, unsaved-changes prompts on open/close, and automatic synchronization of sibling viewer tabs on tab switch.
+- Resources from the open module/archive (`source == 'module'`) are editable; game and HAK resources remain read-only.
+- **GFF editor**: 3-column GFF tree (`Field | Type | Value`) paired with a typed inspector for scalars, `Struct ID`, `VOID` hex blobs, and `CExoLocString` (StrRef with TLK preview and per-language text table), plus structural editing (add/rename/delete fields; add/duplicate/delete/reorder `LIST` items).
+- **Properties editor**: editable semantic property pages for GFF resources with live sync across sibling tabs.
+- **DLG editor**: editable conversation tree with NPC/PC/link nodes, node add/edit/delete, and a word-wrapped detail pane.
+- **2DA editor**: editable grid backed by `TwoDACodec` with undo/redo.
+- **Text / NWScript editor**: editable text view for `NSS`, `TXT`, `INI`, `TXI`, `SET`, `PLT`, `MDL` with NWScript syntax highlighting (`StyledTextCtrl`).
+- **Audio & Image viewers**: cross-platform audio playback (`WAV`, `BMU`, `MP3`) with Play/Stop and `Replace from File`, plus `ImageViewer` with `Replace from File`.
+- **Document lifecycle**: per-resource and joint Undo/Redo (`Edit > Undo` / `Edit > Redo`), dirty `*` indicators in the resource list and window title, `File > Save`, `File > Save As...`, `File > Revert Resource`, unsaved-changes prompts on open/close, and automatic synchronization of sibling viewer tabs on tab switch.
 
-**Viewers**
+**3D & 2D Area Editor (`ARE`/`GIT`)**
 
-- Read-only semantic property pages for GFF resources, grouped by section, plus the GFF tree and a hex dump at the end.
-- DLG: conversation tree with NPC/PC/link nodes and a word-wrapped detail pane.
-- ARE/GIT: 3D area view with stepped tile heights, textured tiles, real tile and object models (toggleable, smooth-shaded and frustum-culled), orbit/pan/zoom, picking and a detail pane, followed by the 2D map with 1–16x zoom, scrollbars and middle-button panning. Opening either `ARE` or `GIT` automatically opens its sibling in `EditWorkspace` so tiles (`ARE`) and placed objects (`GIT`) can be edited together in 3D/2D with chronological undo/redo and joint saving. Objects without an available model keep coloured markers as a fallback.
-- 3D Area Palettes: collapsible **Tiles** and **Objects** sidebar in the 3D editor (`Palettes` toggle). The **Tiles** tab loads the active area's `.set` tileset (Terrains, Crossers with Aurora-style context-aware auto-tiling for roads/streams/walls, Groups, and raw Tiles). The **Objects** tab provides a category dropdown (`Creatures`, `Placeables`, `Doors`, `Waypoints`, `Items`, `Triggers`, `Encounters`, `Sounds`, `Stores`) with search, `*palstd.itp` trees, custom module/HAK blueprints, and interactive vertex-by-vertex polygon drawing with live preview for triggers and encounters. Closing the palette sidebar automatically returns the cursor to Select mode.
-- Placeables are displayed with their real MDL models; effect-only placeables (particle emitters and lights) use translucent proxy volumes instead of markers because they have no drawable geometry, and particles are not simulated. Triggers and encounters are extruded from their real GIT polygon into a translucent prism with walls, a triangulated top cap and a bright contour — not an axis-aligned bounding box.
-- Part-based creatures are assembled from a base skeleton, body parts and heads selected through `appearance.2da`, `phenotype.2da` and `capart.2da`. Each part is attached to its skeleton node and tinted per creature with PLT palettes built from the `Color_Skin`, `Color_Hair`, `Color_Metal1/2`, `Color_Cloth1/2`, `Color_Leather1/2` and `Color_Tattoo1/2` fields. Equipped armour, weapons, cloaks, wings/tails, animations and skinning are not rendered yet.
-- 2DA grid; TLK string list (currently the first 1000 entries only); text view for NSS, TXT, INI, TXI, MDL, SET and PLT; images; hex fallback.
+- 3D area view with stepped tile heights, textured tiles, real tile and object models (toggleable, smooth-shaded and frustum-culled), orbit/pan/zoom, picking and a detail pane, followed by the editable 2D map with 1–16x zoom, scrollbars and middle-button panning.
+- Opening either `ARE` or `GIT` automatically opens its sibling in `EditWorkspace` so tiles (`ARE`) and placed objects (`GIT`) can be edited together in 3D/2D with chronological undo/redo and joint saving. Objects without an available model keep coloured markers as a fallback.
+- **3D Area Palettes**: collapsible **Tiles** and **Objects** sidebar (`Palettes` toggle). The **Tiles** tab loads the active area's `.set` tileset (Terrains, Crossers with Aurora-style context-aware auto-tiling for roads/streams/walls, Groups, and raw Tiles). The **Objects** tab provides a category dropdown (`Creatures`, `Placeables`, `Doors`, `Waypoints`, `Items`, `Triggers`, `Encounters`, `Sounds`, `Stores`) with search, `*palstd.itp` trees, custom module/HAK blueprints, and interactive vertex-by-vertex polygon drawing with live preview for triggers and encounters. Closing the palette sidebar automatically returns the cursor to Select mode.
+- Placeables are displayed with their real MDL models; effect-only placeables (particle emitters and lights) use translucent proxy volumes instead of markers because they have no drawable geometry, and particles are not simulated. Triggers and encounters are extruded from their real GIT polygon into a translucent prism with walls, a triangulated top cap and a bright contour.
+- Part-based creatures are assembled from a base skeleton, body parts and heads selected through `appearance.2da`, `phenotype.2da` and `capart.2da`, tinted per creature with PLT palettes (`Color_Skin`, `Color_Hair`, `Color_Metal1/2`, `Color_Cloth1/2`, `Color_Leather1/2`, `Color_Tattoo1/2`). Equipped armour, weapons, cloaks, wings/tails, animations and skinning are not rendered yet.
 - All-black TGA textures fall back to the base tile colour.
 
 **Reliability and performance**
@@ -51,19 +137,19 @@ Note that this used an external open source Neverwinter Nights script compiler w
 - Game attachment is no longer cancelled by parsing the first row; viewers are rebuilt only after the resource manager is actually installed.
 - Map position is preserved when clicking a tile/object or opening the detail pane.
 
-
 ### Current resource type coverage
 
 | Group | Extensions | Status |
 | --- | --- | --- |
-| GFF objects | IFO, BIC, UTC, UTI, UTD, UTP, UTW, UTT, UTS, UTE, UTM, FAC, JRL, GUI, ITP, PTM, PTT, GFF, GIC | Properties + editable GFF tree |
-| Maps | ARE, GIT | 3D + 2D maps + properties + GFF |
-| Dialogs | DLG | Conversation + properties |
-| Tables | 2DA | Grid |
-| Images | BMP, TGA, DDS, PNG, JPG, JPEG | Image |
-| Text | NSS, TXT, INI, TXI, SET, PLT, MDL | Text viewer |
-| Strings | TLK | String list, first 1000 entries only |
-| Hex only | WAV, BMU, MP3, NCS, WOK, DWK, PWK, SSF, DFT, LTR, NDB, INVALID, unknown | Hex fallback |
+| GFF objects | IFO, BIC, UTC, UTI, UTD, UTP, UTW, UTT, UTS, UTE, UTM, FAC, JRL, GUI, ITP, PTM, PTT, GFF, GIC | Editable properties + editable GFF tree |
+| Maps | ARE, GIT | Editable 3D + 2D maps (with tile/object palettes) + editable properties + editable GFF |
+| Dialogs | DLG | Editable conversation tree + editable properties + editable GFF |
+| Tables | 2DA | Editable grid |
+| Images | BMP, TGA, DDS, PNG, JPG, JPEG | Image viewer + Replace from File |
+| Audio | WAV, BMU, MP3 | Audio player (Play/Stop) + Replace from File |
+| Text | NSS, TXT, INI, TXI, SET, PLT, MDL | Editable text / NWScript editor (syntax highlighting for NSS) |
+| Strings | TLK | String list (first 1000 entries only) |
+| Hex only | NCS, WOK, DWK, PWK, SSF, DFT, LTR, NDB, INVALID, unknown | Hex fallback |
 
 Every resource can be opened technically, but the last group has no semantic viewer yet.
 
@@ -71,12 +157,11 @@ Every resource can be opened technically, but the last group has no semantic vie
 
 Priority order:
 
-1. **Audio (`WAV`, `BMU`, `MP3`)** — a wx-free model with metadata/samples plus `wx.media.MediaCtrl`, play/stop buttons and duration; use `wave` for WAV and a media backend/conversion for MP3/BMU.
-2. **SSF sound sets** — `SoundSetFile` already exists; show a table of sound variants with strref labels instead of hex.
-3. **SET tilesets** — a visual grid of all tiles with IDs and TGA names instead of plain text; this fits well with the area map.
-4. **TLK** — a full virtualized table with search and pagination, without the 1000-entry limit; show both `dialog.tlk` and custom module TLK files.
-5. **Walkmeshes (`WOK`, `DWK`, `PWK`)** — parse into a wx-free model and overlay a 2D triangle/edge view on the area map; 3D later.
-6. **MDL viewer** — area tile models are now parsed with vendored `cleanmodels` and drawn in the 3D map; a standalone node/mesh/animation tree viewer is still pending.
-7. **NCS/NSS** — an NCS bytecode disassembler and NWScript syntax highlighting for NSS.
-8. **Small gaps** — classify `DFT`, `LTR` and `NDB` as `TEXT`; show `ITP`/`PTM`/`PTT` palettes and `GIC` as tables/grids.
-9. **Archives (`KEY`/`BIF`/`ERF`)** — an inspector for installed data and module contents.
+1. **SSF sound sets** — `SoundSetFile` already exists; show a table of sound variants with strref labels instead of hex.
+2. **SET tilesets** — a visual grid of all tiles with IDs and TGA names instead of plain text; this fits well with the area map.
+3. **TLK** — a full virtualized table with search and pagination, without the 1000-entry limit; show both `dialog.tlk` and custom module TLK files.
+4. **Walkmeshes (`WOK`, `DWK`, `PWK`)** — parse into a wx-free model and overlay a 2D triangle/edge view on the area map; 3D later.
+5. **MDL viewer** — area tile and object models are parsed with vendored `cleanmodels` and drawn in the 3D map; a standalone node/mesh/animation tree viewer is still pending.
+6. **NCS bytecode disassembler** — NWScript syntax highlighting for `NSS` is done; an `NCS` bytecode disassembler is still pending.
+7. **Small gaps** — classify `DFT`, `LTR` and `NDB` as `TEXT`; show `ITP`/`PTM`/`PTT` palettes and `GIC` as tables/grids.
+8. **Archives (`KEY`/`BIF`/`ERF`)** — an inspector for installed data and module contents.
