@@ -7,6 +7,8 @@ import wx
 
 from neveredit.edit import (
     CREATABLE_RESOURCE_TYPES,
+    ResizeAreaCommand,
+    add_area_to_module,
     compile_all_scripts,
     create_new_module_file,
     create_template_resource,
@@ -18,6 +20,7 @@ from neveredit.util import Preferences
 from neveredit.util.nwn_paths import configured_nwn_dir, find_nwn_key
 
 from .archive import supported_extensions_label
+from .area_wizard_dialog import AreaWizardDialog, ResizeAreaDialog
 from .drop_target import ModuleDropTarget
 from .extraction import extract_entries
 from .log_panel import LogPanel, WxLogHandler
@@ -174,6 +177,7 @@ class MainFrame(wx.Frame):
         right = wx.Panel(splitter)
         self.viewers = ViewerNotebook(
             right, strrefs=self.library.strrefs, resources=self.library,
+            on_open_resource=self._open_resource_entry,
         )
         self.viewers.Bind(
             wx.EVT_NOTEBOOK_PAGE_CHANGED,
@@ -247,18 +251,25 @@ class MainFrame(wx.Frame):
 
         module_menu = wx.Menu()
         self.module_props_menu_id = wx.NewIdRef()
+        self.new_area_menu_id = wx.NewIdRef()
+        self.resize_area_menu_id = wx.NewIdRef()
         self.new_resource_menu_id = wx.NewIdRef()
         self.dup_resource_menu_id = wx.NewIdRef()
         self.rename_resource_menu_id = wx.NewIdRef()
         self.del_resource_menu_id = wx.NewIdRef()
         self.compile_all_menu_id = wx.NewIdRef()
         self.Bind(wx.EVT_MENU, self.on_module_properties, id=self.module_props_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_new_area, id=self.new_area_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_resize_area, id=self.resize_area_menu_id)
         self.Bind(wx.EVT_MENU, self.on_new_resource, id=self.new_resource_menu_id)
         self.Bind(wx.EVT_MENU, self.on_duplicate_resource, id=self.dup_resource_menu_id)
         self.Bind(wx.EVT_MENU, self.on_rename_resource, id=self.rename_resource_menu_id)
         self.Bind(wx.EVT_MENU, self.on_delete_resource, id=self.del_resource_menu_id)
         self.Bind(wx.EVT_MENU, self.on_compile_all_scripts, id=self.compile_all_menu_id)
         self.module_props_menu_item = module_menu.Append(self.module_props_menu_id, 'Module Properties...')
+        module_menu.AppendSeparator()
+        self.new_area_menu_item = module_menu.Append(self.new_area_menu_id, 'New Area...')
+        self.resize_area_menu_item = module_menu.Append(self.resize_area_menu_id, 'Resize Area...')
         module_menu.AppendSeparator()
         self.new_resource_menu_item = module_menu.Append(self.new_resource_menu_id, 'New Resource...')
         self.dup_resource_menu_item = module_menu.Append(self.dup_resource_menu_id, 'Duplicate Resource...')
@@ -735,11 +746,16 @@ class MainFrame(wx.Frame):
         self.module_props_menu_item.Enable(
             has_archive and self.library.find_entry('module', 'IFO') is not None
         )
+        self.new_area_menu_item.Enable(has_archive)
         self.new_resource_menu_item.Enable(has_archive)
         self.compile_all_menu_item.Enable(has_archive)
 
         entry = self.viewers.current_entry
         is_mod_entry = bool(entry is not None and getattr(entry, 'source', None) == 'module')
+        is_area_entry = bool(
+            is_mod_entry and getattr(entry, 'ext', '').upper() in ('ARE', 'GIT')
+        )
+        self.resize_area_menu_item.Enable(has_archive and is_area_entry)
         self.dup_resource_menu_item.Enable(has_archive and entry is not None)
         self.rename_resource_menu_item.Enable(has_archive and is_mod_entry)
         self.del_resource_menu_item.Enable(has_archive and is_mod_entry)
@@ -937,7 +953,7 @@ class MainFrame(wx.Frame):
                 'New Module Error', wx.OK | wx.ICON_ERROR, self,
             )
             return
-        self.open_archive_path(path)
+        self.open_module(path)
 
     def on_new_resource(self, event):
         if self.library.erf is None:
@@ -1146,3 +1162,59 @@ class MainFrame(wx.Frame):
             wx.OK | (wx.ICON_WARNING if failed else wx.ICON_INFORMATION),
             self,
         )
+
+    def _open_resource_entry(self, entry):
+        if entry is None:
+            return
+        parsed = self.library.parse_entry(entry)
+        self.viewers.set_strrefs(self.library.strrefs)
+        self.viewers.show_entry(entry, parsed)
+        self._update_edit_ui()
+        self._set_status('Viewing ' + entry.name)
+
+    def on_new_area(self, event):
+        if self.library.erf is None:
+            return
+        dlg = AreaWizardDialog(self, self.library)
+        if dlg.ShowModal() != wx.ID_OK or not dlg.result_params:
+            dlg.Destroy()
+            return
+        params = dlg.result_params
+        dlg.Destroy()
+        try:
+            are_entry, _git, _gic = add_area_to_module(self.library, **params)
+        except Exception as exc:
+            wx.MessageBox(str(exc), 'New Area Error', wx.OK | wx.ICON_ERROR, self)
+            return
+        self._open_resource_entry(are_entry)
+        self._set_status('Created area ' + are_entry.resref)
+
+    def on_resize_area(self, event):
+        entry = self.viewers.current_entry
+        if self.library.erf is None or entry is None:
+            return
+        are_entry = (
+            entry if entry.ext.upper() == 'ARE'
+            else self.library.find_entry(entry.resref, 'ARE')
+        )
+        if are_entry is None or are_entry.source != 'module':
+            return
+        doc = self.library.workspace.get_document(are_entry.key)
+        if doc is None:
+            doc = self.library.workspace.open_document(are_entry, self.library.read_bytes(are_entry))
+        if doc is None:
+            return
+        root = doc.model.getRoot()
+        cur_w = int(root.entries.get('Width', (4,))[0] or 4)
+        cur_h = int(root.entries.get('Height', (4,))[0] or 4)
+        dlg = ResizeAreaDialog(self, cur_w, cur_h)
+        if dlg.ShowModal() != wx.ID_OK or not dlg.result_size:
+            dlg.Destroy()
+            return
+        new_w, new_h = dlg.result_size
+        dlg.Destroy()
+        if (new_w, new_h) == (cur_w, cur_h):
+            return
+        cmd = ResizeAreaCommand(doc.model, new_w, new_h)
+        self.library.workspace.execute_command(are_entry.key, cmd, source=self)
+        self._set_status('Resized {} to {}x{}'.format(are_entry.resref, new_w, new_h))

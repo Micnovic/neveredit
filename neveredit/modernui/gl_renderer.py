@@ -150,7 +150,7 @@ class GLRenderer:
         glViewport(0, 0, max(1, int(width)), max(1, int(height)))
 
     def render(self, scene, camera, width, height, textures=True, models=False,
-               draft_polygon=None):
+               draft_polygon=None, walkmesh=None, overlays=None):
         """Draw *scene* from *camera* into the current GL context."""
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         self._setup_camera(camera, width, height)
@@ -162,12 +162,82 @@ class GLRenderer:
         else:
             self._draw_tiles(scene, textures=textures)
         self._draw_walls(scene)
+        if walkmesh:
+            self._draw_walkmesh(walkmesh)
         aspect = max(1, width) / max(1, height)
         self._draw_objects(
             scene, skip=model_backed_objects, camera=camera, aspect=aspect,
         )
+        if overlays:
+            self._draw_overlays(overlays)
         if draft_polygon:
             self._draw_draft_polygon(draft_polygon)
+
+    @staticmethod
+    def _draw_walkmesh(triangles):
+        glDisable(GL_TEXTURE_2D)
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        glDepthMask(GL_FALSE)
+        z_off = 0.08
+        glBegin(GL_TRIANGLES)
+        for tri in triangles:
+            if tri.walkable:
+                glColor4f(0.15, 0.85, 0.30, 0.32)
+            else:
+                glColor4f(0.90, 0.20, 0.20, 0.35)
+            glVertex3f(tri.v0[0], tri.v0[1], tri.v0[2] + z_off)
+            glVertex3f(tri.v1[0], tri.v1[1], tri.v1[2] + z_off)
+            glVertex3f(tri.v2[0], tri.v2[1], tri.v2[2] + z_off)
+        glEnd()
+        glDepthMask(GL_TRUE)
+        glDisable(GL_BLEND)
+
+    @staticmethod
+    def _draw_circle_xy(cx, cy, cz, radius, segments=28):
+        if radius <= 0.0:
+            return
+        glBegin(GL_LINE_LOOP)
+        for i in range(segments):
+            ang = 2.0 * math.pi * i / segments
+            glVertex3f(cx + radius * math.cos(ang), cy + radius * math.sin(ang), cz)
+        glEnd()
+
+    def _draw_overlays(self, overlays):
+        glDisable(GL_TEXTURE_2D)
+        # Sound radii (UTS)
+        for sx, sy, sz, min_d, max_d in overlays.get('sound_radii') or ():
+            glColor3f(0.25, 0.85, 1.0)
+            self._draw_circle_xy(sx, sy, sz + 0.15, float(max_d))
+            if min_d > 0.0:
+                glColor3f(0.65, 0.95, 1.0)
+                self._draw_circle_xy(sx, sy, sz + 0.16, float(min_d))
+
+        # Waypoint patrol paths
+        for path_pts in overlays.get('waypoint_paths') or ():
+            if len(path_pts) < 2:
+                continue
+            glColor3f(1.0, 0.80, 0.15)
+            glBegin(GL_LINE_STRIP)
+            for px, py, pz in path_pts:
+                glVertex3f(float(px), float(py), float(pz) + 0.25)
+            glEnd()
+
+        # Starting location beacon
+        start_loc = overlays.get('start_location')
+        if start_loc is not None:
+            sx, sy, sz = start_loc
+            glColor3f(0.15, 1.0, 0.35)
+            self._draw_circle_xy(sx, sy, sz + 0.18, 0.9)
+            glBegin(GL_LINES)
+            glVertex3f(sx, sy, sz + 0.18)
+            glVertex3f(sx, sy, sz + 3.2)
+            glEnd()
+
+        # Multi-select highlight rings
+        for ox, oy, oz in overlays.get('selected_objects') or ():
+            glColor3f(1.0, 0.95, 0.20)
+            self._draw_circle_xy(ox, oy, oz + 0.14, 0.85)
 
     @staticmethod
     def _draw_draft_polygon(points):

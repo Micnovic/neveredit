@@ -155,7 +155,8 @@ def _property_factory(parent, entry, parsed, resolver=None, workspace=None):
     ]
 
 
-def _make_conversation(parent, entry, parsed, resolver=None, workspace=None):
+def _make_conversation(parent, entry, parsed, resolver=None, workspace=None,
+                       resources=None, on_open_resource=None):
     from .conversation_model import build_conversation_model
     from .viewers import ConversationViewer
     name = getattr(entry, 'resref', '') or getattr(entry, 'name', '')
@@ -165,6 +166,7 @@ def _make_conversation(parent, entry, parsed, resolver=None, workspace=None):
         ConversationViewer(
             parent, model, gff=parsed, resolver=resolver,
             entry=entry, workspace=workspace,
+            resources=resources, on_open_resource=on_open_resource,
         ),
         order=10,
     )
@@ -333,11 +335,12 @@ def _fallback_page(parent, entry, parsed, resolver=None, workspace=None):
 class ViewerRegistry:
     """Registry of viewer factories keyed by ``ResourceKind.viewer_hint``."""
 
-    def __init__(self, strrefs=None, resources=None):
+    def __init__(self, strrefs=None, resources=None, on_open_resource=None):
         self.strrefs = strrefs or StrRefResolver()
         # Optional wx-free ResourceLibrary used by viewers that need sibling
         # resources (for example an area's GIT or tileset).
         self.resources = resources
+        self.on_open_resource = on_open_resource
         self._factories = {}
         self._fallback = lambda parent, entry, parsed: _fallback_page(
             parent, entry, parsed, self.strrefs,

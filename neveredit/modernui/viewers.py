@@ -138,9 +138,11 @@ class GFFViewer(GFFEditorPanel):
 class ConversationViewer(ConversationEditorPanel):
     """Editable DLG conversation tree (read-only when no editable workspace is attached)."""
 
-    def __init__(self, parent, model, gff=None, resolver=None, entry=None, workspace=None):
+    def __init__(self, parent, model, gff=None, resolver=None, entry=None, workspace=None,
+                 resources=None, on_open_resource=None):
         super().__init__(
             parent, model, gff=gff, resolver=resolver, entry=entry, workspace=workspace,
+            resources=resources, on_open_resource=on_open_resource,
         )
 
 
@@ -227,6 +229,8 @@ class AreaMapViewer(wx.Panel):
         self._base_cell = None
         self._pan_start = None
         self._drag_obj_index = None
+        self._show_walkmesh = False
+        self._walkmesh_tris = None
 
         self.canvas = wx.ScrolledWindow(
             self, -1, style=wx.HSCROLL | wx.VSCROLL,
@@ -244,12 +248,15 @@ class AreaMapViewer(wx.Panel):
         self.zoom_out = wx.Button(self, -1, 'Zoom -')
         self.zoom_in = wx.Button(self, -1, 'Zoom +')
         self.zoom_fit = wx.Button(self, -1, 'Zoom to fit')
+        self.walkmesh_btn = wx.ToggleButton(self, -1, 'Walkmesh', style=wx.BU_EXACTFIT)
+        self.walkmesh_btn.Bind(wx.EVT_TOGGLEBUTTON, self._on_toggle_walkmesh)
         self.zoom_label = wx.StaticText(self, -1, '100%')
         self.zoom_label.SetMinSize((60, -1))
         zoom_sizer = wx.BoxSizer(wx.HORIZONTAL)
         zoom_sizer.Add(self.zoom_out, 0, wx.ALL, 2)
         zoom_sizer.Add(self.zoom_in, 0, wx.ALL, 2)
         zoom_sizer.Add(self.zoom_fit, 0, wx.ALL, 2)
+        zoom_sizer.Add(self.walkmesh_btn, 0, wx.ALL, 2)
 
         self._edit_buttons = {}
         if self.can_edit_git or self.can_edit_are:
@@ -552,7 +559,32 @@ class AreaMapViewer(wx.Panel):
             offset_y + obj.y / TILE_SIZE * cell,
         )
 
+    def _on_toggle_walkmesh(self, _event):
+        self._show_walkmesh = bool(self.walkmesh_btn.GetValue())
+        if self._show_walkmesh and self._walkmesh_tris is None:
+            from neveredit.file.WalkmeshFile import build_area_walkmesh
+            self._walkmesh_tris = build_area_walkmesh(self.model, self.resources)
+        self.canvas.Refresh()
+
+    def _draw_walkmesh_2d(self, dc, cell, offset_x, offset_y):
+        if not self._show_walkmesh or not self._walkmesh_tris:
+            return
+        dc.SetBrush(wx.TRANSPARENT_BRUSH)
+        walk_pen = wx.Pen(wx.Colour(50, 220, 90), 1)
+        block_pen = wx.Pen(wx.Colour(235, 65, 65), 1)
+        for tri in self._walkmesh_tris:
+            dc.SetPen(walk_pen if tri.walkable else block_pen)
+            pts = [
+                wx.Point(
+                    int(round(offset_x + self._display_world_x(v[0]) / TILE_SIZE * cell)),
+                    int(round(offset_y + v[1] / TILE_SIZE * cell)),
+                )
+                for v in (tri.v0, tri.v1, tri.v2)
+            ]
+            dc.DrawPolygon(pts)
+
     def _draw_objects(self, dc, cell, offset_x, offset_y):
+        self._draw_walkmesh_2d(dc, cell, offset_x, offset_y)
         radius = self._object_radius(cell)
         for obj in self.model.objects:
             px, py = self._object_position(obj, cell, offset_x, offset_y)
@@ -831,12 +863,14 @@ class AreaMapViewer(wx.Panel):
 
 
 class ViewerNotebook(wx.Notebook):
-    def __init__(self, parent, registry=None, strrefs=None, resources=None):
+    def __init__(self, parent, registry=None, strrefs=None, resources=None, on_open_resource=None):
         super().__init__(parent, -1)
         self.strrefs = strrefs or StrRefResolver()
         # Injectable so tests and future specialized viewers can customize
         # dispatch without touching this widget.
-        self.registry = registry or ViewerRegistry(self.strrefs, resources)
+        self.registry = registry or ViewerRegistry(
+            self.strrefs, resources, on_open_resource=on_open_resource,
+        )
         if registry is not None:
             if strrefs is not None:
                 self.strrefs = strrefs

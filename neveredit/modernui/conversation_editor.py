@@ -10,6 +10,7 @@ from neveredit.edit import (
     DeleteListItemCommand,
     FieldStep,
     GFFPath,
+    MoveListItemCommand,
     SetFieldValueCommand,
     normalize_loc_string,
     resolve_node,
@@ -90,19 +91,65 @@ class _AddDialogNodeCommand(Command):
             del root.entries[self._target_list_name]
 
 
+class _PasteLinkNodeCommand(Command):
+    """Atomically append a link (IsChild=1) pointing to an existing NPC/PC node."""
+
+    structural = True
+
+    def __init__(self, gff, parent_struct_path, target_role, target_index):
+        self._gff = gff
+        self._parent_struct_path = parent_struct_path
+        self._target_index = int(target_index)
+        if parent_struct_path is None:
+            self._link_list_path = GFFPath((FieldStep('StartingList'),))
+        else:
+            link_field = 'RepliesList' if target_role == 'PC' else 'EntriesList'
+            self._link_list_path = parent_struct_path.child_field(link_field)
+        self._created_link_list = False
+        self._new_link_index = None
+        self.affected_path = self._link_list_path
+        self.label = 'Paste link to {} #{}'.format(target_role, target_index)
+
+    def execute(self):
+        parent_node = resolve_node(self._gff, self._link_list_path.parent)
+        field_name = self._link_list_path.steps[-1].label
+        if field_name not in parent_node.value.entries:
+            parent_node.value.add(field_name, [], 'List')
+            self._created_link_list = True
+        link_list = parent_node.value.entries[field_name][0]
+        self._new_link_index = len(link_list)
+        link_struct = GFFStruct(self._new_link_index)
+        link_struct.add('Index', self._target_index, 'DWORD')
+        link_struct.add('Active', '', 'ResRef')
+        if self._parent_struct_path is not None:
+            link_struct.add('IsChild', 1, 'BYTE')
+            link_struct.add('LinkComment', '', 'CExoString')
+        link_list.append(link_struct)
+
+    def undo(self):
+        link_node = resolve_node(self._gff, self._link_list_path)
+        link_node.value.pop(self._new_link_index)
+        if self._created_link_list:
+            parent_node = resolve_node(self._gff, self._link_list_path.parent)
+            del parent_node.value.entries[self._link_list_path.steps[-1].label]
+
+
 class ConversationEditorPanel(wx.Panel):
     """DLG conversation tree with node editing, add/delete, and EditWorkspace sync."""
 
     MIN_DETAIL_HEIGHT = 72
     MAX_DETAIL_HEIGHT = 260
 
-    def __init__(self, parent, model, gff=None, resolver=None, entry=None, workspace=None):
+    def __init__(self, parent, model, gff=None, resolver=None, entry=None, workspace=None,
+                 resources=None, on_open_resource=None):
         super().__init__(parent)
         self.model = model
         self.gff = gff
         self.resolver = resolver
         self.entry = entry
         self.workspace = workspace
+        self.resources = resources
+        self._on_open_resource = on_open_resource
         self.editable = bool(
             workspace is not None
             and entry is not None
@@ -111,6 +158,7 @@ class ConversationEditorPanel(wx.Panel):
             and workspace.get_document(entry.key) is not None
         )
         self._selected_node = None
+        self._copied_node = None  # (role, index)
 
         self.tree = wx.dataview.TreeListCtrl(self, -1)
         self.tree.AppendColumn('Node', width=170)
@@ -124,11 +172,22 @@ class ConversationEditorPanel(wx.Panel):
         if self.editable:
             bar = wx.BoxSizer(wx.HORIZONTAL)
             self.add_btn = wx.Button(self, -1, 'Add Node', style=wx.BU_EXACTFIT)
+            self.copy_btn = wx.Button(self, -1, 'Copy Node', style=wx.BU_EXACTFIT)
+            self.paste_link_btn = wx.Button(self, -1, 'Paste as Link', style=wx.BU_EXACTFIT)
+            self.move_up_btn = wx.Button(self, -1, 'Move Up', style=wx.BU_EXACTFIT)
+            self.move_down_btn = wx.Button(self, -1, 'Move Down', style=wx.BU_EXACTFIT)
             self.del_btn = wx.Button(self, -1, 'Delete Link', style=wx.BU_EXACTFIT)
             self.add_btn.Bind(wx.EVT_BUTTON, self._on_add_node)
+            self.copy_btn.Bind(wx.EVT_BUTTON, self._on_copy_node)
+            self.paste_link_btn.Bind(wx.EVT_BUTTON, self._on_paste_link)
+            self.move_up_btn.Bind(wx.EVT_BUTTON, lambda _e: self.move_node(self._selected_node, -1))
+            self.move_down_btn.Bind(wx.EVT_BUTTON, lambda _e: self.move_node(self._selected_node, 1))
             self.del_btn.Bind(wx.EVT_BUTTON, self._on_delete_node)
-            bar.Add(self.add_btn, 0, wx.RIGHT, 4)
-            bar.Add(self.del_btn, 0)
+            for btn in (
+                self.add_btn, self.copy_btn, self.paste_link_btn,
+                self.move_up_btn, self.move_down_btn, self.del_btn,
+            ):
+                bar.Add(btn, 0, wx.RIGHT, 4)
             bar.AddStretchSpacer(1)
             outer.Add(bar, 0, wx.EXPAND | wx.ALL, 4)
 
@@ -178,12 +237,42 @@ class ConversationEditorPanel(wx.Panel):
         grid.Add(self.speaker_ctrl, 1, wx.EXPAND)
 
         grid.Add(wx.StaticText(panel, -1, 'Action Script:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        act_row = wx.BoxSizer(wx.HORIZONTAL)
         self.script_ctrl = wx.TextCtrl(panel, -1, '')
-        grid.Add(self.script_ctrl, 1, wx.EXPAND)
+        act_btn = wx.Button(panel, -1, 'Edit/New', style=wx.BU_EXACTFIT)
+        act_btn.Bind(wx.EVT_BUTTON, lambda _e: self._open_or_create_script(self.script_ctrl.GetValue(), False))
+        act_row.Add(self.script_ctrl, 1, wx.EXPAND | wx.RIGHT, 4)
+        act_row.Add(act_btn, 0)
+        grid.Add(act_row, 1, wx.EXPAND)
 
         grid.Add(wx.StaticText(panel, -1, 'Condition Script:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        cond_row = wx.BoxSizer(wx.HORIZONTAL)
         self.active_ctrl = wx.TextCtrl(panel, -1, '')
-        grid.Add(self.active_ctrl, 1, wx.EXPAND)
+        cond_btn = wx.Button(panel, -1, 'Edit/New', style=wx.BU_EXACTFIT)
+        cond_btn.Bind(wx.EVT_BUTTON, lambda _e: self._open_or_create_script(self.active_ctrl.GetValue(), True))
+        cond_row.Add(self.active_ctrl, 1, wx.EXPAND | wx.RIGHT, 4)
+        cond_row.Add(cond_btn, 0)
+        grid.Add(cond_row, 1, wx.EXPAND)
+
+        grid.Add(wx.StaticText(panel, -1, 'Sound / Anim:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        media_row = wx.BoxSizer(wx.HORIZONTAL)
+        self.sound_ctrl = wx.TextCtrl(panel, -1, '')
+        self.sound_ctrl.SetHint('Sound ResRef')
+        self.anim_ctrl = wx.SpinCtrl(panel, -1, min=0, max=255, initial=0)
+        media_row.Add(self.sound_ctrl, 1, wx.EXPAND | wx.RIGHT, 6)
+        media_row.Add(wx.StaticText(panel, -1, 'Anim:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        media_row.Add(self.anim_ctrl, 0)
+        grid.Add(media_row, 1, wx.EXPAND)
+
+        grid.Add(wx.StaticText(panel, -1, 'Quest / Entry:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        quest_row = wx.BoxSizer(wx.HORIZONTAL)
+        self.quest_ctrl = wx.TextCtrl(panel, -1, '')
+        self.quest_ctrl.SetHint('Journal Tag')
+        self.quest_entry_ctrl = wx.SpinCtrl(panel, -1, min=0, max=999999, initial=0)
+        quest_row.Add(self.quest_ctrl, 1, wx.EXPAND | wx.RIGHT, 6)
+        quest_row.Add(wx.StaticText(panel, -1, 'ID:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        quest_row.Add(self.quest_entry_ctrl, 0)
+        grid.Add(quest_row, 1, wx.EXPAND)
 
         grid.Add(wx.StaticText(panel, -1, 'Comment:'), 0, wx.ALIGN_CENTER_VERTICAL)
         self.comment_ctrl = wx.TextCtrl(panel, -1, '')
@@ -256,6 +345,14 @@ class ConversationEditorPanel(wx.Panel):
         self.script_ctrl.SetValue(node.script if is_real else '')
         self.active_ctrl.Enable(node.link_path is not None)
         self.active_ctrl.SetValue(node.active_script or '')
+        self.sound_ctrl.Enable(is_real)
+        self.sound_ctrl.SetValue(node.sound if is_real else '')
+        self.anim_ctrl.Enable(is_real)
+        self.anim_ctrl.SetValue(max(0, min(255, int(node.animation or 0))) if is_real else 0)
+        self.quest_ctrl.Enable(is_real)
+        self.quest_ctrl.SetValue(node.quest if is_real else '')
+        self.quest_entry_ctrl.Enable(is_real)
+        self.quest_entry_ctrl.SetValue(max(0, int(node.quest_entry or 0)) if is_real else 0)
         self.comment_ctrl.SetValue(node.comment or '')
         self.error_label.SetLabel('')
 
@@ -318,7 +415,8 @@ class ConversationEditorPanel(wx.Panel):
         self.workspace.execute_command(self.entry.key, cmd, source=self)
 
     def apply_node_edits(self, node, text=None, speaker=None, script=None,
-                         active_script=None, comment=None):
+                         active_script=None, comment=None, sound=None,
+                         animation=None, quest=None, quest_entry=None):
         """Apply edited fields to *node* via EditWorkspace commands."""
         if not self.editable or node is None:
             return False
@@ -338,6 +436,14 @@ class ConversationEditorPanel(wx.Panel):
                 self._set_or_add_field(node.struct_path, 'Speaker', 'CExoString', str(speaker))
             if script is not None:
                 self._set_or_add_field(node.struct_path, 'Script', 'ResRef', str(script))
+            if sound is not None:
+                self._set_or_add_field(node.struct_path, 'Sound', 'ResRef', str(sound))
+            if animation is not None:
+                self._set_or_add_field(node.struct_path, 'Animation', 'DWORD', int(animation))
+            if quest is not None:
+                self._set_or_add_field(node.struct_path, 'Quest', 'CExoString', str(quest))
+            if quest_entry is not None:
+                self._set_or_add_field(node.struct_path, 'QuestEntry', 'DWORD', int(quest_entry))
             if comment is not None:
                 self._set_or_add_field(node.struct_path, 'Comment', 'CExoString', str(comment))
         if node.link_path is not None:
@@ -346,6 +452,62 @@ class ConversationEditorPanel(wx.Panel):
             if not is_real and comment is not None:
                 self._set_or_add_field(node.link_path, 'LinkComment', 'CExoString', str(comment))
         return True
+
+    def copy_node(self, node):
+        if node is None or node.struct_path is None or node.role not in ('NPC', 'PC'):
+            return False
+        self._copied_node = (node.role, int(node.index))
+        return True
+
+    def paste_as_link(self, parent_node=None):
+        if not self.editable or self._copied_node is None:
+            return False
+        target_role, target_index = self._copied_node
+        if parent_node is None:
+            if target_role != 'NPC':
+                return False
+            parent_path = None
+        elif parent_node.struct_path is not None and parent_node.role in ('NPC', 'PC'):
+            expected_child = 'PC' if parent_node.role == 'NPC' else 'NPC'
+            if target_role != expected_child:
+                return False
+            parent_path = parent_node.struct_path
+        else:
+            return False
+        cmd = _PasteLinkNodeCommand(self.gff, parent_path, target_role, target_index)
+        self.workspace.execute_command(self.entry.key, cmd, source=self)
+        return True
+
+    def move_node(self, node, delta):
+        if not self.editable or node is None or node.link_path is None:
+            return False
+        old_idx = int(node.link_item_index)
+        new_idx = old_idx + int(delta)
+        if not (0 <= new_idx < int(node.link_sibling_count)):
+            return False
+        cmd = MoveListItemCommand(self.gff, node.link_path, new_idx)
+        self.workspace.execute_command(self.entry.key, cmd, source=self)
+        return True
+
+    def _open_or_create_script(self, resref, is_conditional):
+        clean = str(resref or '').strip().lower()
+        if not clean or self.resources is None:
+            return
+        entry = self.resources.find_entry(clean, 'NSS')
+        if entry is None:
+            if is_conditional:
+                code = 'int StartingConditional()\n{\n    return TRUE;\n}\n'
+            else:
+                code = 'void main()\n{\n    \n}\n'
+            entry = self.resources.add_module_resource(clean, 'NSS', code.encode('latin1'))
+        if entry is not None and callable(self._on_open_resource):
+            self._on_open_resource(entry)
+
+    def _on_copy_node(self, _event):
+        self.copy_node(self._selected_node)
+
+    def _on_paste_link(self, _event):
+        self.paste_as_link(self._selected_node)
 
     def add_child_node(self, parent_node=None, initial_text=''):
         if not self.editable:
@@ -380,6 +542,10 @@ class ConversationEditorPanel(wx.Panel):
                 script=self.script_ctrl.GetValue().strip(),
                 active_script=self.active_ctrl.GetValue().strip(),
                 comment=self.comment_ctrl.GetValue(),
+                sound=self.sound_ctrl.GetValue().strip(),
+                animation=int(self.anim_ctrl.GetValue()),
+                quest=self.quest_ctrl.GetValue().strip(),
+                quest_entry=int(self.quest_entry_ctrl.GetValue()),
             )
             self.error_label.SetLabel('')
         except Exception as exc:

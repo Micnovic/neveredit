@@ -1,8 +1,10 @@
 """Read-only wx widget for the 3D area map."""
 
+import copy
 import logging
 import math
 import os
+import re
 
 import wx
 import wx.glcanvas
@@ -12,9 +14,18 @@ from neveredit.edit import (
     BatchEditAreaTilesCommand,
     DeleteAreaObjectCommand,
     EditAreaTileCommand,
+    FieldStep,
+    GFFPath,
+    ListItemStep,
     MoveAreaObjectCommand,
     RotateAreaObjectCommand,
+    ScaleAreaObjectCommand,
+    SetStartingLocationCommand,
+    resolve_node,
 )
+from neveredit.file.WalkmeshFile import build_area_walkmesh
+from .area_props_dialog import AreaPropertiesDialog
+from .instance_props_dialog import InstancePropertiesDialog
 from .area_map_model import (
     build_area_map_model,
     object_detail,
@@ -70,7 +81,12 @@ class Area3DViewer(wx.Panel):
         self.renderer = GLRenderer(self.textures, self.models)
         self._textures_enabled = True
         self._models_enabled = True
+        self._walkmesh_enabled = False
+        self._overlays_enabled = True
+        self._walkmesh_tris = None
         self._selection = None
+        self._selected_objects = set()
+        self._clipboard_object = None
         self._drag = None
         self._gl_ready = False
         self._fallback = None
@@ -113,6 +129,10 @@ class Area3DViewer(wx.Panel):
         self.texture_button.SetValue(True)
         self.model_button = wx.ToggleButton(self, -1, 'Models')
         self.model_button.SetValue(True)
+        self.walkmesh_button = wx.ToggleButton(self, -1, 'Walkmesh')
+        self.walkmesh_button.SetValue(False)
+        self.overlays_button = wx.ToggleButton(self, -1, 'Overlays')
+        self.overlays_button.SetValue(True)
         self.hint = wx.StaticText(
             self, -1, 'LMB: orbit  MMB/RMB: pan  wheel: zoom',
         )
@@ -122,6 +142,8 @@ class Area3DViewer(wx.Panel):
         toolbar.Add(self.top_button, 0, wx.ALL, 2)
         toolbar.Add(self.texture_button, 0, wx.ALL, 2)
         toolbar.Add(self.model_button, 0, wx.ALL, 2)
+        toolbar.Add(self.walkmesh_button, 0, wx.ALL, 2)
+        toolbar.Add(self.overlays_button, 0, wx.ALL, 2)
 
         self._edit_buttons = {}
         if self.can_edit_git or self.can_edit_are:
@@ -134,10 +156,17 @@ class Area3DViewer(wx.Panel):
                 ('nudge_z_m', 'Z-', lambda _e: self._nudge_selected_object(0.0, 0.0, -0.5)),
                 ('nudge_z_p', 'Z+', lambda _e: self._nudge_selected_object(0.0, 0.0, 0.5)),
                 ('rot_obj', 'Rot +45°', self._on_rotate_selected_object),
+                ('scale_dn', 'S-', lambda _e: self._on_scale_selected_object(0.9)),
+                ('scale_up', 'S+', lambda _e: self._on_scale_selected_object(1.1)),
+                ('obj_props', 'Props', self._on_edit_selected_object_props),
+                ('copy_obj', 'Copy', self._on_copy_selected_object),
+                ('paste_obj', 'Paste', self._on_paste_object),
                 ('del_obj', 'Del Obj', self._on_delete_selected_object),
                 ('rot_tile', 'Rot Tile', self._on_rotate_selected_tile),
                 ('tile_up', 'H+', lambda _e: self._on_adjust_tile_height(1)),
                 ('tile_dn', 'H-', lambda _e: self._on_adjust_tile_height(-1)),
+                ('set_start', 'Set Start', self._on_set_starting_location),
+                ('area_props', 'Area Props', self._on_edit_area_props),
             ):
                 btn = wx.Button(self, -1, label, style=wx.BU_EXACTFIT)
                 btn.Bind(wx.EVT_BUTTON, handler)
@@ -213,6 +242,8 @@ class Area3DViewer(wx.Panel):
         self.top_button.Bind(wx.EVT_BUTTON, self.on_top)
         self.texture_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_textures)
         self.model_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_models)
+        self.walkmesh_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_walkmesh)
+        self.overlays_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_overlays)
         self.Bind(wx.EVT_WINDOW_DESTROY, self.on_destroy)
         self._update_edit_buttons()
         if self.workspace is not None:
@@ -245,10 +276,23 @@ class Area3DViewer(wx.Panel):
         is_obj = self._selection is not None and self._selection[0] == 'object'
         is_tile = self._selection is not None and self._selection[0] == 'tile'
         for k in ('nudge_x_m', 'nudge_x_p', 'nudge_y_m', 'nudge_y_p',
-                  'nudge_z_m', 'nudge_z_p', 'rot_obj', 'del_obj'):
-            self._edit_buttons[k].Enable(self.can_edit_git and is_obj)
+                  'nudge_z_m', 'nudge_z_p', 'rot_obj', 'scale_dn', 'scale_up',
+                  'obj_props', 'copy_obj', 'del_obj'):
+            if k in self._edit_buttons:
+                self._edit_buttons[k].Enable(self.can_edit_git and is_obj)
+        if 'paste_obj' in self._edit_buttons:
+            self._edit_buttons['paste_obj'].Enable(
+                self.can_edit_git and self._clipboard_object is not None
+            )
         for k in ('rot_tile', 'tile_up', 'tile_dn'):
-            self._edit_buttons[k].Enable(self.can_edit_are and is_tile)
+            if k in self._edit_buttons:
+                self._edit_buttons[k].Enable(self.can_edit_are and is_tile)
+        if 'set_start' in self._edit_buttons:
+            self._edit_buttons['set_start'].Enable(
+                self.resources is not None and (is_obj or is_tile)
+            )
+        if 'area_props' in self._edit_buttons:
+            self._edit_buttons['area_props'].Enable(self.can_edit_are)
 
     def move_object(self, obj_index, new_x, new_y, new_z=None):
         if not self.can_edit_git or not (0 <= obj_index < len(self.area_model.objects)):
@@ -643,6 +687,8 @@ class Area3DViewer(wx.Panel):
                 textures=self._textures_enabled,
                 models=self._models_enabled,
                 draft_polygon=draft,
+                walkmesh=self._walkmesh_tris if self._walkmesh_enabled else None,
+                overlays=self._build_overlays() if self._overlays_enabled else None,
             )
             self.canvas.SwapBuffers()
         event.Skip()
@@ -692,6 +738,167 @@ class Area3DViewer(wx.Panel):
         self._models_enabled = bool(self.model_button.GetValue())
         self.canvas.Refresh()
         event.Skip()
+
+    def on_walkmesh(self, event):
+        self._walkmesh_enabled = bool(self.walkmesh_button.GetValue())
+        if self._walkmesh_enabled and self._walkmesh_tris is None:
+            self._walkmesh_tris = build_area_walkmesh(self.area_model, self.resources)
+        self.canvas.Refresh()
+        event.Skip()
+
+    def on_overlays(self, event):
+        self._overlays_enabled = bool(self.overlays_button.GetValue())
+        self.canvas.Refresh()
+        event.Skip()
+
+    def _build_overlays(self):
+        """Build 3D overlay data: sound radii, WP_* paths, starting location, selection."""
+        sound_radii = []
+        wp_groups = {}
+        wp_pat = re.compile(r'^(WP_.+?)_(\d+)$', re.IGNORECASE)
+        for obj in self.area_model.objects:
+            if obj.kind == 'sound' and self.git_gff is not None and obj.list_name and obj.list_index >= 0:
+                try:
+                    path = GFFPath((FieldStep(obj.list_name), ListItemStep(obj.list_index)))
+                    st = resolve_node(self.git_gff, path).value
+                    min_d = float(st.entries.get('MinDistance', (0.0,))[0] or 0.0)
+                    max_d = float(st.entries.get('MaxDistance', (0.0,))[0] or 0.0)
+                    if max_d > 0.0:
+                        sound_radii.append((obj.x, obj.y, obj.z, min_d, max_d))
+                except Exception:
+                    pass
+            elif obj.kind == 'waypoint' and obj.tag:
+                m = wp_pat.match(obj.tag.strip())
+                if m:
+                    prefix = m.group(1).upper()
+                    wp_groups.setdefault(prefix, []).append((int(m.group(2)), (obj.x, obj.y, obj.z)))
+
+        waypoint_paths = []
+        for pts in wp_groups.values():
+            if len(pts) >= 2:
+                pts.sort(key=lambda item: item[0])
+                waypoint_paths.append([pt for _, pt in pts])
+
+        start_loc = None
+        if self.resources is not None and self.area_model.resref:
+            ifo_entry = self.resources.find_entry('module', 'IFO')
+            if ifo_entry is not None:
+                try:
+                    ifo_gff = self.resources.parse_entry(ifo_entry)
+                    root = ifo_gff.getRoot()
+                    entry_area = str(root.entries.get('Mod_Entry_Area', ('',))[0] or '').lower()
+                    if entry_area == self.area_model.resref.lower():
+                        sx = float(root.entries.get('Mod_Entry_X', (0.0,))[0] or 0.0)
+                        sy = float(root.entries.get('Mod_Entry_Y', (0.0,))[0] or 0.0)
+                        sz = float(root.entries.get('Mod_Entry_Z', (0.0,))[0] or 0.0)
+                        start_loc = (sx, sy, sz)
+                except Exception:
+                    pass
+
+        selected_pts = []
+        for idx in sorted(self._selected_objects):
+            if 0 <= idx < len(self.area_model.objects):
+                o = self.area_model.objects[idx]
+                selected_pts.append((o.x, o.y, o.z))
+
+        return {
+            'sound_radii': sound_radii,
+            'waypoint_paths': waypoint_paths,
+            'start_location': start_loc,
+            'selected_objects': selected_pts,
+        }
+
+    def _on_scale_selected_object(self, factor):
+        if not self.can_edit_git or not self._selection or self._selection[0] != 'object':
+            return
+        idx = self._selection[1]
+        if not (0 <= idx < len(self.area_model.objects)):
+            return
+        obj = self.area_model.objects[idx]
+        if not obj.list_name or obj.list_index < 0:
+            return
+        path = GFFPath((FieldStep(obj.list_name), ListItemStep(obj.list_index)))
+        st = resolve_node(self.git_gff, path).value
+        cur = float(st.entries.get('Scale', (1.0,))[0] or 1.0)
+        cmd = ScaleAreaObjectCommand(self.git_gff, obj.list_name, obj.list_index, cur * factor)
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+
+    def _on_edit_selected_object_props(self, _event=None):
+        if not self.can_edit_git or not self._selection or self._selection[0] != 'object':
+            return
+        idx = self._selection[1]
+        if not (0 <= idx < len(self.area_model.objects)):
+            return
+        obj = self.area_model.objects[idx]
+        if not obj.list_name or obj.list_index < 0:
+            return
+        dlg = InstancePropertiesDialog(
+            self, self.git_gff, obj.list_name, obj.list_index,
+            workspace=self.workspace, git_key=self.git_key,
+        )
+        dlg.ShowModal()
+        dlg.Destroy()
+
+    def _on_copy_selected_object(self, _event=None):
+        if not self.can_edit_git or not self._selection or self._selection[0] != 'object':
+            return
+        idx = self._selection[1]
+        if not (0 <= idx < len(self.area_model.objects)):
+            return
+        obj = self.area_model.objects[idx]
+        if not obj.list_name or obj.list_index < 0:
+            return
+        path = GFFPath((FieldStep(obj.list_name), ListItemStep(obj.list_index)))
+        st = resolve_node(self.git_gff, path).value
+        self._clipboard_object = (obj.list_name, copy.deepcopy(st))
+        self._update_edit_buttons()
+
+    def _on_paste_object(self, _event=None):
+        if not self.can_edit_git or self._clipboard_object is None:
+            return
+        list_name, struct_copy = self._clipboard_object
+        new_struct = copy.deepcopy(struct_copy)
+        for fx, fy in (('PositionX', 'PositionY'), ('XPosition', 'YPosition')):
+            if fx in new_struct.entries and fy in new_struct.entries:
+                new_struct.entries[fx] = (float(new_struct.entries[fx][0]) + 1.0, new_struct.entries[fx][1])
+                new_struct.entries[fy] = (float(new_struct.entries[fy][0]) + 1.0, new_struct.entries[fy][1])
+                break
+        cmd = AddAreaObjectCommand(self.git_gff, list_name, new_struct, label='Paste object')
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+
+    def _on_set_starting_location(self, _event=None):
+        if self.resources is None or self._selection is None:
+            return
+        ifo_entry = self.resources.find_entry('module', 'IFO')
+        if ifo_entry is None:
+            return
+        doc = self.workspace.get_document(ifo_entry.key)
+        if doc is None:
+            doc = self.workspace.open_document(ifo_entry, self.resources.read_bytes(ifo_entry))
+        if doc is None:
+            return
+        kind, index = self._selection
+        if kind == 'object' and 0 <= index < len(self.area_model.objects):
+            o = self.area_model.objects[index]
+            x, y, z = o.x, o.y, o.z
+        elif kind == 'tile' and 0 <= index < len(self.scene.tiles):
+            t = self.scene.tiles[index]
+            x, y, z = (t.x + 0.5) * 10.0, (t.y + 0.5) * 10.0, t.z
+        else:
+            return
+        cmd = SetStartingLocationCommand(doc.model, self.area_model.resref, x, y, z)
+        self.workspace.execute_command(ifo_entry.key, cmd, source=self)
+        self.canvas.Refresh()
+
+    def _on_edit_area_props(self, _event=None):
+        if not self.can_edit_are:
+            return
+        dlg = AreaPropertiesDialog(
+            self, self.are_gff, self.git_gff,
+            workspace=self.workspace, are_key=self.are_key, git_key=self.git_key,
+        )
+        dlg.ShowModal()
+        dlg.Destroy()
 
     def on_wheel(self, event):
         rotation = event.GetWheelRotation()

@@ -117,9 +117,20 @@ class DeleteAreaObjectCommand(Command):
 
 
 class EditAreaTileCommand(Command):
-    """Update Tile_ID, Tile_Orientation, and/or Tile_Height in an ARE Tile_List."""
+    """Update tile geometry and/or lighting fields in an ARE Tile_List."""
 
-    def __init__(self, are_gff, tile_index, tile_id=None, orientation=None, height=None):
+    def __init__(
+        self,
+        are_gff,
+        tile_index,
+        tile_id=None,
+        orientation=None,
+        height=None,
+        main_light1=None,
+        main_light2=None,
+        src_light1=None,
+        src_light2=None,
+    ):
         self._gff = are_gff
         self._path = GFFPath((FieldStep('Tile_List'), ListItemStep(int(tile_index))))
         struct = resolve_node(are_gff, self._path).value
@@ -128,12 +139,18 @@ class EditAreaTileCommand(Command):
             ('Tile_ID', tile_id),
             ('Tile_Orientation', orientation),
             ('Tile_Height', height),
+            ('Tile_MainLight1', main_light1),
+            ('Tile_MainLight2', main_light2),
+            ('Tile_SrcLight1', src_light1),
+            ('Tile_SrcLight2', src_light2),
         ):
             if new_val is not None and field_name in struct.entries:
                 old_val, type_id = struct.entries[field_name]
                 iv = int(new_val)
                 if field_name == 'Tile_Orientation':
                     iv = iv % 4
+                elif 'Light' in field_name:
+                    iv = max(0, min(255, iv))
                 if iv != old_val:
                     self._changes.append((field_name, old_val, iv, type_id))
         self.affected_path = self._path
@@ -220,3 +237,120 @@ class AddAreaObjectCommand(Command):
         if self._created_list and not list_val:
             del root.entries[self._list_name]
             self._created_list = False
+
+
+class ResizeAreaCommand(Command):
+    """Resize an ARE grid (Width, Height, Tile_List) preserving existing tiles."""
+
+    structural = True
+
+    def __init__(self, are_gff, new_width, new_height, default_tile_id=0):
+        self._gff = are_gff
+        root = are_gff.getRoot()
+        self._old_w = int(root.entries.get('Width', (0,))[0] or 0)
+        self._old_h = int(root.entries.get('Height', (0,))[0] or 0)
+        self._new_w = max(1, min(32, int(new_width)))
+        self._new_h = max(1, min(32, int(new_height)))
+        self._default_tile_id = int(default_tile_id)
+        self._old_tiles = copy.deepcopy(root.entries.get('Tile_List', ([],))[0] or [])
+        self.affected_path = GFFPath((FieldStep('Tile_List'),))
+        self.label = 'Resize area to {}x{}'.format(self._new_w, self._new_h)
+
+    def execute(self):
+        from .area_factory import make_default_tile_struct
+        root = self._gff.getRoot()
+        new_tiles = []
+        for y in range(self._new_h):
+            for x in range(self._new_w):
+                if x < self._old_w and y < self._old_h:
+                    idx = y * self._old_w + x
+                    if idx < len(self._old_tiles):
+                        new_tiles.append(copy.deepcopy(self._old_tiles[idx]))
+                        continue
+                new_tiles.append(make_default_tile_struct(self._default_tile_id))
+        if 'Width' in root.entries:
+            root.entries['Width'] = (self._new_w, root.entries['Width'][1])
+        else:
+            root.add('Width', self._new_w, 'INT')
+        if 'Height' in root.entries:
+            root.entries['Height'] = (self._new_h, root.entries['Height'][1])
+        else:
+            root.add('Height', self._new_h, 'INT')
+        if 'Tile_List' in root.entries:
+            root.entries['Tile_List'] = (new_tiles, root.entries['Tile_List'][1])
+        else:
+            root.add('Tile_List', new_tiles, 'List')
+
+    def undo(self):
+        root = self._gff.getRoot()
+        if 'Width' in root.entries:
+            root.entries['Width'] = (self._old_w, root.entries['Width'][1])
+        if 'Height' in root.entries:
+            root.entries['Height'] = (self._old_h, root.entries['Height'][1])
+        if 'Tile_List' in root.entries:
+            root.entries['Tile_List'] = (copy.deepcopy(self._old_tiles), root.entries['Tile_List'][1])
+
+
+class ScaleAreaObjectCommand(Command):
+    """Set the NWN:EE ``Scale`` float on a placed GIT object."""
+
+    def __init__(self, git_gff, list_name, list_index, new_scale):
+        self._gff = git_gff
+        self._path = GFFPath((FieldStep(list_name), ListItemStep(int(list_index))))
+        struct = resolve_node(git_gff, self._path).value
+        self._had_field = 'Scale' in struct.entries
+        self._old_scale = float(struct.entries['Scale'][0]) if self._had_field else 1.0
+        self._new_scale = max(0.05, min(20.0, float(new_scale)))
+        self.affected_path = self._path
+        self.label = 'Scale object {}[{}]'.format(list_name, list_index)
+
+    def execute(self):
+        struct = resolve_node(self._gff, self._path).value
+        if 'Scale' in struct.entries:
+            struct.entries['Scale'] = (self._new_scale, struct.entries['Scale'][1])
+        else:
+            struct.add('Scale', self._new_scale, 'FLOAT')
+
+    def undo(self):
+        struct = resolve_node(self._gff, self._path).value
+        if self._had_field:
+            struct.entries['Scale'] = (self._old_scale, struct.entries['Scale'][1])
+        else:
+            struct.entries.pop('Scale', None)
+
+
+class SetStartingLocationCommand(Command):
+    """Update ``module.ifo`` starting area, coordinates, and facing."""
+
+    def __init__(self, ifo_gff, area_resref, x, y, z, dir_x=0.0, dir_y=1.0):
+        self._gff = ifo_gff
+        self._updates = (
+            ('Mod_Entry_Area', 'ResRef', str(area_resref)),
+            ('Mod_Entry_X', 'FLOAT', float(x)),
+            ('Mod_Entry_Y', 'FLOAT', float(y)),
+            ('Mod_Entry_Z', 'FLOAT', float(z)),
+            ('Mod_Entry_Dir_X', 'FLOAT', float(dir_x)),
+            ('Mod_Entry_Dir_Y', 'FLOAT', float(dir_y)),
+        )
+        root = ifo_gff.getRoot()
+        self._prev = {
+            name: copy.deepcopy(root.entries[name]) if name in root.entries else None
+            for name, _, _ in self._updates
+        }
+        self.label = 'Set Starting Location'
+
+    def execute(self):
+        root = self._gff.getRoot()
+        for name, gff_type, val in self._updates:
+            if name in root.entries:
+                root.entries[name] = (val, root.entries[name][1])
+            else:
+                root.add(name, val, gff_type)
+
+    def undo(self):
+        root = self._gff.getRoot()
+        for name, prev in self._prev.items():
+            if prev is None:
+                root.entries.pop(name, None)
+            else:
+                root.entries[name] = copy.deepcopy(prev)

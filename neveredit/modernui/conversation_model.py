@@ -32,6 +32,14 @@ class ConversationNode:
     struct_path: Optional[GFFPath] = None
     link_path: Optional[GFFPath] = None
     active_script: str = ''
+    sound: str = ''
+    animation: int = 0
+    quest: str = ''
+    quest_entry: int = 0
+    delay: int = 0xFFFFFFFF
+    link_list_path: Optional[GFFPath] = None
+    link_item_index: int = -1
+    link_sibling_count: int = 0
 
     @property
     def label(self):
@@ -161,13 +169,26 @@ def _build_node(index, role, npc_entries, pc_entries, resolver, path, depth=0,
         struct_path=struct_path,
         link_path=link_path,
         active_script=active_script,
+        sound=_plain_text(_field(struct, 'Sound')),
+        animation=_as_int(_field(struct, 'Animation'), 0),
+        quest=_plain_text(_field(struct, 'Quest')),
+        quest_entry=_as_int(_field(struct, 'QuestEntry'), 0),
+        delay=_as_int(_field(struct, 'Delay'), 0xFFFFFFFF),
+        link_list_path=link_path.parent if link_path is not None else None,
+        link_item_index=(
+            link_path.steps[-1].index
+            if link_path is not None and hasattr(link_path.steps[-1], 'index')
+            else -1
+        ),
     )
 
     next_path = path | {key}
     child_role = 'PC' if role == 'NPC' else 'NPC'
     child_field = 'RepliesList' if role == 'NPC' else 'EntriesList'
 
-    for child_idx, child in enumerate(_entries(struct, child_field)):
+    child_entries = _entries(struct, child_field)
+    sibling_count = len(child_entries)
+    for child_idx, child in enumerate(child_entries):
         target = _as_int(_field(child, 'Index'), -1)
         child_link_path = struct_path.child_field(child_field).child_index(child_idx)
         child_active = _plain_text(_field(child, 'Active'))
@@ -181,6 +202,8 @@ def _build_node(index, role, npc_entries, pc_entries, resolver, path, depth=0,
                 link_path=child_link_path,
                 active_script=child_active,
             )
+            if child_node is not None:
+                child_node.link_sibling_count = sibling_count
         else:
             comment = _plain_text(_field(child, 'LinkComment'))
             child_node = ConversationNode(
@@ -194,6 +217,9 @@ def _build_node(index, role, npc_entries, pc_entries, resolver, path, depth=0,
                 comment=comment,
                 link_path=child_link_path,
                 active_script=child_active,
+                link_list_path=child_link_path.parent,
+                link_item_index=child_idx,
+                link_sibling_count=sibling_count,
             )
         if child_node is not None:
             node.children.append(child_node)
@@ -212,7 +238,9 @@ def build_conversation_model(gff, resolver: Optional[StrRefResolver] = None,
     pc_entries: Dict[int, GFFStruct] = _indexed(_entries(root, 'ReplyList'))
     roots = []
 
-    for start_idx, starting in enumerate(_entries(root, 'StartingList')):
+    starting_entries = _entries(root, 'StartingList')
+    start_count = len(starting_entries)
+    for start_idx, starting in enumerate(starting_entries):
         start_link_path = GFFPath((FieldStep('StartingList'), ListItemStep(start_idx)))
         node = _build_node(
             _as_int(_field(starting, 'Index'), -1), 'NPC',
@@ -221,6 +249,7 @@ def build_conversation_model(gff, resolver: Optional[StrRefResolver] = None,
             active_script=_plain_text(_field(starting, 'Active')),
         )
         if node is not None:
+            node.link_sibling_count = start_count
             roots.append(node)
 
     return ConversationModel(
