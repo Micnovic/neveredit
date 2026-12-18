@@ -2,6 +2,7 @@
 
 import logging
 import math
+import os
 
 import wx
 import wx.glcanvas
@@ -714,7 +715,11 @@ class Area3DViewer(wx.Panel):
             'last': (event.GetX(), event.GetY()),
             'moved': False,
         }
-        if self.canvas.IsShownOnScreen() and not self.canvas.HasCapture():
+        if (
+            self.canvas.IsShownOnScreen()
+            and not os.environ.get('NEVEREDIT_NO_MOUSE_CAPTURE')
+            and not self.canvas.HasCapture()
+        ):
             self.canvas.CaptureMouse()
         event.Skip()
 
@@ -726,7 +731,11 @@ class Area3DViewer(wx.Panel):
             'last': (event.GetX(), event.GetY()),
             'moved': False,
         }
-        if self.canvas.IsShownOnScreen() and not self.canvas.HasCapture():
+        if (
+            self.canvas.IsShownOnScreen()
+            and not os.environ.get('NEVEREDIT_NO_MOUSE_CAPTURE')
+            and not self.canvas.HasCapture()
+        ):
             self.canvas.CaptureMouse()
         event.Skip()
 
@@ -738,7 +747,11 @@ class Area3DViewer(wx.Panel):
             'last': (event.GetX(), event.GetY()),
             'moved': False,
         }
-        if self.canvas.IsShownOnScreen() and not self.canvas.HasCapture():
+        if (
+            self.canvas.IsShownOnScreen()
+            and not os.environ.get('NEVEREDIT_NO_MOUSE_CAPTURE')
+            and not self.canvas.HasCapture()
+        ):
             self.canvas.CaptureMouse()
         event.Skip()
 

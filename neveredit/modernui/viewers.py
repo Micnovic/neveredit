@@ -1,6 +1,7 @@
 """Read-only viewer pages for the modern resource browser."""
 
 import math
+import os
 
 import wx
 import wx.dataview
@@ -493,7 +494,7 @@ class AreaMapViewer(wx.Panel):
         position = event.GetPosition()
         start_x, start_y = self._view_start()
         self._pan_start = (position.x, position.y, start_x, start_y)
-        if self.canvas.IsShownOnScreen():
+        if self.canvas.IsShownOnScreen() and not os.environ.get('NEVEREDIT_NO_MOUSE_CAPTURE'):
             self.canvas.CaptureMouse()
 
     def on_pan_move(self, event):

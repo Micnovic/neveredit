@@ -2,6 +2,17 @@ name: Build NeverEdit
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Target platform to build'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - macos
+          - windows
+          - linux
   push:
     tags:
       - 'v*'
@@ -13,26 +24,50 @@ on:
       - '.github/workflows/build.yml'
 
 jobs:
+  select-matrix:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - id: set-matrix
+        shell: python
+        env:
+          TARGET_PLATFORM: ${{ inputs.platform || 'all' }}
+        run: |
+          import json, os
+          all_targets = [
+              {
+                  'os': 'macos-latest',
+                  'platform': 'macos',
+                  'script': 'scripts/build_app_macos.py',
+                  'extra_args': '--zip',
+                  'artifact_path': 'dist/NeverEdit-macos.zip',
+              },
+              {
+                  'os': 'windows-latest',
+                  'platform': 'windows',
+                  'script': 'scripts/build_app_windows.py',
+                  'extra_args': '--zip',
+                  'artifact_path': 'dist/NeverEdit-windows.zip',
+              },
+              {
+                  'os': 'ubuntu-24.04',
+                  'platform': 'linux',
+                  'script': 'scripts/build_app_linux.py',
+                  'extra_args': '--tar',
+                  'artifact_path': 'dist/NeverEdit-linux.tar.gz',
+              },
+          ]
+          target = os.environ.get('TARGET_PLATFORM', 'all')
+          selected = all_targets if target == 'all' else [t for t in all_targets if t['platform'] == target]
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
+              fh.write('matrix=' + json.dumps({'include': selected}) + '\n')
+
   build:
+    needs: select-matrix
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            platform: macos
-            script: scripts/build_app_macos.py
-            extra_args: --zip
-            artifact_path: dist/NeverEdit-macos.zip
-          - os: windows-latest
-            platform: windows
-            script: scripts/build_app_windows.py
-            extra_args: --zip
-            artifact_path: dist/NeverEdit-windows.zip
-          - os: ubuntu-24.04
-            platform: linux
-            script: scripts/build_app_linux.py
-            extra_args: --tar
-            artifact_path: dist/NeverEdit-linux.tar.gz
+      matrix: ${{ fromJSON(needs.select-matrix.outputs.matrix) }}
 
     runs-on: ${{ matrix.os }}
 
@@ -76,6 +111,8 @@ jobs:
 
       - name: Run unit tests (Linux)
         if: matrix.platform == 'linux'
+        env:
+          NEVEREDIT_NO_MOUSE_CAPTURE: '1'
         run: xvfb-run -a python -m pytest -q
 
       - name: Build application bundle
