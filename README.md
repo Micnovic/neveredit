@@ -94,9 +94,24 @@ The obsolete `neveredit/ui` package is excluded from bundles. Python 2 compatibi
 
 ---
 
-## Current status of the wxPython port
+## Current status
 
-### What has been done
+NeverEdit has been modernized for Python 3 with a new desktop UI (wxPython Phoenix) that runs on macOS, Windows, and Linux and works with both classic Neverwinter Nights and the Enhanced Edition.
+
+What you can do today:
+
+- **Browse & manage modules** — open `.mod` / `.erf` archives, search and filter resources, drag & drop files, extract assets, and save changes safely with full undo/redo.
+- **Edit almost any NWN file type** — dedicated views for GFF objects and properties, conversation trees (`DLG`), 2DA tables, NWScript and text files (with syntax highlighting), images, and audio playback (with file replacement for images and sounds).
+- **3D & 2D area editor** — view and edit areas (`ARE`/`GIT`) in 3D using the game's actual tile models, textures, placeables, and creatures, alongside a classic 2D map. Includes tile and object palettes, Aurora-style auto-tiling for roads/streams/walls, and polygon drawing for triggers and encounters.
+- **CLI & standalone builds** — includes the `nevercommand` command-line tool and scripts to package standalone desktop apps for macOS, Windows, and Linux.
+
+
+
+
+
+### Detailed info:
+
+#### What has been done
 
 **Backend and infrastructure**
 
@@ -135,7 +150,7 @@ The obsolete `neveredit/ui` package is excluded from bundles. Python 2 compatibi
 - Game attachment is no longer cancelled by parsing the first row; viewers are rebuilt only after the resource manager is actually installed.
 - Map position is preserved when clicking a tile/object or opening the detail pane.
 
-### Current resource type coverage
+#### Current resource type coverage
 
 | Group | Extensions | Status |
 | --- | --- | --- |
@@ -151,7 +166,7 @@ The obsolete `neveredit/ui` package is excluded from bundles. Python 2 compatibi
 
 Every resource can be opened technically, but the last group has no semantic viewer yet.
 
-### Remaining work
+#### Remaining work
 
 Priority order:
 
