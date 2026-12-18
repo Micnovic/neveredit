@@ -1,7 +1,5 @@
 # neveredit
 
-![image](https://user-images.githubusercontent.com/9730025/150209340-9aa060a7-240d-4019-8639-7ab7956e22ff.png)
-
 This is an import of an old SourceForge project. Neveredit is an editor for BioWare's Neverwinter Nights game.
 
 It also includes all the low-level libraries and a command-line tool to read and write the binary format files that the game uses.
