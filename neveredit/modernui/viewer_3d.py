@@ -2060,7 +2060,11 @@ class Area3DViewer(wx.Panel):
             lambda _e: self.set_tilefade(not self._tilefade_enabled),
             tf_item,
         )
-        for env_cat, env_lbl in (('weather', 'Weather (Rain/Snow)'), ('grass', 'Tileset Grass')):
+        for env_cat, env_lbl in (
+            ('weather', 'Weather (Rain/Snow)'),
+            ('grass', 'Tileset Grass'),
+            ('vfx', 'Particles / VFX'),
+        ):
             e_item = menu.AppendCheckItem(wx.ID_ANY, env_lbl)
             e_item.Check(env_cat not in self._hidden_categories)
             menu.Bind(
@@ -2068,6 +2072,13 @@ class Area3DViewer(wx.Panel):
                 lambda _e, c=env_cat: self.set_category_visible(c, c in self._hidden_categories),
                 e_item,
             )
+        anim_item = menu.AppendCheckItem(wx.ID_ANY, 'Animate Scene (Idle / Water / VFX)')
+        anim_item.Check(bool(getattr(self, '_anim_playing', False)))
+        menu.Bind(
+            wx.EVT_MENU,
+            lambda _e: self.set_animation_playing(not getattr(self, '_anim_playing', False)),
+            anim_item,
+        )
         amb_item = menu.Append(wx.ID_ANY, 'Play Area Ambient Audio')
         menu.Bind(wx.EVT_MENU, self._on_play_ambient_audio, amb_item)
         menu.AppendSeparator()
@@ -2474,6 +2485,24 @@ class Area3DViewer(wx.Panel):
         self.camera.set_preset(name)
         self.canvas.Refresh()
         return self.camera.orthographic
+
+    def set_animation_playing(self, enabled):
+        """Start or stop the ~20 FPS animation timer for idle animations, water, and VFX."""
+        self._anim_playing = bool(enabled)
+        if not hasattr(self, '_anim_time'):
+            self._anim_time = 0.0
+        if not hasattr(self, '_anim_timer'):
+            self._anim_timer = wx.Timer(self)
+            self.Bind(wx.EVT_TIMER, self._on_anim_timer, self._anim_timer)
+        if self._anim_playing:
+            self._anim_timer.Start(50)
+        else:
+            self._anim_timer.Stop()
+        return self._anim_playing
+
+    def _on_anim_timer(self, _event):
+        self._anim_time = float(getattr(self, '_anim_time', 0.0)) + 0.05
+        self.canvas.Refresh()
 
     def _activate_eyedropper(self):
         self._tool_mode = 'eyedropper'

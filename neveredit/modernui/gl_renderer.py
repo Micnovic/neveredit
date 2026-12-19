@@ -368,6 +368,40 @@ class GLRenderer:
         glDisable(GL_BLEND)
 
     @staticmethod
+    def _draw_emitters(emitters, instance, camera, anim_time=0.0):
+        """Draw deterministic billboard particles for MDL VFX emitters."""
+        if not emitters:
+            return
+        from .model_animation import simulate_emitter_particles
+        glDisable(GL_TEXTURE_2D)
+        glEnable(GL_BLEND)
+        glDepthMask(GL_FALSE)
+        glPushMatrix()
+        glTranslatef(instance.x, instance.y, instance.z)
+        glRotatef(instance.bearing, 0.0, 0.0, 1.0)
+        for spec in emitters:
+            if str(spec.blend).lower() == 'lighten':
+                glBlendFunc(GL_SRC_ALPHA, GL_ONE)
+            else:
+                glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+            particles = simulate_emitter_particles(spec, anim_time=anim_time)
+            glBegin(GL_QUADS)
+            for px, py, pz, size, r, g, b, alpha in particles:
+                if alpha <= 0.01:
+                    continue
+                hs = size * 0.5
+                glColor4f(float(r), float(g), float(b), float(alpha))
+                glVertex3f(px - hs, py, pz - hs)
+                glVertex3f(px + hs, py, pz - hs)
+                glVertex3f(px + hs, py, pz + hs)
+                glVertex3f(px - hs, py, pz + hs)
+            glEnd()
+        glPopMatrix()
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        glDepthMask(GL_TRUE)
+        glDisable(GL_BLEND)
+
+    @staticmethod
     def _draw_walkmesh(triangles):
         glDisable(GL_TEXTURE_2D)
         glEnable(GL_BLEND)

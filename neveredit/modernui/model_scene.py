@@ -46,6 +46,7 @@ class PreparedModel:
 
     meshes: List[ModelMesh] = field(default_factory=list)
     bounds: Bounds = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    emitters: List[object] = field(default_factory=list)
 
     @property
     def is_empty(self):
@@ -346,17 +347,30 @@ def _mesh_groups(mesh, matrix, normal_matrix, default_texture, anim_mesh=None,
     return groups
 
 
-def prepare_model(model, transform=None):
+def prepare_model(model, transform=None, anim=None, time_sec=0.0):
     """Build a :class:`PreparedModel` from a parsed cleanmodels ``Model``.
 
     *transform* is an optional 4x4 matrix applied to every root node. Creature
-    body parts use it to place a part on its skeleton attachment node.
+    body parts use it to place a part on its skeleton attachment node. When
+    *anim* is provided, animated node transforms and linear-blend skinning are
+    evaluated at *time_sec*.
     """
+    from .model_animation import (
+        animated_node_world_matrices,
+        compute_bind_inverse_matrices,
+        extract_model_emitters,
+        skin_mesh_vertices,
+    )
+
     prepared = PreparedModel()
     if model is None:
         return prepared
 
     root_transform = _root_transform(transform)
+    prepared.emitters = extract_model_emitters(model, transform=root_transform)
+    bone_worlds = animated_node_world_matrices(model, anim=anim, time_sec=time_sec) if anim is not None else None
+    bind_invs = compute_bind_inverse_matrices(model) if anim is not None else None
+
     roots = list(getattr(model, 'nodes', ()) or ())
     parents, children = resolve_geom_tree(roots)
     roots = [node for node in roots if node is not None and node not in parents]
@@ -369,25 +383,40 @@ def prepare_model(model, transform=None):
         if node is None or node in seen:
             return
         seen.add(node)
-        matrix = transform @ _node_matrix(node)
+        bind_matrix = transform @ _node_matrix(node)
+        nkey = str(getattr(node, 'name', '') or '').strip().casefold()
+        matrix = (root_transform @ bone_worlds[nkey]) if (bone_worlds is not None and nkey in bone_worlds) else bind_matrix
         normal_matrix = matrix[:3, :3]
         mesh = getattr(node, 'mesh', None)
+        skin = getattr(node, 'skin', None)
         if mesh is not None and getattr(mesh, 'render', 1) and getattr(node, 'aabb', None) is None:
+            use_lbs = bool(skin is not None and bone_worlds is not None and bind_invs is not None and getattr(skin, 'weights', None))
             groups = _mesh_groups(
-                mesh, matrix, normal_matrix,
+                mesh,
+                np.identity(4, dtype=np.float32) if use_lbs else matrix,
+                np.identity(3, dtype=np.float32) if use_lbs else normal_matrix,
                 _texture_resref(getattr(mesh, 'bitmap', None)),
                 anim_mesh=getattr(node, 'anim_mesh', None),
-                skinned=getattr(node, 'skin', None) is not None,
+                skinned=skin is not None,
                 animated=getattr(node, 'anim_mesh', None) is not None,
             )
             for group in groups.values():
                 positions = np.asarray(group['positions'], dtype=np.float32).reshape(-1, 3)
                 if positions.shape[0] == 0:
                     continue
+                normals = np.asarray(group['normals'], dtype=np.float32).reshape(-1, 3)
+                if use_lbs:
+                    wlist = skin.weights
+                    if len(wlist) >= positions.shape[0]:
+                        positions, normals = skin_mesh_vertices(
+                            positions, normals, wlist, bind_matrix, bone_worlds, bind_invs,
+                        )
+                    else:
+                        positions = (positions @ matrix[:3, :3].T) + matrix[:3, 3]
                 count = positions.shape[0]
                 prepared.meshes.append(ModelMesh(
                     vertices=np.ascontiguousarray(positions),
-                    normals=np.ascontiguousarray(group['normals'], dtype=np.float32),
+                    normals=np.ascontiguousarray(normals, dtype=np.float32),
                     uvs=np.ascontiguousarray(group['uvs'], dtype=np.float32).reshape(-1, 2),
                     indices=np.arange(count, dtype=np.uint32),
                     colour=group['colour'],
@@ -399,7 +428,7 @@ def prepare_model(model, transform=None):
                 lower = np.minimum(lower, positions.min(axis=0))
                 upper = np.maximum(upper, positions.max(axis=0))
         for child in children.get(node, ()):
-            visit(child, matrix)
+            visit(child, bind_matrix)
 
     for root in roots:
         visit(root, root_transform)
