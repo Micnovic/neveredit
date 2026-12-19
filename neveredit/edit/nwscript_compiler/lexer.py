@@ -185,6 +185,10 @@ def preprocess_and_tokenize(
                         out.extend(_process(inc_src, inc_key + '.nss'))
                     buf_start_line = lineno + 1
                     continue
+                if stripped.startswith('#pragma'):
+                    _flush()
+                    buf_start_line = lineno + 1
+                    continue
             if not buf_lines:
                 buf_start_line = lineno
             buf_lines.append(raw_line)

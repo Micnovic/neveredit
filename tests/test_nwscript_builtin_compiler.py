@@ -26,9 +26,11 @@ class MiniNCSVM:
         self.ret_stack = []
         self.actions = []
         self.action_handler = action_handler
+        self.pending_action = None
+        self.action_arg_counts = {}  # optional rid -> non-action arg count on stack
 
-    def run(self, max_steps=10000):
-        pc = 13
+    def run(self, max_steps=10000, start_pc=13):
+        pc = start_pc
         steps = 0
         while pc < self.end and steps < max_steps:
             steps += 1
@@ -65,7 +67,8 @@ class MiniNCSVM:
                 self.stack.append(val)
             elif op == 0x05:  # ACTION
                 rid, argc = struct.unpack('>HB', self.raw[pc:pc + 3]); pc += 3
-                args = [self.stack.pop() for _ in range(argc)]
+                stack_argc = self.action_arg_counts.get(rid, argc)
+                args = [self.stack.pop() for _ in range(stack_argc)]
                 self.actions.append((rid, args))
                 if self.action_handler is not None:
                     res = self.action_handler(rid, args)
@@ -199,6 +202,16 @@ class MiniNCSVM:
                 self.bp = len(self.stack)
             elif op == 0x2B:  # RESTOREBP
                 self.bp = self.bp_stack.pop()
+            elif op == 0x2C:  # STORE_STATE
+                sz_bp, sz_sp = struct.unpack('>II', self.raw[pc:pc + 8]); pc += 8
+                # The next instruction is JMP over the action body (6 bytes);
+                # when triggered, the action starts immediately after that JMP.
+                action_pc = pc + 6
+                n_bp = sz_bp // 4
+                n_sp = sz_sp // 4
+                bp_snap = list(self.stack[:n_bp]) if n_bp > 0 else []
+                sp_snap = list(self.stack[-n_sp:]) if n_sp > 0 else []
+                self.pending_action = (action_pc, bp_snap, sp_snap)
             else:
                 raise AssertionError(f'Unhandled opcode {op:#x} at {op_addr}')
         return self.stack[-1] if self.stack else None
@@ -330,3 +343,96 @@ def test_engine_action_call_and_error_diagnostics():
     assert len(bad_diags) == 1
     assert bad_diags[0].line == 1
     assert 'missing_inc' in bad_diags[0].message
+
+
+def test_store_state_delay_assign_action_do_command():
+    nwscript = (
+        'void PrintInt(int nInteger);\n'
+        'void DelayCommand(float fSeconds, action aActionToDelay);\n'
+        'void AssignCommand(object oActionSubject, action aActionToAssign);\n'
+        'void ActionDoCommand(action aActionToDo);\n'
+    )
+    fake_lib = SimpleNamespace(
+        find_entry=lambda r, e: SimpleNamespace(resref='nwscript', ext='NSS') if r == 'nwscript' and e == 'NSS' else None,
+        read_bytes=lambda ent: nwscript.encode('latin1'),
+    )
+    src = """
+    void LogVal(int v) {
+        PrintInt(v);
+    }
+    void main() {
+        int x = 42;
+        DelayCommand(1.5, LogVal(x));
+        AssignCommand(OBJECT_SELF, LogVal(x + 1));
+        ActionDoCommand(LogVal(x + 2));
+    }
+    """
+    ncs, _, diags = compile_nwscript_builtin_ex(src, 'store_state_test', library=fake_lib)
+    assert ncs is not None and not diags
+    dis = disassemble_ncs(ncs)
+    assert 'STORE_STATE' in dis
+
+    executed_closures = []
+
+    def handler(rid, args):
+        if rid in (1, 2, 3):  # DelayCommand, AssignCommand, ActionDoCommand
+            assert vm.pending_action is not None
+            action_pc, bp_snap, sp_snap = vm.pending_action
+            vm.pending_action = None
+            sub = MiniNCSVM(ncs, action_handler=None)
+            sub.stack = list(bp_snap) + list(sp_snap)
+            sub.bp = len(bp_snap)
+            sub.run(start_pc=action_pc)
+            executed_closures.append((rid, args, sub.actions))
+
+    vm = MiniNCSVM(ncs, action_handler=handler)
+    vm.action_arg_counts = {1: 1, 2: 1, 3: 0}  # non-action args on stack
+    vm.run()
+
+    assert len(executed_closures) == 3
+    assert executed_closures[0][0] == 1 and abs(executed_closures[0][1][0] - 1.5) < 1e-5
+    assert executed_closures[0][2] == [(0, [42])]
+    assert executed_closures[1][2] == [(0, [43])]
+    assert executed_closures[2][2] == [(0, [44])]
+
+
+def test_pragma_ternary_negative_const_case_and_engine_eq():
+    nwscript = (
+        'location GetLocation(object oObject);\n'
+        'json JsonNull();\n'
+    )
+    fake_lib = SimpleNamespace(
+        find_entry=lambda r, e: SimpleNamespace(resref='nwscript', ext='NSS') if r == 'nwscript' and e == 'NSS' else None,
+        read_bytes=lambda ent: nwscript.encode('latin1'),
+    )
+    src = """
+    #pragma default_function
+    const int NEG_TWO = -2;
+
+    int StartingConditional() {
+        int a = -1;
+        int res = 0;
+        switch (a) {
+            case -1:
+                res = 10;
+                break;
+            case NEG_TWO:
+                res = 20;
+                break;
+            default:
+                res = 30;
+                break;
+        }
+        float f = (res == 10) ? 1 : 2.5;
+        location l1 = GetLocation(OBJECT_SELF);
+        location l2 = GetLocation(OBJECT_SELF);
+        json j1 = JsonNull();
+        json j2 = JsonNull();
+        int eq = (l1 == l2) && (j1 == j2);
+        return (f == 1.0 && eq) ? res + 5 : 0;
+    }
+    """
+    ncs, _, diags = compile_nwscript_builtin_ex(src, 'pragma_test', library=fake_lib)
+    assert ncs is not None and not diags
+    vm = MiniNCSVM(ncs, action_handler=lambda rid, args: 777)
+    assert vm.run() == 15

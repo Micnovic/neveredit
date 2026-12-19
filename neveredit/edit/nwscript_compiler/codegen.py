@@ -1003,6 +1003,15 @@ class NCSCodeGenerator:
                 self.code.extend(struct.pack('>H', sz))
                 self.sp = self.sp - (sz * 2) + 4
                 return TypeRef('int')
+            eng_aux = {
+                'effect': 0x30, 'event': 0x31, 'location': 0x32,
+                'talent': 0x33, 'itemproperty': 0x34, 'json': 0x35,
+                'sqlquery': 0x36, 'cassowary': 0x37,
+            }
+            if ln == rn and ln in eng_aux:
+                self.code.extend((code, eng_aux[ln]))
+                self.sp -= 4
+                return TypeRef('int')
 
         raise NWSCompileError(loc.filename, loc.line, 'Unsupported operator {!r} for {} and {}'.format(op, ln, rn))
 
@@ -1048,12 +1057,27 @@ class NCSCodeGenerator:
         self._emit_jump(0x1F, else_lbl)
         self.sp -= 4
         saved_sp = self.sp
+        then_start = len(self.code)
         t1 = self._emit_expr(expr.then_expr)
+        then_end_jump_pos = len(self.code)
         self._emit_jump(0x1D, end_lbl)
         self._mark(else_lbl)
         self.sp = saved_sp
         t2 = self._emit_expr(expr.else_expr)
-        self._coerce(t2, t1, expr.loc)
+        if t1.name == 'int' and t2.name == 'float':
+            # Re-coerce int result on the then branch by inserting float conversion before JMP
+            # (or simpler: re-emit then branch? We can splice CONSTF 0.0 + ADDIF right before JMP)
+            conv = bytearray((0x04, 0x04)) + struct.pack('>f', 0.0) + bytearray((0x14, 0x25))
+            # Shift fixups after then_end_jump_pos and else_lbl by len(conv)
+            delta = len(conv)
+            self.code[then_end_jump_pos:then_end_jump_pos] = conv
+            self.labels[else_lbl] += delta
+            for i, (istart, ppos, lbl) in enumerate(self.fixups):
+                if istart >= then_end_jump_pos:
+                    self.fixups[i] = (istart + delta, ppos + delta, lbl)
+            t1 = TypeRef('float')
+        else:
+            self._coerce(t2, t1, expr.loc)
         self._mark(end_lbl)
         return t1
 
@@ -1103,8 +1127,28 @@ class NCSCodeGenerator:
             for extra in expr.args[len(arg_vals):]:
                 arg_vals.append((extra, TypeRef('int'), None))
 
+            # Handle action-typed parameters (DelayCommand, AssignCommand, ActionDoCommand)
+            # via BioWare STORE_STATE (0x2C, aux=0x10, bp_size, sp_size) + JMP + body + RETN.
+            action_items = [(aexpr, pt) for aexpr, pt, _ in arg_vals if pt.name == 'action']
+            non_action_items = [(aexpr, pt, pdef) for aexpr, pt, pdef in arg_vals if pt.name != 'action']
+
+            for aexpr, _pt in action_items:
+                saved_sp = self.sp
+                after_lbl = self._new_label('action_after')
+                self.code.extend((0x2C, 0x10))
+                self.code.extend(struct.pack('>II', int(self.global_size), int(saved_sp)))
+                self._emit_jump(0x1D, after_lbl)
+                if aexpr is not None:
+                    at = self._emit_expr(aexpr)
+                    asz = self._type_size(at)
+                    if asz > 0:
+                        self._emit_movsp(-asz)
+                self._emit_retn()
+                self._mark(after_lbl)
+                self.sp = saved_sp
+
             before_sp = self.sp
-            for aexpr, pt, pdef in reversed(arg_vals):
+            for aexpr, pt, pdef in reversed(non_action_items):
                 if aexpr is not None:
                     at = self._emit_expr(aexpr)
                     if pt.name == 'float' and at.name == 'int':
