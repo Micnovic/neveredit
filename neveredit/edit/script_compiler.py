@@ -136,11 +136,35 @@ def parse_compiler_output(output):
     return diagnostics
 
 
-def _compiler_flavor(compiler_path):
-    base = os.path.basename(str(compiler_path or '')).lower()
+def detect_compiler_flavor(compiler_path, probe=True):
+    """Detect whether *compiler_path* is ``nwnsc`` or ``nwn_script_comp``."""
+    path_str = str(compiler_path or '')
+    base = os.path.basename(path_str).lower()
     if 'nwnsc' in base and 'nwn_script_comp' not in base:
         return 'nwnsc'
+    if 'nwn_script_comp' in base:
+        return 'nwn_script_comp'
+
+    if probe and path_str and os.path.isfile(path_str):
+        try:
+            proc = subprocess.run(
+                [path_str, '-h'],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            help_text = (proc.stdout or '') + '\n' + (proc.stderr or '')
+            if '--dirs' in help_text or '--root' in help_text or 'neverwinter.nim' in help_text:
+                return 'nwn_script_comp'
+            if '-r outfile' in help_text or 'batchoutdir' in help_text or 'nwnsc' in help_text.lower():
+                return 'nwnsc'
+        except Exception:
+            pass
+
     return 'nwn_script_comp'
+
+
+_compiler_flavor = detect_compiler_flavor
 
 
 def _export_module_includes(library, dest_dir, skip_resref):
@@ -160,6 +184,224 @@ def _export_module_includes(library, dest_dir, skip_resref):
             out.write(data)
 
 
+class ScriptCompilerAdapter:
+    """Base interface for NWScript compiler backends."""
+
+    name = 'base'
+    display_name = 'NWScript compiler'
+
+    def compile(
+        self,
+        source_text,
+        resref,
+        library=None,
+        nwn_dir=None,
+        include_dirs=None,
+        generate_ndb=False,
+        timeout=30,
+    ):
+        raise NotImplementedError
+
+
+class BuiltinPythonCompilerAdapter(ScriptCompilerAdapter):
+    """Adapter for Neveredit's built-in Python NWScript compiler."""
+
+    name = 'builtin'
+    display_name = 'Built-in Python compiler'
+
+    def compile(
+        self,
+        source_text,
+        resref,
+        library=None,
+        nwn_dir=None,
+        include_dirs=None,
+        generate_ndb=False,
+        timeout=30,
+    ):
+        from .nwscript_builtin import compile_nwscript_builtin
+
+        clean_resref = str(resref or '').strip().lower()
+        ncs_bytes, diags = compile_nwscript_builtin(source_text, clean_resref, library=library)
+        return CompileResult(
+            ok=ncs_bytes is not None,
+            resref=clean_resref,
+            ncs_bytes=ncs_bytes,
+            diagnostics=diags,
+            error=diags[0].message if diags else '',
+        )
+
+
+class ExternalCompilerAdapter(ScriptCompilerAdapter):
+    """Base adapter for subprocess-based external NWScript compilers."""
+
+    def __init__(self, compiler_path):
+        self.compiler_path = str(compiler_path)
+
+    def build_command(
+        self,
+        src_path,
+        out_ncs,
+        tmp_dir,
+        nwn_dir=None,
+        include_dirs=None,
+        generate_ndb=False,
+    ):
+        raise NotImplementedError
+
+    def compile(
+        self,
+        source_text,
+        resref,
+        library=None,
+        nwn_dir=None,
+        include_dirs=None,
+        generate_ndb=False,
+        timeout=30,
+    ):
+        clean_resref = str(resref or '').strip().lower()
+        with tempfile.TemporaryDirectory(prefix='neveredit_nss_') as tmp_dir:
+            _export_module_includes(library, tmp_dir, skip_resref=clean_resref)
+            src_path = os.path.join(tmp_dir, '{}.nss'.format(clean_resref))
+            out_ncs = os.path.join(tmp_dir, '{}.ncs'.format(clean_resref))
+            out_ndb = os.path.join(tmp_dir, '{}.ndb'.format(clean_resref))
+            with open(src_path, 'wb') as f:
+                f.write(str(source_text or '').encode('latin1', errors='replace'))
+
+            cmd = self.build_command(
+                src_path=src_path,
+                out_ncs=out_ncs,
+                tmp_dir=tmp_dir,
+                nwn_dir=nwn_dir,
+                include_dirs=include_dirs,
+                generate_ndb=generate_ndb,
+            )
+
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    cwd=tmp_dir,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                )
+            except Exception as exc:
+                return CompileResult(
+                    ok=False,
+                    resref=clean_resref,
+                    command=cmd,
+                    error='Failed to run compiler: {}'.format(exc),
+                )
+
+            combined = '\n'.join(part for part in (proc.stdout, proc.stderr) if part)
+            diagnostics = parse_compiler_output(combined)
+            ncs_bytes = None
+            ndb_bytes = None
+            if os.path.isfile(out_ncs):
+                with open(out_ncs, 'rb') as f:
+                    ncs_bytes = f.read()
+            if os.path.isfile(out_ndb):
+                with open(out_ndb, 'rb') as f:
+                    ndb_bytes = f.read()
+
+            ok = proc.returncode == 0 and ncs_bytes is not None
+            error_msg = ''
+            if not ok:
+                if diagnostics:
+                    error_msg = diagnostics[0].message
+                elif combined.strip():
+                    error_msg = combined.strip().splitlines()[0]
+                else:
+                    error_msg = 'Compiler exited with code {}'.format(proc.returncode)
+
+            return CompileResult(
+                ok=ok,
+                resref=clean_resref,
+                ncs_bytes=ncs_bytes,
+                ndb_bytes=ndb_bytes,
+                diagnostics=diagnostics,
+                stdout=proc.stdout or '',
+                stderr=proc.stderr or '',
+                command=cmd,
+                error=error_msg,
+            )
+
+
+class NwnscAdapter(ExternalCompilerAdapter):
+    """Adapter for ``nwnsc`` (nwneetools/nwnsc / Skywing NWScript compiler)."""
+
+    name = 'nwnsc'
+    display_name = 'nwnsc'
+
+    def build_command(
+        self,
+        src_path,
+        out_ncs,
+        tmp_dir,
+        nwn_dir=None,
+        include_dirs=None,
+        generate_ndb=False,
+    ):
+        cmd = [self.compiler_path]
+        if generate_ndb:
+            cmd.append('-g')
+        if nwn_dir:
+            cmd.extend(['-n', str(nwn_dir)])
+        all_inc_dirs = [tmp_dir] + [str(d) for d in (include_dirs or ()) if d]
+        cmd.extend(['-i', ';'.join(all_inc_dirs)])
+        cmd.extend(['-r', out_ncs, src_path])
+        return cmd
+
+
+class NwnScriptCompAdapter(ExternalCompilerAdapter):
+    """Adapter for ``nwn_script_comp`` (neverwinter.nim)."""
+
+    name = 'nwn_script_comp'
+    display_name = 'nwn_script_comp'
+
+    def build_command(
+        self,
+        src_path,
+        out_ncs,
+        tmp_dir,
+        nwn_dir=None,
+        include_dirs=None,
+        generate_ndb=False,
+    ):
+        cmd = [self.compiler_path]
+        if generate_ndb:
+            cmd.append('-g')
+        if nwn_dir:
+            cmd.extend(['--root', str(nwn_dir)])
+        all_inc_dirs = [tmp_dir] + [str(d) for d in (include_dirs or ()) if d]
+        cmd.extend(['--dirs', ','.join(all_inc_dirs)])
+        cmd.extend(['-o', out_ncs, src_path])
+        return cmd
+
+
+def get_compiler_adapter(
+    compiler_mode='auto',
+    compiler_path=None,
+    nwn_dir=None,
+    use_builtin_fallback=True,
+):
+    """Resolve and return the appropriate :class:`ScriptCompilerAdapter`."""
+    mode = str(compiler_mode or 'auto').strip().lower()
+    if mode == 'builtin':
+        return BuiltinPythonCompilerAdapter()
+
+    compiler = find_script_compiler(preferred_path=compiler_path, nwn_dir=nwn_dir)
+    if compiler:
+        flavor = detect_compiler_flavor(compiler)
+        if flavor == 'nwnsc':
+            return NwnscAdapter(compiler)
+        return NwnScriptCompAdapter(compiler)
+
+    if mode == 'auto' and use_builtin_fallback:
+        return BuiltinPythonCompilerAdapter()
+    return None
+
+
 def compile_script(
     source_text,
     resref,
@@ -170,101 +412,36 @@ def compile_script(
     generate_ndb=False,
     timeout=30,
     use_builtin_fallback=True,
+    compiler_mode='auto',
 ):
     """Compile *source_text* for *resref* into ``.ncs`` (and optional ``.ndb``) bytes."""
     clean_resref = str(resref or '').strip().lower()
     effective_nwn_dir = nwn_dir or (getattr(library, 'game_dir', None) if library is not None else None)
-    compiler = find_script_compiler(preferred_path=compiler_path, nwn_dir=effective_nwn_dir)
-    if not compiler:
-        if use_builtin_fallback:
-            from .nwscript_builtin import compile_nwscript_builtin
-            ncs_bytes, diags = compile_nwscript_builtin(source_text, clean_resref, library=library)
-            return CompileResult(
-                ok=ncs_bytes is not None,
-                resref=clean_resref,
-                ncs_bytes=ncs_bytes,
-                diagnostics=diags,
-                error=diags[0].message if diags else '',
-            )
+    adapter = get_compiler_adapter(
+        compiler_mode=compiler_mode,
+        compiler_path=compiler_path,
+        nwn_dir=effective_nwn_dir,
+        use_builtin_fallback=use_builtin_fallback,
+    )
+    if adapter is None:
         return CompileResult(
             ok=False,
             resref=clean_resref,
             error=(
-                'No NWScript compiler found. '
-                'Configure nwn_script_comp or nwnsc in Preferences.'
+                'No external NWScript compiler found. '
+                'Configure nwn_script_comp or nwnsc in Preferences, '
+                'or switch to the Built-in compiler.'
             ),
         )
-
-    with tempfile.TemporaryDirectory(prefix='neveredit_nss_') as tmp_dir:
-        _export_module_includes(library, tmp_dir, skip_resref=clean_resref)
-        src_path = os.path.join(tmp_dir, '{}.nss'.format(clean_resref))
-        out_ncs = os.path.join(tmp_dir, '{}.ncs'.format(clean_resref))
-        out_ndb = os.path.join(tmp_dir, '{}.ndb'.format(clean_resref))
-        with open(src_path, 'wb') as f:
-            f.write(str(source_text or '').encode('latin1', errors='replace'))
-
-        flavor = _compiler_flavor(compiler)
-        cmd = [compiler]
-        if flavor == 'nwn_script_comp':
-            cmd.append('-c')
-        if generate_ndb:
-            cmd.append('-g')
-        if effective_nwn_dir:
-            cmd.extend(['-n', str(effective_nwn_dir)])
-        cmd.extend(['-i', tmp_dir])
-        for inc_dir in (include_dirs or ()):
-            if inc_dir:
-                cmd.extend(['-i', str(inc_dir)])
-        cmd.extend(['-o', out_ncs, src_path])
-
-        try:
-            proc = subprocess.run(
-                cmd,
-                cwd=tmp_dir,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
-        except Exception as exc:
-            return CompileResult(
-                ok=False,
-                resref=clean_resref,
-                command=cmd,
-                error='Failed to run compiler: {}'.format(exc),
-            )
-
-        combined = '\n'.join(part for part in (proc.stdout, proc.stderr) if part)
-        diagnostics = parse_compiler_output(combined)
-        ncs_bytes = None
-        ndb_bytes = None
-        if os.path.isfile(out_ncs):
-            with open(out_ncs, 'rb') as f:
-                ncs_bytes = f.read()
-        if os.path.isfile(out_ndb):
-            with open(out_ndb, 'rb') as f:
-                ndb_bytes = f.read()
-
-        ok = proc.returncode == 0 and ncs_bytes is not None
-        error_msg = ''
-        if not ok:
-            if diagnostics:
-                error_msg = diagnostics[0].message
-            elif combined.strip():
-                error_msg = combined.strip().splitlines()[0]
-            else:
-                error_msg = 'Compiler exited with code {}'.format(proc.returncode)
-
-        return CompileResult(
-            ok=ok,
-            resref=clean_resref,
-            ncs_bytes=ncs_bytes,
-            ndb_bytes=ndb_bytes,
-            diagnostics=diagnostics,
-            stdout=proc.stdout or '',
-            stderr=proc.stderr or '',
-            command=cmd,
-            error=error_msg,
-        )
+    return adapter.compile(
+        source_text=source_text,
+        resref=clean_resref,
+        library=library,
+        nwn_dir=effective_nwn_dir,
+        include_dirs=include_dirs,
+        generate_ndb=generate_ndb,
+        timeout=timeout,
+    )
 
 
 def compile_all_scripts(
@@ -273,6 +450,7 @@ def compile_all_scripts(
     nwn_dir=None,
     generate_ndb=False,
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
+    compiler_mode='auto',
 ):
     """Compile all compilable ``.nss`` scripts in the open module."""
     if library is None:
@@ -297,6 +475,7 @@ def compile_all_scripts(
             compiler_path=compiler_path,
             nwn_dir=nwn_dir,
             generate_ndb=generate_ndb,
+            compiler_mode=compiler_mode,
         )
         results.append(res)
     if progress_cb is not None:

@@ -435,7 +435,7 @@ class TextEditorPanel(wx.Panel):
     def _on_compile_click(self, _event):
         self.compile_current_script()
 
-    def compile_current_script(self, compiler_path=None):
+    def compile_current_script(self, compiler_path=None, compiler_mode=None):
         """Commit text, compile this NSS script, display diagnostics, and stage NCS."""
         if not self._is_script or self.entry is None:
             return None
@@ -443,6 +443,9 @@ class TextEditorPanel(wx.Panel):
         source_text = self.get_text()
         prefs = Preferences.getPreferences()
         comp_path = compiler_path or prefs.values.get('ScriptCompilerPath') or None
+        comp_mode = compiler_mode or prefs.values.get('ScriptCompilerMode')
+        if comp_mode not in ('builtin', 'external'):
+            comp_mode = 'external' if comp_path else 'builtin'
         nwn_dir = (
             getattr(self.resources, 'game_dir', None)
             if self.resources is not None else None
@@ -454,6 +457,7 @@ class TextEditorPanel(wx.Panel):
             library=self.resources,
             compiler_path=comp_path,
             nwn_dir=nwn_dir,
+            compiler_mode=comp_mode,
         )
         self.show_compile_result(result)
 

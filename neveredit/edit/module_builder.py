@@ -49,7 +49,13 @@ def find_duplicate_tags(library):
     return {t: names for t, names in tag_map.items() if len(names) > 1}
 
 
-def build_module_report(library, compile_scripts=True, compiler_path=None, nwn_dir=None):
+def build_module_report(
+    library,
+    compile_scripts=True,
+    compiler_path=None,
+    nwn_dir=None,
+    compiler_mode='auto',
+):
     """Compile module scripts (optional) and validate module references."""
     report = BuildReport()
     if library is None or library.erf is None:
@@ -57,7 +63,12 @@ def build_module_report(library, compile_scripts=True, compiler_path=None, nwn_d
         return report
 
     if compile_scripts:
-        results = compile_all_scripts(library, compiler_path=compiler_path, nwn_dir=nwn_dir)
+        results = compile_all_scripts(
+            library,
+            compiler_path=compiler_path,
+            nwn_dir=nwn_dir,
+            compiler_mode=compiler_mode,
+        )
         for res in results:
             if res.ok and res.ncs_bytes is not None:
                 library.add_module_resource(res.resref, 'NCS', res.ncs_bytes)

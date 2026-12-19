@@ -1201,9 +1201,15 @@ class MainFrame(wx.Frame):
         if self.library.erf is None:
             return
         comp_path = self.prefs.values.get('ScriptCompilerPath') or None
+        comp_mode = self.prefs.values.get('ScriptCompilerMode')
+        if comp_mode not in ('builtin', 'external'):
+            comp_mode = 'external' if comp_path else 'builtin'
         nwn_dir = self.library.game_dir or self.prefs.values.get('NWNAppDir')
         results = compile_all_scripts(
-            self.library, compiler_path=comp_path, nwn_dir=nwn_dir,
+            self.library,
+            compiler_path=comp_path,
+            nwn_dir=nwn_dir,
+            compiler_mode=comp_mode,
         )
         succeeded = 0
         failed = []
@@ -1353,10 +1359,17 @@ class MainFrame(wx.Frame):
         if self.library.erf is None:
             return
         comp_path = self.prefs.values.get('ScriptCompilerPath') or None
+        comp_mode = self.prefs.values.get('ScriptCompilerMode')
+        if comp_mode not in ('builtin', 'external'):
+            comp_mode = 'external' if comp_path else 'builtin'
         nwn_dir = self.library.game_dir or self.prefs.values.get('NWNAppDir')
+        should_compile = (comp_mode == 'builtin') or bool(comp_path)
         report = build_module_report(
-            self.library, compile_scripts=bool(comp_path),
-            compiler_path=comp_path, nwn_dir=nwn_dir,
+            self.library,
+            compile_scripts=should_compile,
+            compiler_path=comp_path,
+            nwn_dir=nwn_dir,
+            compiler_mode=comp_mode,
         )
         lines = [
             'Build finished: {} script(s) compiled, {} failed, {} issue(s).'.format(
