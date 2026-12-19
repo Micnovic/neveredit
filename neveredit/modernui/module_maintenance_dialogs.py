@@ -267,18 +267,23 @@ class SmartExportERFDialog(wx.Dialog):
 
 
 class BuildModuleDialog(wx.Dialog):
-    """Enhanced Build Module dialog with configurable validation checks."""
+    """Enhanced Build Module dialog with configurable validation checks and clickable errors."""
 
-    def __init__(self, parent, library, compiler_path=None, nwn_dir=None, compiler_mode='builtin'):
+    def __init__(
+        self, parent, library, compiler_path=None, nwn_dir=None,
+        compiler_mode='builtin', on_open_issue=None,
+    ):
         super().__init__(
             parent, title='Build Module',
-            size=(600, 460), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+            size=(660, 520), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self.library = library
         self.compiler_path = compiler_path
         self.nwn_dir = nwn_dir
         self.compiler_mode = compiler_mode
+        self._on_open_issue = on_open_issue
         self.last_report = None
+        self._issue_rows = []
 
         self.cb_compile = wx.CheckBox(self, -1, 'Compile NWScript (.nss -> .ncs)')
         self.cb_compile.SetValue(True)
@@ -291,19 +296,33 @@ class BuildModuleDialog(wx.Dialog):
 
         self.run_btn = wx.Button(self, -1, 'Build')
         self.run_btn.Bind(wx.EVT_BUTTON, self._on_run)
+        self.goto_btn = wx.Button(self, -1, 'Go to Error')
+        self.goto_btn.Enable(False)
+        self.goto_btn.Bind(wx.EVT_BUTTON, self._on_goto_selected)
         self.summary_lbl = wx.StaticText(self, -1, 'Choose build checks and click Build.')
+
+        self.issues_list = wx.ListCtrl(self, -1, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
+        self.issues_list.InsertColumn(0, 'Severity', width=70)
+        self.issues_list.InsertColumn(1, 'Resource', width=140)
+        self.issues_list.InsertColumn(2, 'Line', width=55)
+        self.issues_list.InsertColumn(3, 'Message', width=340)
+        self.issues_list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self._on_issue_activated)
+        self.issues_list.Bind(wx.EVT_LIST_ITEM_SELECTED, self._on_issue_selected)
+
         self.results = wx.TextCtrl(
-            self, -1, '', style=wx.TE_MULTILINE | wx.TE_READONLY,
+            self, -1, '', style=wx.TE_MULTILINE | wx.TE_READONLY, size=(-1, 90),
         )
 
         sizer = wx.BoxSizer(wx.VERTICAL)
         for cb in (self.cb_compile, self.cb_incremental, self.cb_refs, self.cb_orphans):
             sizer.Add(cb, 0, wx.LEFT | wx.RIGHT | wx.TOP, 8)
         row = wx.BoxSizer(wx.HORIZONTAL)
-        row.Add(self.run_btn, 0, wx.RIGHT, 10)
+        row.Add(self.run_btn, 0, wx.RIGHT, 8)
+        row.Add(self.goto_btn, 0, wx.RIGHT, 10)
         row.Add(self.summary_lbl, 1, wx.ALIGN_CENTER_VERTICAL)
         sizer.Add(row, 0, wx.EXPAND | wx.ALL, 8)
-        sizer.Add(self.results, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
+        sizer.Add(self.issues_list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+        sizer.Add(self.results, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
         sizer.Add(self.CreateButtonSizer(wx.CLOSE), 0, wx.ALIGN_RIGHT | wx.ALL, 8)
         self.SetSizer(sizer)
 
@@ -318,14 +337,26 @@ class BuildModuleDialog(wx.Dialog):
             incremental=bool(self.cb_incremental.GetValue()),
         )
         self.last_report = report
+        self._issue_rows = []
+        self.issues_list.DeleteAllItems()
+        self.goto_btn.Enable(False)
+
         lines = [
             'Build finished: {} compiled, {} skipped, {} failed, {} issue(s).'.format(
                 report.compiled_ok, report.compiled_skipped, report.compiled_failed, len(report.issues),
             )
         ]
-        if self.cb_refs.GetValue():
+        if self.cb_refs.GetValue() or report.compiled_failed > 0:
             for issue in report.issues:
-                lines.append('[{}] {}: {}'.format(issue.severity.upper(), issue.resource, issue.message))
+                if not self.cb_refs.GetValue() and not issue.resource.lower().endswith('.nss'):
+                    continue
+                self._issue_rows.append(issue)
+                idx = self.issues_list.InsertItem(self.issues_list.GetItemCount(), issue.severity.upper())
+                self.issues_list.SetItem(idx, 1, issue.resource)
+                self.issues_list.SetItem(idx, 2, str(issue.line) if issue.line else '')
+                self.issues_list.SetItem(idx, 3, issue.message)
+                loc = ':{}'.format(issue.line) if issue.line else ''
+                lines.append('[{}] {}{}: {}'.format(issue.severity.upper(), issue.resource, loc, issue.message))
         if self.cb_orphans.GetValue():
             orphans = find_orphan_resources(self.library)
             lines.append('')
@@ -335,6 +366,24 @@ class BuildModuleDialog(wx.Dialog):
         self.summary_lbl.SetLabel(lines[0])
         self.results.SetValue('\n'.join(lines))
         return report
+
+    def _on_issue_selected(self, _event=None):
+        sel = self.issues_list.GetFirstSelected()
+        self.goto_btn.Enable(0 <= sel < len(self._issue_rows) and self._on_open_issue is not None)
+
+    def _on_issue_activated(self, event):
+        idx = event.GetIndex()
+        self._activate_issue(idx)
+
+    def _on_goto_selected(self, _event=None):
+        sel = self.issues_list.GetFirstSelected()
+        self._activate_issue(sel)
+
+    def _activate_issue(self, idx):
+        if not (0 <= idx < len(self._issue_rows)) or self._on_open_issue is None:
+            return
+        issue = self._issue_rows[idx]
+        self._on_open_issue(issue.resource, issue.line)
 
     def _on_run(self, _event=None):
         self.run_build()

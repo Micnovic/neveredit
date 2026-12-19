@@ -1622,11 +1622,26 @@ class MainFrame(wx.Frame):
             compiler_path=comp_path,
             nwn_dir=nwn_dir,
             compiler_mode=comp_mode,
+            on_open_issue=self._open_build_issue,
         )
         try:
             dlg.ShowModal()
         finally:
             dlg.Destroy()
+
+    def _open_build_issue(self, resource_name, line_no=0):
+        name = str(resource_name or '').strip()
+        if not name or '.' not in name or self.library is None:
+            return
+        resref, ext = name.rsplit('.', 1)
+        entry = self.library.find_entry(resref, ext.upper())
+        if entry is None:
+            return
+        self._open_resource_entry(entry)
+        if line_no and int(line_no) > 0:
+            panel = self.viewers.GetCurrentPage() if hasattr(self, 'viewers') else None
+            if panel is not None and hasattr(panel, 'goto_line'):
+                panel.goto_line(int(line_no))
 
     def on_module_wizard(self, _event):
         from .aurora_wizards import ModuleWizardDialog

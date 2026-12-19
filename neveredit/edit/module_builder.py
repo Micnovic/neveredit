@@ -15,6 +15,7 @@ class BuildIssue:
     severity: str  # 'error' or 'warning'
     resource: str
     message: str
+    line: int = 0
 
 
 @dataclass
@@ -84,9 +85,19 @@ def build_module_report(
                 report.compiled_ok += 1
             else:
                 report.compiled_failed += 1
-                report.issues.append(BuildIssue(
-                    'error', '{}.nss'.format(res.resref), res.error or 'Compile failed',
-                ))
+                diags = getattr(res, 'diagnostics', None) or []
+                if diags:
+                    for diag in diags:
+                        report.issues.append(BuildIssue(
+                            getattr(diag, 'severity', 'error') or 'error',
+                            '{}.nss'.format(res.resref),
+                            getattr(diag, 'message', None) or res.error or 'Compile failed',
+                            line=int(getattr(diag, 'line', 0) or 0),
+                        ))
+                else:
+                    report.issues.append(BuildIssue(
+                        'error', '{}.nss'.format(res.resref), res.error or 'Compile failed',
+                    ))
 
     # Validate module.ifo
     ifo_entry = library.find_entry('module', 'IFO')
