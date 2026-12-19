@@ -87,6 +87,19 @@ class UploadedModel:
         self.radius = float(np.linalg.norm(upper - centre))
 
 
+_WATER_TOKENS = ('water', 'wat_', 'river', 'stream', 'ocean', 'pond')
+
+
+def is_water_mesh(item):
+    """Return True if an uploaded mesh or prepared mesh looks like a water surface."""
+    mesh = getattr(item, 'mesh', item)
+    for attr in ('name', 'texture'):
+        val = str(getattr(mesh, attr, '') or '').lower()
+        if val and any(tok in val for tok in _WATER_TOKENS):
+            return True
+    return False
+
+
 def shade(colour, factor):
     """Return *colour* scaled by *factor*, clamped to the GL colour range."""
     return tuple(max(0.0, min(1.0, component * factor)) for component in colour)
@@ -154,8 +167,9 @@ class GLRenderer:
 
     def render(self, scene, camera, width, height, textures=True, models=False,
                draft_polygon=None, walkmesh=None, overlays=None, atmosphere=None,
-               hidden_categories=None, tilefade=False):
+               hidden_categories=None, tilefade=False, anim_time=0.0):
         """Draw *scene* from *camera* into the current GL context."""
+        self._anim_time = float(anim_time or 0.0)
         hidden_cats = set(hidden_categories or ())
         if atmosphere and atmosphere.get('clear_rgb'):
             r, g, b = atmosphere['clear_rgb']
@@ -169,9 +183,15 @@ class GLRenderer:
         if fog_active:
             fr, fg, fb = atmosphere.get('fog_color', (0.5, 0.5, 0.55))
             glEnable(GL_FOG)
-            glFogi(GL_FOG_MODE, GL_EXP2)
             glFogfv(GL_FOG_COLOR, (float(fr), float(fg), float(fb), 1.0))
-            glFogf(GL_FOG_DENSITY, min(0.05, float(atmosphere['fog_amount']) * 0.0025))
+            clip_dist = float(atmosphere.get('fog_clip_dist') or 0.0)
+            if clip_dist > 1.0:
+                glFogi(GL_FOG_MODE, GL_LINEAR)
+                glFogf(GL_FOG_START, max(1.0, clip_dist * 0.25))
+                glFogf(GL_FOG_END, clip_dist)
+            else:
+                glFogi(GL_FOG_MODE, GL_EXP2)
+                glFogf(GL_FOG_DENSITY, min(0.05, float(atmosphere['fog_amount']) * 0.0025))
         else:
             glDisable(GL_FOG)
         self._setup_camera(camera, width, height)
@@ -185,6 +205,8 @@ class GLRenderer:
         else:
             self._draw_tiles(scene, textures=textures)
         self._draw_walls(scene)
+        if atmosphere and 'grass' not in hidden_cats and (atmosphere.get('grass_density') or 0.0) > 0.0:
+            self._draw_grass(scene, atmosphere)
         if lighting_active:
             self._end_lighting()
         if walkmesh:
@@ -194,6 +216,9 @@ class GLRenderer:
             scene, skip=model_backed_objects, camera=camera, aspect=aspect,
             hidden_categories=hidden_cats,
         )
+        if atmosphere and 'weather' not in hidden_cats:
+            if (atmosphere.get('chance_rain') or 0) > 0 or (atmosphere.get('chance_snow') or 0) > 0:
+                self._draw_weather(scene, camera, atmosphere, self._anim_time)
         if overlays:
             self._draw_overlays(overlays)
         if draft_polygon:
@@ -270,6 +295,77 @@ class GLRenderer:
         glDisable(GL_COLOR_MATERIAL)
         glDisable(GL_NORMALIZE)
         glDisable(GL_LIGHTING)
+
+    @staticmethod
+    def _draw_grass(scene, atmosphere):
+        """Draw lightweight crossed grass blades on area tiles when Grass_Density > 0."""
+        density = min(1.0, max(0.0, float(atmosphere.get('grass_density', 0.0) or 0.0)))
+        if density <= 0.0:
+            return
+        quad_size = max(0.2, min(2.0, float(atmosphere.get('grass_quad_size', 0.5) or 0.5)))
+        r, g, b = atmosphere.get('grass_diffuse', (0.28, 0.52, 0.22))
+        blades_per_tile = max(1, min(6, int(round(density * 5))))
+        glDisable(GL_TEXTURE_2D)
+        glColor3f(float(r), float(g), float(b))
+        glBegin(GL_LINES)
+        for tile in (getattr(scene, 'tiles', ()) or ())[:256]:
+            cx, cy, cz = tile.centre
+            for i in range(blades_per_tile):
+                h1 = ((tile.x * 73856093) ^ (tile.y * 19349663) ^ (i * 83492791)) & 0xFFFF
+                h2 = ((tile.x * 2654435761) ^ (tile.y * 1597334677) ^ (i * 2246822519)) & 0xFFFF
+                ox = ((h1 / 65535.0) - 0.5) * 8.0
+                oy = ((h2 / 65535.0) - 0.5) * 8.0
+                bx, by = cx + ox, cy + oy
+                glVertex3f(bx, by, cz)
+                glVertex3f(bx + quad_size * 0.2, by, cz + quad_size)
+                glVertex3f(bx, by, cz)
+                glVertex3f(bx, by + quad_size * 0.2, cz + quad_size * 0.9)
+        glEnd()
+
+    @staticmethod
+    def _draw_weather(scene, camera, atmosphere, anim_time=0.0):
+        """Draw deterministic rain streaks or snow flakes around the camera target."""
+        rain = int(atmosphere.get('chance_rain', 0) or 0)
+        snow = int(atmosphere.get('chance_snow', 0) or 0)
+        if rain <= 0 and snow <= 0:
+            return
+        tx = float(getattr(camera, 'target_x', 0.0))
+        ty = float(getattr(camera, 'target_y', 0.0))
+        tz = float(getattr(camera, 'target_z', 0.0))
+        is_snow = snow > rain
+        count = min(220, max(40, int(max(rain, snow) * 2)))
+        radius = 25.0
+        height = 20.0
+        glDisable(GL_TEXTURE_2D)
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        if is_snow:
+            glPointSize(3.0)
+            glColor4f(0.92, 0.96, 1.0, 0.78)
+            glBegin(GL_POINTS)
+            for i in range(count):
+                hx = ((i * 73856093) & 0xFFFF) / 65535.0
+                hy = ((i * 19349663) & 0xFFFF) / 65535.0
+                hz = ((i * 83492791) & 0xFFFF) / 65535.0
+                px = tx + (hx - 0.5) * 2.0 * radius + math.sin(anim_time + i) * 0.6
+                py = ty + (hy - 0.5) * 2.0 * radius + math.cos(anim_time + i) * 0.6
+                pz = tz + ((hz * height - anim_time * 3.0) % height)
+                glVertex3f(px, py, pz)
+            glEnd()
+        else:
+            glColor4f(0.70, 0.80, 0.95, 0.55)
+            glBegin(GL_LINES)
+            for i in range(count):
+                hx = ((i * 73856093) & 0xFFFF) / 65535.0
+                hy = ((i * 19349663) & 0xFFFF) / 65535.0
+                hz = ((i * 83492791) & 0xFFFF) / 65535.0
+                px = tx + (hx - 0.5) * 2.0 * radius
+                py = ty + (hy - 0.5) * 2.0 * radius
+                pz = tz + ((hz * height - anim_time * 16.0) % height)
+                glVertex3f(px, py, pz)
+                glVertex3f(px + 0.15, py, pz - 1.2)
+            glEnd()
+        glDisable(GL_BLEND)
 
     @staticmethod
     def _draw_walkmesh(triangles):
@@ -923,7 +1019,7 @@ class GLRenderer:
         texture_alpha = bool(
             texture and self._texture_alpha.get((mesh.texture, True), False)
         )
-        return (mesh.alpha < 1.0 or texture_alpha), texture
+        return (mesh.alpha < 1.0 or texture_alpha or is_water_mesh(item)), texture
 
     def _draw_uploaded_meshes(self, draws):
         glEnableClientState(GL_VERTEX_ARRAY)
@@ -1211,7 +1307,9 @@ class GLRenderer:
             if opaque:
                 glPushMatrix()
                 glTranslatef(instance.x, instance.y, instance.z)
-                glRotatef(instance.bearing, 0.0, 0.0, 1.0)
+                door_state = int(getattr(instance, 'door_state', 0) or 0)
+                door_angle = 85.0 if door_state == 1 else (-85.0 if door_state == 2 else 0.0)
+                glRotatef(instance.bearing + door_angle, 0.0, 0.0, 1.0)
                 if picking and object_index is not None:
                     glLoadName(encode_pick_name(
                         'object', object_index, tile_count,
@@ -1221,6 +1319,19 @@ class GLRenderer:
                     uploaded, textures=textures and not picking, items=opaque,
                 )
                 glPopMatrix()
+                if door_state in (1, 2) and not picking:
+                    glPushMatrix()
+                    glTranslatef(instance.x, instance.y, instance.z)
+                    glRotatef(instance.bearing, 0.0, 0.0, 1.0)
+                    glDisable(GL_TEXTURE_2D)
+                    glColor3f(0.95, 0.78, 0.32)
+                    glBegin(GL_LINE_LOOP)
+                    glVertex3f(-0.9, 0.0, 0.05)
+                    glVertex3f(0.9, 0.0, 0.05)
+                    glVertex3f(0.9, 0.0, 2.6)
+                    glVertex3f(-0.9, 0.0, 2.6)
+                    glEnd()
+                    glPopMatrix()
 
             angle = math.radians(instance.bearing)
             cos_a, sin_a = math.cos(angle), math.sin(angle)

@@ -1139,6 +1139,13 @@ class Area3DViewer(wx.Panel):
                 tx, ty = self.camera.target_x, self.camera.target_y
                 tile_lights.sort(key=lambda item: (item[0] - tx) ** 2 + (item[1] - ty) ** 2)
 
+        fog_clip_dist = float(root.entries.get('FogClipDist', (0.0,))[0] or 0.0)
+        chance_rain = int(root.entries.get('ChanceRain', (0,))[0] or 0)
+        chance_snow = int(root.entries.get('ChanceSnow', (0,))[0] or 0)
+        grass_density = float(root.entries.get('Grass_Density', (0.0,))[0] or 0.0)
+        grass_quad_size = float(root.entries.get('Grass_QuadSize', (0.5,))[0] or 0.5)
+        grass_dif_raw = int(root.entries.get('Grass_Diffuse', (0x388448,))[0] or 0x388448)
+
         sky_top = (0.04, 0.06, 0.14) if is_night else (0.28, 0.48, 0.78)
         sky_bot = (0.10, 0.12, 0.20) if is_night else (0.68, 0.76, 0.86)
         return {
@@ -1147,9 +1154,15 @@ class Area3DViewer(wx.Panel):
             'skybox_colors': (sky_top, sky_bot),
             'fog_color': _rgb(fog_raw),
             'fog_amount': fog_amt,
+            'fog_clip_dist': fog_clip_dist,
             'ambient_color': _rgb(amb_raw),
             'diffuse_color': _rgb(dif_raw),
             'tile_lights': tile_lights[:7],
+            'chance_rain': chance_rain,
+            'chance_snow': chance_snow,
+            'grass_density': grass_density,
+            'grass_quad_size': grass_quad_size,
+            'grass_diffuse': _rgb(grass_dif_raw),
         }
 
     def move_object_snapped(self, obj_index, new_x, new_y, new_z=None, grid_step=1.0):
@@ -2047,6 +2060,14 @@ class Area3DViewer(wx.Panel):
             lambda _e: self.set_tilefade(not self._tilefade_enabled),
             tf_item,
         )
+        for env_cat, env_lbl in (('weather', 'Weather (Rain/Snow)'), ('grass', 'Tileset Grass')):
+            e_item = menu.AppendCheckItem(wx.ID_ANY, env_lbl)
+            e_item.Check(env_cat not in self._hidden_categories)
+            menu.Bind(
+                wx.EVT_MENU,
+                lambda _e, c=env_cat: self.set_category_visible(c, c in self._hidden_categories),
+                e_item,
+            )
         amb_item = menu.Append(wx.ID_ANY, 'Play Area Ambient Audio')
         menu.Bind(wx.EVT_MENU, self._on_play_ambient_audio, amb_item)
         menu.AppendSeparator()

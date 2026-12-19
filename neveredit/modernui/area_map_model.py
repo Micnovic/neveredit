@@ -71,6 +71,7 @@ class MapObject:
     footprint: Tuple[Tuple[float, float, float], ...] = ()
     list_name: str = ''
     list_index: int = -1
+    animation_state: int = 0
 
     @property
     def model_resref(self):
@@ -310,6 +311,11 @@ def _map_objects(root, width, height, resolver, object_models=None):
                 resolve_creature = getattr(object_models, 'resolve_creature', None)
                 if kind == 'creature' and resolve_creature is not None:
                     creature = resolve_creature(struct, template)
+            anim_state = 0
+            try:
+                anim_state = int(_field(struct, 'AnimationState', 0) or 0)
+            except (TypeError, ValueError):
+                anim_state = 0
             objects.append(MapObject(
                 kind=kind,
                 label=_object_label(struct, kind, tag, template, resolver),
@@ -326,6 +332,7 @@ def _map_objects(root, width, height, resolver, object_models=None):
                 footprint=footprint,
                 list_name=label,
                 list_index=list_index,
+                animation_state=anim_state,
             ))
     return objects
 

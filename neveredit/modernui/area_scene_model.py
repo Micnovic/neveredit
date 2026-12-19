@@ -212,6 +212,8 @@ class SceneModelInstance:
     base_resref: Optional[str] = None
     attach_node: Optional[str] = None
     palette: Optional[Tuple[int, ...]] = None
+    door_state: int = 0
+    is_door: bool = False
 
     @property
     def position(self):
@@ -236,6 +238,7 @@ class SceneObject:
     model_resrefs: Tuple[str, ...] = ()
     creature: Optional[CreatureModel] = None
     footprint: Tuple[Tuple[float, float, float], ...] = ()
+    animation_state: int = 0
 
     @property
     def model_resref(self):
@@ -342,8 +345,10 @@ def build_area_scene_model(area):
         bearing = float(getattr(obj, 'bearing', 0.0))
         model_resrefs = tuple(getattr(obj, 'model_resrefs', ()) or ())
         creature = getattr(obj, 'creature', None)
+        anim_state = int(getattr(obj, 'animation_state', 0) or 0)
+        kind_str = str(getattr(obj, 'kind', ''))
         objects.append(SceneObject(
-            kind=str(getattr(obj, 'kind', '')),
+            kind=kind_str,
             label=str(getattr(obj, 'label', '')),
             tag=str(getattr(obj, 'tag', '')),
             template=str(getattr(obj, 'template', '')),
@@ -353,10 +358,11 @@ def build_area_scene_model(area):
             bearing=bearing,
             tile_x=int(getattr(obj, 'tile_x', 0)),
             tile_y=int(getattr(obj, 'tile_y', 0)),
-            colour=object_colour(getattr(obj, 'kind', '')),
+            colour=object_colour(kind_str),
             model_resrefs=model_resrefs,
             creature=creature,
             footprint=tuple(getattr(obj, 'footprint', ()) or ()),
+            animation_state=anim_state,
         ))
         if creature is not None:
             # The skeleton itself is usually meshless but keeping it as an
@@ -391,6 +397,8 @@ def build_area_scene_model(area):
                 z=z,
                 bearing=bearing,
                 object_index=index,
+                door_state=anim_state if kind_str == 'door' else 0,
+                is_door=(kind_str == 'door'),
             ))
 
     return AreaSceneModel(

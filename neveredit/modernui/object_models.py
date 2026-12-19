@@ -53,6 +53,43 @@ CREATURE_PART_FALLBACKS = {
     'BodyPart_LFoot': ('ArmorPart_LFoot',),
 }
 
+# Equipment slot bitmasks in UTC Equip_ItemList struct IDs.
+EQUIP_SLOT_HEAD = 1
+EQUIP_SLOT_CHEST = 2
+EQUIP_SLOT_RIGHTHAND = 16
+EQUIP_SLOT_LEFTHAND = 32
+EQUIP_SLOT_CLOAK = 64
+
+ARMOR_PART_MAP = {
+    'BodyPart_Torso': 'ArmorPart_Torso',
+    'BodyPart_Pelvis': 'ArmorPart_Pelvis',
+    'BodyPart_Neck': 'ArmorPart_Neck',
+    'BodyPart_Belt': 'ArmorPart_Belt',
+    'BodyPart_RBicep': 'ArmorPart_RBicep',
+    'BodyPart_LBicep': 'ArmorPart_LBicep',
+    'BodyPart_RFArm': 'ArmorPart_RFArm',
+    'BodyPart_LFArm': 'ArmorPart_LFArm',
+    'BodyPart_RHand': 'ArmorPart_RHand',
+    'BodyPart_LHand': 'ArmorPart_LHand',
+    'BodyPart_RThigh': 'ArmorPart_RThigh',
+    'BodyPart_LThigh': 'ArmorPart_LThigh',
+    'BodyPart_RShin': 'ArmorPart_RShin',
+    'BodyPart_LShin': 'ArmorPart_LShin',
+    'BodyPart_RFoot': 'ArmorPart_RFoot',
+    'BodyPart_LFoot': 'ArmorPart_LFoot',
+    'BodyPart_RShoul': 'ArmorPart_RShoul',
+    'BodyPart_LShoul': 'ArmorPart_LShoul',
+}
+
+ARMOR_COLOR_INDEX_MAP = {
+    'Metal1Color': 2,
+    'Metal2Color': 3,
+    'Cloth1Color': 4,
+    'Cloth2Color': 5,
+    'Leather1Color': 6,
+    'Leather2Color': 7,
+}
+
 # PLT layer order: skin, hair, metal 1/2, cloth 1/2, leather 1/2, tattoo 1/2.
 CREATURE_COLOR_FIELDS = (
     'Color_Skin',
@@ -304,14 +341,67 @@ class ObjectModelResolver:
                 return resref
         return None
 
+    def _item_template(self, resref):
+        key = ('item', _resref(resref))
+        if not key[1]:
+            return None
+        if key not in self._templates:
+            template = None
+            if self.resources is not None:
+                try:
+                    template = self.resources.get_parsed_resource(key[1], 'UTI')
+                except Exception:
+                    logger.warning('could not load item template %s', key[1], exc_info=True)
+            self._templates[key] = template
+        return self._templates[key]
+
+    def _resolve_item_mdls(self, item_struct):
+        """Return tuple of existing MDL resrefs for an equipped UTI struct."""
+        if item_struct is None:
+            return ()
+        base_item = _integer(_field(item_struct, 'BaseItem'))
+        if base_item is None or base_item < 0:
+            return ()
+        table = self._table('baseitems.2da')
+        item_cls = _usable_resref(_entry(table, base_item, 'ItemClass'))
+        if not item_cls:
+            return ()
+        p1 = _integer(_field(item_struct, 'ModelPart1'), 1) or 1
+        p2 = _integer(_field(item_struct, 'ModelPart2'), 0) or 0
+        p3 = _integer(_field(item_struct, 'ModelPart3'), 0) or 0
+        found = []
+        # 3-part weapon naming: <itemclass>_t_001, _m_001, _b_001
+        three_part = (
+            ('{}_t_{:03d}'.format(item_cls, p1), p1),
+            ('{}_m_{:03d}'.format(item_cls, p2), p2),
+            ('{}_b_{:03d}'.format(item_cls, p3), p3),
+        )
+        for cand, part_num in three_part:
+            if part_num > 0 and self._has_model(cand):
+                found.append(cand)
+        if found:
+            return tuple(found)
+        # Single-part item naming: <itemclass>_001
+        single = '{}_{:03d}'.format(item_cls, p1)
+        if self._has_model(single):
+            return (single,)
+        return ()
+
     def _creature_cache_key(self, struct, template):
         labels = (
             'Appearance_Type', 'Gender', 'Phenotype', 'Appearance_Head',
+            'Wings', 'Wings_New', 'Tail', 'Tail_New',
         ) + tuple(name for name, _ in CREATURE_PART_FIELDS) + tuple(
             name for names in CREATURE_PART_FALLBACKS.values() for name in names
         ) + CREATURE_COLOR_FIELDS
         values = tuple(_cache_value(_field(struct, label)) for label in labels)
-        return ('creature', _resref(template), values)
+        equip_items = _field(struct, 'Equip_ItemList') or ()
+        equip_key = tuple(
+            (getattr(s, 'getType', lambda: -1)(), _resref(_field(s, 'EquippedRes')))
+            for s in equip_items
+            if s is not None
+        )
+        return ('creature', _resref(template), values, equip_key)
 
     def resolve_creature(self, struct=None, template=None):
         """Resolve a part-based creature to its skeleton and body parts.
@@ -348,9 +438,34 @@ class ObjectModelResolver:
                         (name for name in bases if self._has_model(name)), None,
                     )
                     if base is not None:
+                        # Inspect equipped items (armor overrides body parts & PLT colors).
+                        equip_list = field('Equip_ItemList') or ()
+                        equipped_by_slot = {}
+                        for eq in equip_list:
+                            if eq is None:
+                                continue
+                            try:
+                                slot_id = int(eq.getType())
+                            except Exception:
+                                continue
+                            eq_res = _usable_resref(_field(eq, 'EquippedRes'))
+                            if eq_res:
+                                equipped_by_slot[slot_id] = self._item_template(eq_res)
+
+                        armor_uti = equipped_by_slot.get(EQUIP_SLOT_CHEST)
+                        armor_root = armor_uti.getRoot() if hasattr(armor_uti, 'getRoot') else armor_uti
+
                         parts = []
                         for field_name, capart_name in CREATURE_PART_FIELDS:
-                            number = _integer(field(field_name))
+                            number = None
+                            if armor_root is not None:
+                                armor_field = ARMOR_PART_MAP.get(field_name)
+                                if armor_field:
+                                    an = _integer(_field(armor_root, armor_field))
+                                    if an is not None and an > 0:
+                                        number = an
+                            if number is None or number <= 0:
+                                number = _integer(field(field_name))
                             if number is None or number <= 0:
                                 for fallback in CREATURE_PART_FALLBACKS.get(
                                         field_name, ()):
@@ -377,12 +492,47 @@ class ObjectModelResolver:
                             if resref:
                                 parts.append(CreaturePart(resref, head_node))
 
+                        # Equipped helmet, cloak, weapons & shields.
+                        slot_attachments = (
+                            (EQUIP_SLOT_HEAD, 'head_g'),
+                            (EQUIP_SLOT_CLOAK, 'torso_g'),
+                            (EQUIP_SLOT_RIGHTHAND, 'rhand'),
+                            (EQUIP_SLOT_LEFTHAND, 'lhand'),
+                        )
+                        for slot_id, attach_node in slot_attachments:
+                            item_uti = equipped_by_slot.get(slot_id)
+                            item_root = item_uti.getRoot() if hasattr(item_uti, 'getRoot') else item_uti
+                            for item_mdl in self._resolve_item_mdls(item_root):
+                                parts.append(CreaturePart(item_mdl, attach_node))
+
+                        # Wings & Tails via wingmodel.2da / tailmodel.2da.
+                        wings_id = _integer(field('Wings_New'))
+                        if wings_id is None or wings_id <= 0:
+                            wings_id = _integer(field('Wings'))
+                        if wings_id is not None and wings_id > 0:
+                            wing_mdl = self._model_from_table('wingmodel.2da', 'MODEL', wings_id)
+                            if wing_mdl and self._has_model(wing_mdl):
+                                parts.append(CreaturePart(wing_mdl, 'torso_g'))
+
+                        tail_id = _integer(field('Tail_New'))
+                        if tail_id is None or tail_id <= 0:
+                            tail_id = _integer(field('Tail'))
+                        if tail_id is not None and tail_id > 0:
+                            tail_mdl = self._model_from_table('tailmodel.2da', 'MODEL', tail_id)
+                            if tail_mdl and self._has_model(tail_mdl):
+                                parts.append(CreaturePart(tail_mdl, 'pelvis_g'))
+
                         if parts:
-                            palette = tuple(
+                            palette_list = [
                                 _palette_index(field(name))
                                 for name in CREATURE_COLOR_FIELDS
-                            )
-                            result = CreatureModel(base, tuple(parts), palette)
+                            ]
+                            if armor_root is not None:
+                                for color_field, pal_idx in ARMOR_COLOR_INDEX_MAP.items():
+                                    cv = _field(armor_root, color_field)
+                                    if cv is not None:
+                                        palette_list[pal_idx] = _palette_index(cv)
+                            result = CreatureModel(base, tuple(parts), tuple(palette_list))
         except Exception:
             logger.warning('could not resolve creature model', exc_info=True)
             result = None
