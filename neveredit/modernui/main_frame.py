@@ -1092,7 +1092,7 @@ class MainFrame(wx.Frame):
             self, 'Create New Module',
             defaultDir=default_dir,
             defaultFile='new_module.mod',
-            wildcard='NWN Module (*.mod)|*.mod|All files|*.*',
+            wildcard='NWN Module / Save / HAK (*.mod;*.sav;*.hak;*.erf)|*.mod;*.sav;*.hak;*.erf|All files|*.*',
             style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
         )
         if dialog.ShowModal() != wx.ID_OK:
@@ -1816,7 +1816,7 @@ class MainFrame(wx.Frame):
         out_dlg = wx.FileDialog(
             self, 'Save Packed Module',
             defaultFile='packed.mod',
-            wildcard='NWN Module (*.mod)|*.mod|All files|*.*',
+            wildcard='NWN Module / Save / HAK (*.mod;*.sav;*.hak;*.erf)|*.mod;*.sav;*.hak;*.erf|All files|*.*',
             style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
         )
         if out_dlg.ShowModal() == wx.ID_OK:

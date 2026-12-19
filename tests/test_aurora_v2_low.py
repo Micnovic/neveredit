@@ -81,3 +81,32 @@ def test_dwk_pwk_object_walkmeshes_and_line_of_sight():
     assert check_line_of_sight(tris, (4.0, 5.0), (6.0, 5.0)) is False
     # Segment far away is clear
     assert check_line_of_sight(tris, (0.0, 0.0), (2.0, 0.0)) is True
+
+
+def test_hak_conflicts_and_campaign_db_roundtrip():
+    from neveredit.edit.campaign_db import CampaignDatabase, CampaignVariable
+    from neveredit.edit.hak_conflicts import analyze_hak_conflicts
+    from neveredit.file.ERFFile import ERFFile
+
+    hak1 = ERFFile('HAK')
+    hak1.addRawResourceByName('appearance.2da', b'2DA V2.0\n\nLABEL RACE\n0 Goblin 1\n1 Orc 2\n')
+    hak2 = ERFFile('HAK')
+    hak2.addRawResourceByName('appearance.2da', b'2DA V2.0\n\nLABEL RACE\n0 Goblin 1\n1 Troll 3\n')
+
+    report = analyze_hak_conflicts([('hak1.hak', hak1), ('hak2.hak', hak2)], custom_tlk_count=0)
+    assert len(report.resource_collisions) == 1
+    assert report.resource_collisions[0].winner == 'hak1.hak'
+    assert len(report.twoda_collisions) == 1
+    assert report.twoda_collisions[0].row_index == 1
+    assert 'LABEL' in report.twoda_collisions[0].columns
+    assert len(report.tlk_warnings) == 1
+
+    db = CampaignDatabase([
+        CampaignVariable('QUEST_STAGE', 'INT', 'PLAYER_01', '5'),
+        CampaignVariable('HERO_TITLE', 'STR', 'PLAYER_01', 'Champion'),
+    ])
+    raw = db.to_bytes()
+    db2 = CampaignDatabase.from_bytes(raw)
+    assert len(db2.variables) == 2
+    assert db2.variables[0].name == 'QUEST_STAGE' and db2.variables[0].value == '5'
+    assert db2.variables[1].name == 'HERO_TITLE' and db2.variables[1].value == 'Champion'
