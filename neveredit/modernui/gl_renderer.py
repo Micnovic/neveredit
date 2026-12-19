@@ -29,8 +29,8 @@ from OpenGL.GL import (
     glDepthMask,
     glDisable, glDisableClientState, glDrawElements, glEnable,
     glEnableClientState, glEnd, glFogf, glFogfv, glFogi, glGenBuffers, glGenTextures, glGetBoolean,
-    glInitNames, glIsEnabled, glLoadIdentity, glLoadName, glMatrixMode,
-    glNormalPointer, glPixelStorei, glPopMatrix, glPushMatrix, glPushName,
+    glInitNames, glIsEnabled, glLineWidth, glLoadIdentity, glLoadName, glMatrixMode,
+    glNormalPointer, glOrtho, glPixelStorei, glPopMatrix, glPushMatrix, glPushName,
     glRenderMode, glRotatef, glSelectBuffer, glTexCoord2f, glTexCoordPointer,
     glTexImage2D, glTexParameteri, glTranslatef, glVertex3f, glVertexPointer,
     glViewport,
@@ -255,6 +255,160 @@ class GLRenderer:
         for ox, oy, oz in overlays.get('selected_objects') or ():
             glColor3f(1.0, 0.95, 0.20)
             self._draw_circle_xy(ox, oy, oz + 0.14, 0.85)
+
+        # Tile grid (10x10m)
+        grid = overlays.get('grid')
+        if grid:
+            gw = int(grid.get('width', 0))
+            gh = int(grid.get('height', 0))
+            gz = float(grid.get('z', 0.06))
+            if gw > 0 and gh > 0:
+                glEnable(GL_BLEND)
+                glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+                glColor4f(0.85, 0.90, 1.0, 0.35)
+                glBegin(GL_LINES)
+                for ix in range(gw + 1):
+                    x = ix * TILE_SIZE
+                    glVertex3f(x, 0.0, gz)
+                    glVertex3f(x, gh * TILE_SIZE, gz)
+                for iy in range(gh + 1):
+                    y = iy * TILE_SIZE
+                    glVertex3f(0.0, y, gz)
+                    glVertex3f(gw * TILE_SIZE, y, gz)
+                glEnd()
+                glDisable(GL_BLEND)
+
+        # Interactive Set Start preview beacon under cursor
+        start_prev = overlays.get('start_preview')
+        if start_prev is not None:
+            sx, sy, sz = start_prev
+            glEnable(GL_BLEND)
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+            glColor4f(0.20, 1.0, 0.75, 0.9)
+            self._draw_circle_xy(sx, sy, sz + 0.20, 1.1)
+            self._draw_circle_xy(sx, sy, sz + 0.20, 0.45)
+            glBegin(GL_LINES)
+            glVertex3f(sx, sy, sz + 0.20)
+            glVertex3f(sx, sy, sz + 3.6)
+            glVertex3f(sx, sy, sz + 3.6)
+            glVertex3f(sx + 0.7, sy, sz + 2.8)
+            glVertex3f(sx, sy, sz + 3.6)
+            glVertex3f(sx - 0.7, sy, sz + 2.8)
+            glEnd()
+            glDisable(GL_BLEND)
+
+        # Polygon vertex handles for selected Trigger/Encounter
+        poly_verts = overlays.get('polygon_vertices')
+        if poly_verts:
+            for (vx, vy, vz), active in poly_verts:
+                r = 0.45 if active else 0.30
+                if active:
+                    glColor3f(1.0, 0.35, 0.15)
+                else:
+                    glColor3f(1.0, 0.92, 0.20)
+                glBegin(GL_LINE_LOOP)
+                glVertex3f(vx - r, vy, vz + 0.25)
+                glVertex3f(vx, vy + r, vz + 0.25)
+                glVertex3f(vx + r, vy, vz + 0.25)
+                glVertex3f(vx, vy - r, vz + 0.25)
+                glEnd()
+
+        # 3D Transform Gizmo (Move / Rotate / Scale)
+        gizmo = overlays.get('gizmo')
+        if gizmo:
+            self._draw_gizmo(gizmo)
+
+        # 2D Marquee selection rectangle in screen space
+        marquee = overlays.get('marquee')
+        if marquee is not None:
+            self._draw_marquee(*marquee)
+
+    def _draw_gizmo(self, gizmo):
+        mode = gizmo.get('mode')
+        origin = gizmo.get('origin')
+        if not mode or not origin:
+            return
+        ox, oy, oz = (float(origin[0]), float(origin[1]), float(origin[2]))
+        size = float(gizmo.get('size', 2.5))
+        active = gizmo.get('active_axis')
+        glDisable(GL_DEPTH_TEST)
+        glLineWidth(2.5)
+        if mode in ('move', 'scale'):
+            axes = (
+                ('x', (1.0, 0.25, 0.25), (size, 0.0, 0.0)),
+                ('y', (0.25, 1.0, 0.35), (0.0, size, 0.0)),
+                ('z', (0.30, 0.60, 1.0), (0.0, 0.0, size)),
+            )
+            for axis_name, col, (dx, dy, dz) in axes:
+                if active == axis_name:
+                    glColor3f(1.0, 1.0, 0.35)
+                else:
+                    glColor3f(*col)
+                glBegin(GL_LINES)
+                glVertex3f(ox, oy, oz)
+                glVertex3f(ox + dx, oy + dy, oz + dz)
+                glEnd()
+                # Small tip diamond/cross
+                tip = 0.22 * (size / 2.5)
+                tx, ty, tz = ox + dx, oy + dy, oz + dz
+                glBegin(GL_LINES)
+                glVertex3f(tx - tip, ty, tz)
+                glVertex3f(tx + tip, ty, tz)
+                glVertex3f(tx, ty - tip, tz)
+                glVertex3f(tx, ty + tip, tz)
+                glVertex3f(tx, ty, tz - tip)
+                glVertex3f(tx, ty, tz + tip)
+                glEnd()
+        elif mode == 'rotate':
+            if active == 'ring':
+                glColor3f(1.0, 1.0, 0.35)
+            else:
+                glColor3f(0.35, 0.80, 1.0)
+            self._draw_circle_xy(ox, oy, oz + 0.15, size, segments=36)
+        glLineWidth(1.0)
+        glEnable(GL_DEPTH_TEST)
+
+    @staticmethod
+    def _draw_marquee(x0, y0, x1, y1, width, height):
+        if width <= 0 or height <= 0:
+            return
+        glDisable(GL_DEPTH_TEST)
+        glDisable(GL_TEXTURE_2D)
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+
+        glMatrixMode(GL_PROJECTION)
+        glPushMatrix()
+        glLoadIdentity()
+        glOrtho(0.0, float(width), float(height), 0.0, -1.0, 1.0)
+        glMatrixMode(GL_MODELVIEW)
+        glPushMatrix()
+        glLoadIdentity()
+
+        left, right = min(x0, x1), max(x0, x1)
+        top, bottom = min(y0, y1), max(y0, y1)
+        glColor4f(0.25, 0.65, 1.0, 0.18)
+        glBegin(GL_QUADS)
+        glVertex3f(left, top, 0.0)
+        glVertex3f(right, top, 0.0)
+        glVertex3f(right, bottom, 0.0)
+        glVertex3f(left, bottom, 0.0)
+        glEnd()
+
+        glColor4f(0.40, 0.80, 1.0, 0.90)
+        glBegin(GL_LINE_LOOP)
+        glVertex3f(left, top, 0.0)
+        glVertex3f(right, top, 0.0)
+        glVertex3f(right, bottom, 0.0)
+        glVertex3f(left, bottom, 0.0)
+        glEnd()
+
+        glPopMatrix()
+        glMatrixMode(GL_PROJECTION)
+        glPopMatrix()
+        glMatrixMode(GL_MODELVIEW)
+        glDisable(GL_BLEND)
+        glEnable(GL_DEPTH_TEST)
 
     @staticmethod
     def _draw_draft_polygon(points):

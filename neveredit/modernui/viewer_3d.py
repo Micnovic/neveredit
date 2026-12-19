@@ -13,8 +13,10 @@ import wx.glcanvas
 from neveredit.edit import (
     AddAreaObjectCommand,
     BatchEditAreaTilesCommand,
+    CompoundCommand,
     DeleteAreaObjectCommand,
     EditAreaTileCommand,
+    EditObjectGeometryCommand,
     FieldStep,
     GFFPath,
     ListItemStep,
@@ -40,7 +42,9 @@ from .area_scene_model import (
     SceneCamera,
     build_area_scene_model,
     screen_to_world_on_plane,
+    world_to_screen,
 )
+from .minimap_preview import build_area_minimap_image
 from .autotile import (
     paint_crosser,
     paint_group,
@@ -87,14 +91,21 @@ class Area3DViewer(wx.Panel):
         self._overlays_enabled = True
         self._snap_enabled = False
         self._atmosphere_enabled = False
+        self._grid_enabled = False
         self._walkmesh_tris = None
         self._selection = None
         self._selected_objects = set()
         self._clipboard_object = None
+        self._clipboard_objects = []
         self._drag = None
         self._gl_ready = False
         self._fallback = None
         self._tool_mode = 'select'
+        self._gizmo_mode = None  # None | 'move' | 'rotate' | 'scale'
+        self._active_gizmo_axis = None
+        self._marquee_rect = None
+        self._start_preview_point = None
+        self._active_poly_vertex = None
         self._active_tile_brush = None
         self._active_object_brush = None
         self._polygon_points = []
@@ -141,11 +152,15 @@ class Area3DViewer(wx.Panel):
         self.snap_button.SetValue(False)
         self.atmo_button = wx.ToggleButton(self, -1, 'Atmo')
         self.atmo_button.SetValue(False)
+        self.grid_button = wx.ToggleButton(self, -1, 'Grid')
+        self.grid_button.SetValue(False)
+        self.minimap_button = wx.Button(self, -1, 'Minimap', style=wx.BU_EXACTFIT)
         self.hint = wx.StaticText(
-            self, -1, 'LMB: orbit  MMB/RMB: pan  wheel: zoom',
+            self, -1, 'LMB: orbit  MMB/RMB: pan  wheel: zoom  WASD: move',
         )
 
-        toolbar = wx.BoxSizer(wx.HORIZONTAL)
+        self._toolbar = wx.WrapSizer(wx.HORIZONTAL)
+        toolbar = self._toolbar
         toolbar.Add(self.reset_button, 0, wx.ALL, 2)
         toolbar.Add(self.top_button, 0, wx.ALL, 2)
         toolbar.Add(self.texture_button, 0, wx.ALL, 2)
@@ -154,10 +169,30 @@ class Area3DViewer(wx.Panel):
         toolbar.Add(self.overlays_button, 0, wx.ALL, 2)
         toolbar.Add(self.snap_button, 0, wx.ALL, 2)
         toolbar.Add(self.atmo_button, 0, wx.ALL, 2)
+        toolbar.Add(self.grid_button, 0, wx.ALL, 2)
+        toolbar.Add(self.minimap_button, 0, wx.ALL, 2)
 
         self._edit_buttons = {}
+        self._tool_toggle_buttons = {}
         if self.can_edit_git or self.can_edit_are:
-            toolbar.AddSpacer(8)
+            toolbar.AddSpacer(6)
+            for tkey, tlabel, thandler in (
+                ('marquee', 'Box Sel', self._on_toggle_marquee),
+                ('set_start', 'Set Start', self._on_toggle_set_start),
+                ('tile_raise', 'Raise', lambda e: self._on_toggle_tile_height_brush('tile_raise', e)),
+                ('tile_lower', 'Lower', lambda e: self._on_toggle_tile_height_brush('tile_lower', e)),
+            ):
+                tbtn = wx.ToggleButton(self, -1, tlabel, style=wx.BU_EXACTFIT)
+                tbtn.Bind(wx.EVT_TOGGLEBUTTON, thandler)
+                toolbar.Add(tbtn, 0, wx.ALL, 2)
+                self._tool_toggle_buttons[tkey] = tbtn
+
+            self.gizmo_button = wx.Button(self, -1, 'Gizmo: Off', style=wx.BU_EXACTFIT)
+            self.gizmo_button.Bind(wx.EVT_BUTTON, self._on_cycle_gizmo)
+            toolbar.Add(self.gizmo_button, 0, wx.ALL, 2)
+            self._edit_buttons['gizmo'] = self.gizmo_button
+
+            toolbar.AddSpacer(6)
             for key, label, handler in (
                 ('nudge_x_m', 'X-', lambda _e: self._nudge_selected_object(-1.0, 0.0, 0.0)),
                 ('nudge_x_p', 'X+', lambda _e: self._nudge_selected_object(1.0, 0.0, 0.0)),
@@ -177,7 +212,6 @@ class Area3DViewer(wx.Panel):
                 ('tile_up', 'H+', lambda _e: self._on_adjust_tile_height(1)),
                 ('tile_dn', 'H-', lambda _e: self._on_adjust_tile_height(-1)),
                 ('tile_lights', 'Lights', self._on_edit_tile_lights),
-                ('set_start', 'Set Start', self._on_set_starting_location),
                 ('area_props', 'Area Props', self._on_edit_area_props),
             ):
                 btn = wx.Button(self, -1, label, style=wx.BU_EXACTFIT)
@@ -189,10 +223,9 @@ class Area3DViewer(wx.Panel):
             self.palette_button = wx.ToggleButton(self, -1, 'Palettes')
             self.palette_button.SetValue(True)
             self.palette_button.Bind(wx.EVT_TOGGLEBUTTON, self._on_toggle_palettes)
-            toolbar.AddSpacer(8)
+            toolbar.AddSpacer(6)
             toolbar.Add(self.palette_button, 0, wx.ALL, 2)
 
-        toolbar.AddStretchSpacer(1)
         toolbar.Add(self.hint, 0, wx.ALIGN_CENTER_VERTICAL | wx.ALL, 4)
 
         sizer = wx.BoxSizer(wx.VERTICAL)
@@ -258,6 +291,9 @@ class Area3DViewer(wx.Panel):
         self.overlays_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_overlays)
         self.snap_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_snap)
         self.atmo_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_atmosphere)
+        self.grid_button.Bind(wx.EVT_TOGGLEBUTTON, self._on_toggle_grid)
+        self.minimap_button.Bind(wx.EVT_BUTTON, self._on_show_minimap)
+        self.Bind(wx.EVT_SIZE, self._on_panel_size)
         self.Bind(wx.EVT_WINDOW_DESTROY, self.on_destroy)
         self._update_edit_buttons()
         if self.workspace is not None:
@@ -284,30 +320,56 @@ class Area3DViewer(wx.Panel):
     def editable_keys(self):
         return [k for k in (self.are_key, self.git_key) if k is not None]
 
+    def _active_object_indices(self):
+        """Return sorted list of currently selected object indices."""
+        valid = [
+            idx for idx in sorted(self._selected_objects)
+            if 0 <= idx < len(self.area_model.objects)
+        ]
+        if valid:
+            return valid
+        if (
+            self._selection is not None
+            and self._selection[0] == 'object'
+            and 0 <= self._selection[1] < len(self.area_model.objects)
+        ):
+            return [self._selection[1]]
+        return []
+
     def _update_edit_buttons(self):
         if not self._edit_buttons:
             return
-        is_obj = self._selection is not None and self._selection[0] == 'object'
+        active_objs = self._active_object_indices()
+        has_obj = bool(active_objs)
+        is_single_obj = len(active_objs) == 1
         is_tile = self._selection is not None and self._selection[0] == 'tile'
         for k in ('nudge_x_m', 'nudge_x_p', 'nudge_y_m', 'nudge_y_p',
                   'nudge_z_m', 'nudge_z_p', 'rot_obj', 'scale_dn', 'scale_up',
-                  'obj_props', 'copy_obj', 'del_obj'):
+                  'copy_obj', 'del_obj'):
             if k in self._edit_buttons:
-                self._edit_buttons[k].Enable(self.can_edit_git and is_obj)
+                self._edit_buttons[k].Enable(self.can_edit_git and has_obj)
+        if 'obj_props' in self._edit_buttons:
+            self._edit_buttons['obj_props'].Enable(self.can_edit_git and is_single_obj)
         if 'paste_obj' in self._edit_buttons:
-            self._edit_buttons['paste_obj'].Enable(
-                self.can_edit_git and self._clipboard_object is not None
-            )
+            has_clip = bool(self._clipboard_objects) or self._clipboard_object is not None
+            self._edit_buttons['paste_obj'].Enable(self.can_edit_git and has_clip)
         for k in ('rot_tile', 'tile_up', 'tile_dn', 'tile_lights'):
             if k in self._edit_buttons:
                 self._edit_buttons[k].Enable(self.can_edit_are and is_tile)
         if 'edit_poly' in self._edit_buttons:
             is_poly = (
-                is_obj
-                and 0 <= self._selection[1] < len(self.area_model.objects)
-                and self.area_model.objects[self._selection[1]].list_name in ('TriggerList', 'Encounter List')
+                is_single_obj
+                and self.area_model.objects[active_objs[0]].list_name in ('TriggerList', 'Encounter List')
             )
             self._edit_buttons['edit_poly'].Enable(self.can_edit_git and is_poly)
+        if 'tile_raise' in self._tool_toggle_buttons:
+            self._tool_toggle_buttons['tile_raise'].Enable(self.can_edit_are)
+        if 'tile_lower' in self._tool_toggle_buttons:
+            self._tool_toggle_buttons['tile_lower'].Enable(self.can_edit_are)
+        if 'set_start' in self._tool_toggle_buttons:
+            self._tool_toggle_buttons['set_start'].Enable(self.resources is not None)
+        if 'marquee' in self._tool_toggle_buttons:
+            self._tool_toggle_buttons['marquee'].Enable(self.can_edit_git)
         if 'set_start' in self._edit_buttons:
             self._edit_buttons['set_start'].Enable(
                 self.resources is not None and (is_obj or is_tile)
@@ -403,12 +465,101 @@ class Area3DViewer(wx.Panel):
             self.set_select_mode()
         self.Layout()
 
+    def _on_panel_size(self, event):
+        self.Layout()
+        event.Skip()
+
+    def _sync_tool_buttons(self):
+        for key, btn in self._tool_toggle_buttons.items():
+            btn.SetValue(self._tool_mode == key)
+
+    def _on_toggle_grid(self, event):
+        self._grid_enabled = bool(event.IsChecked())
+        self.canvas.Refresh()
+
+    def _on_show_minimap(self, _event=None):
+        img = build_area_minimap_image(self.area_model, resources=self.resources, tile_px=32)
+        wx_img = wx.Image(img.width, img.height, img.tobytes())
+        bmp = wx.Bitmap(wx_img)
+        dlg = wx.Dialog(
+            self, -1,
+            'Minimap — {}'.format(self.area_model.resref or 'Area'),
+            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+        )
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        ctrl = wx.StaticBitmap(dlg, -1, bmp)
+        sizer.Add(ctrl, 1, wx.ALL | wx.ALIGN_CENTER, 8)
+        btn = wx.Button(dlg, wx.ID_CLOSE, 'Close')
+        btn.Bind(wx.EVT_BUTTON, lambda _e: dlg.EndModal(wx.ID_CLOSE))
+        sizer.Add(btn, 0, wx.ALL | wx.ALIGN_RIGHT, 6)
+        dlg.SetSizerAndFit(sizer)
+        dlg.ShowModal()
+        dlg.Destroy()
+
+    def _on_cycle_gizmo(self, _event=None):
+        order = (None, 'move', 'rotate', 'scale')
+        idx = (order.index(self._gizmo_mode) + 1) % len(order)
+        self._gizmo_mode = order[idx]
+        label = 'Gizmo: ' + (self._gizmo_mode.title() if self._gizmo_mode else 'Off')
+        self.gizmo_button.SetLabel(label)
+        self.Layout()
+        self.canvas.Refresh()
+
+    def _on_toggle_marquee(self, event):
+        if event.IsChecked():
+            self._tool_mode = 'marquee'
+            self._active_tile_brush = None
+            self._active_object_brush = None
+            self._start_preview_point = None
+            if self.palette_panel is not None:
+                self.palette_panel.clear_brush_selections()
+                self.palette_panel.set_tool_label('Tool: Box Select (drag)')
+        else:
+            self.set_select_mode()
+            return
+        self._sync_tool_buttons()
+        self.canvas.Refresh()
+
+    def _on_toggle_set_start(self, event):
+        if event.IsChecked():
+            self._tool_mode = 'set_start'
+            self._active_tile_brush = None
+            self._active_object_brush = None
+            self._start_preview_point = None
+            if self.palette_panel is not None:
+                self.palette_panel.clear_brush_selections()
+                self.palette_panel.set_tool_label('Tool: Set Start (click to place)')
+        else:
+            self.set_select_mode()
+            return
+        self._sync_tool_buttons()
+        self.canvas.Refresh()
+
+    def _on_toggle_tile_height_brush(self, mode, event):
+        if event.IsChecked():
+            self._tool_mode = mode
+            self._active_tile_brush = None
+            self._active_object_brush = None
+            self._start_preview_point = None
+            if self.palette_panel is not None:
+                self.palette_panel.clear_brush_selections()
+                verb = 'Raise Tile' if mode == 'tile_raise' else 'Lower Tile'
+                self.palette_panel.set_tool_label('Tool: {} (click tile)'.format(verb))
+        else:
+            self.set_select_mode()
+            return
+        self._sync_tool_buttons()
+        self.canvas.Refresh()
+
     def set_select_mode(self):
         self._tool_mode = 'select'
         self._active_tile_brush = None
         self._active_object_brush = None
         self._polygon_points = []
         self._polygon_hover_point = None
+        self._start_preview_point = None
+        self._marquee_rect = None
+        self._sync_tool_buttons()
         if self.palette_panel is not None:
             self.palette_panel.set_tool_label('Tool: Select')
         self.canvas.Refresh()
@@ -421,6 +572,8 @@ class Area3DViewer(wx.Panel):
         self._active_object_brush = None
         self._polygon_points = []
         self._polygon_hover_point = None
+        self._start_preview_point = None
+        self._sync_tool_buttons()
         if self.palette_panel is not None:
             self.palette_panel.object_palette.clear_selection()
             label = getattr(brush_obj, 'label', None) or getattr(brush_obj, 'model', None) or str(kind)
@@ -585,24 +738,161 @@ class Area3DViewer(wx.Panel):
             if self.palette_panel is not None:
                 self.palette_panel.tile_palette.rotate_cw()
             return
+        # Aurora hotkeys
+        if event.ControlDown() and code in (ord('D'), ord('d')):
+            self.duplicate_selected_objects()
+            return
+        if code == wx.WXK_DELETE:
+            self._on_delete_selected_object(None)
+            return
+        if code == wx.WXK_F7:
+            top = wx.GetTopLevelParent(self)
+            if top is not None and hasattr(top, 'on_compile_all_scripts'):
+                top.on_compile_all_scripts(None)
+            return
+        if code == wx.WXK_F9:
+            top = wx.GetTopLevelParent(self)
+            if top is not None and hasattr(top, 'on_test_module'):
+                top.on_test_module(None)
+            return
+        # WASD / Arrow camera pan
+        step = max(0.5, self.camera.distance * 0.08)
+        if code in (ord('W'), ord('w'), wx.WXK_UP):
+            self.camera.pan(0.0, -step)
+            self.canvas.Refresh()
+            return
+        if code in (ord('S'), ord('s'), wx.WXK_DOWN):
+            self.camera.pan(0.0, step)
+            self.canvas.Refresh()
+            return
+        if code in (ord('A'), ord('a'), wx.WXK_LEFT):
+            self.camera.pan(-step, 0.0)
+            self.canvas.Refresh()
+            return
+        if code in (ord('D'), ord('d'), wx.WXK_RIGHT):
+            self.camera.pan(step, 0.0)
+            self.canvas.Refresh()
+            return
         event.Skip()
 
+    def move_selected_objects(self, dx, dy, dz):
+        """Move all selected objects by ``(dx, dy, dz)`` in one undoable step."""
+        indices = self._active_object_indices()
+        if not self.can_edit_git or not indices:
+            return False
+        cmds = []
+        for idx in indices:
+            obj = self.area_model.objects[idx]
+            if obj.list_name and obj.list_index >= 0:
+                cmds.append(MoveAreaObjectCommand(
+                    self.git_gff, obj.list_name, obj.list_index,
+                    obj.x + dx, obj.y + dy, obj.z + dz,
+                ))
+        if not cmds:
+            return False
+        cmd = cmds[0] if len(cmds) == 1 else CompoundCommand(
+            cmds, label='Move {} objects'.format(len(cmds)),
+        )
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+        return True
+
+    def rotate_selected_objects(self, delta_deg):
+        """Rotate all selected objects by *delta_deg* (around group centroid if >1)."""
+        indices = self._active_object_indices()
+        if not self.can_edit_git or not indices:
+            return False
+        objs = [self.area_model.objects[i] for i in indices]
+        cx = sum(o.x for o in objs) / len(objs)
+        cy = sum(o.y for o in objs) / len(objs)
+        rad = math.radians(float(delta_deg))
+        cos_a, sin_a = math.cos(rad), math.sin(rad)
+        cmds = []
+        for o in objs:
+            if not o.list_name or o.list_index < 0:
+                continue
+            if len(objs) > 1:
+                rx = cx + (o.x - cx) * cos_a - (o.y - cy) * sin_a
+                ry = cy + (o.x - cx) * sin_a + (o.y - cy) * cos_a
+                cmds.append(MoveAreaObjectCommand(
+                    self.git_gff, o.list_name, o.list_index, rx, ry, o.z,
+                ))
+            cmds.append(RotateAreaObjectCommand(
+                self.git_gff, o.list_name, o.list_index,
+                (o.bearing + delta_deg) % 360.0,
+            ))
+        if not cmds:
+            return False
+        cmd = cmds[0] if len(cmds) == 1 else CompoundCommand(
+            cmds, label='Rotate {} objects'.format(len(objs)),
+        )
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+        return True
+
+    def scale_selected_objects(self, factor):
+        """Scale all selected objects by *factor* in one undoable step."""
+        indices = self._active_object_indices()
+        if not self.can_edit_git or not indices:
+            return False
+        cmds = []
+        for idx in indices:
+            obj = self.area_model.objects[idx]
+            if not obj.list_name or obj.list_index < 0:
+                continue
+            path = GFFPath((FieldStep(obj.list_name), ListItemStep(obj.list_index)))
+            st = resolve_node(self.git_gff, path).value
+            cur = float(st.entries.get('Scale', (1.0,))[0] or 1.0)
+            cmds.append(ScaleAreaObjectCommand(
+                self.git_gff, obj.list_name, obj.list_index, cur * factor,
+            ))
+        if not cmds:
+            return False
+        cmd = cmds[0] if len(cmds) == 1 else CompoundCommand(
+            cmds, label='Scale {} objects'.format(len(cmds)),
+        )
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+        return True
+
+    def delete_selected_objects(self):
+        """Delete all selected objects in one undoable step."""
+        indices = self._active_object_indices()
+        if not self.can_edit_git or not indices:
+            return False
+        targets = []
+        for idx in indices:
+            obj = self.area_model.objects[idx]
+            if obj.list_name and obj.list_index >= 0:
+                targets.append((obj.list_name, obj.list_index))
+        if not targets:
+            return False
+        # Sort descending by list_index so popping doesn't invalidate earlier indices
+        targets.sort(key=lambda t: (t[0], -t[1]))
+        cmds = [
+            DeleteAreaObjectCommand(self.git_gff, lname, lidx)
+            for lname, lidx in targets
+        ]
+        cmd = cmds[0] if len(cmds) == 1 else CompoundCommand(
+            cmds, label='Delete {} objects'.format(len(cmds)),
+        )
+        self._selected_objects.clear()
+        self._selection = None
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+        self._hide_detail()
+        self._update_edit_buttons()
+        return True
+
+    def duplicate_selected_objects(self):
+        """Copy and immediately paste the currently selected object(s)."""
+        self._on_copy_selected_object()
+        self._on_paste_object()
+
     def _nudge_selected_object(self, dx, dy, dz):
-        if self._selection and self._selection[0] == 'object':
-            idx = self._selection[1]
-            if 0 <= idx < len(self.area_model.objects):
-                obj = self.area_model.objects[idx]
-                self.move_object(idx, obj.x + dx, obj.y + dy, obj.z + dz)
+        self.move_selected_objects(dx, dy, dz)
 
     def _on_rotate_selected_object(self, _event):
-        if self._selection and self._selection[0] == 'object':
-            idx = self._selection[1]
-            if 0 <= idx < len(self.area_model.objects):
-                self.rotate_object(idx, (self.area_model.objects[idx].bearing + 45.0) % 360.0)
+        self.rotate_selected_objects(45.0)
 
     def _on_delete_selected_object(self, _event):
-        if self._selection and self._selection[0] == 'object':
-            self.delete_object(self._selection[1])
+        self.delete_selected_objects()
 
     def _on_rotate_selected_tile(self, _event):
         if self._selection and self._selection[0] == 'tile':
@@ -712,7 +1002,7 @@ class Area3DViewer(wx.Panel):
                 models=self._models_enabled,
                 draft_polygon=draft,
                 walkmesh=self._walkmesh_tris if self._walkmesh_enabled else None,
-                overlays=self._build_overlays() if self._overlays_enabled else None,
+                overlays=self._build_overlays(),
                 atmosphere=self._build_atmosphere() if self._atmosphere_enabled else None,
             )
             self.canvas.SwapBuffers()
@@ -886,40 +1176,166 @@ class Area3DViewer(wx.Panel):
                     pass
 
         selected_pts = []
-        for idx in sorted(self._selected_objects):
-            if 0 <= idx < len(self.area_model.objects):
-                o = self.area_model.objects[idx]
-                selected_pts.append((o.x, o.y, o.z))
+        active_indices = self._active_object_indices()
+        for idx in active_indices:
+            o = self.area_model.objects[idx]
+            selected_pts.append((o.x, o.y, o.z))
+
+        gizmo = None
+        if self._gizmo_mode and active_indices:
+            cx = sum(self.area_model.objects[i].x for i in active_indices) / len(active_indices)
+            cy = sum(self.area_model.objects[i].y for i in active_indices) / len(active_indices)
+            cz = sum(self.area_model.objects[i].z for i in active_indices) / len(active_indices)
+            gizmo = {
+                'mode': self._gizmo_mode,
+                'origin': (cx, cy, cz),
+                'size': max(1.8, min(6.0, self.camera.distance * 0.12)),
+                'active_axis': self._active_gizmo_axis,
+            }
+
+        poly_verts = None
+        verts_info = self._selected_polygon_vertices()
+        if verts_info is not None:
+            _obj, verts = verts_info
+            poly_verts = [
+                (pt, i == self._active_poly_vertex)
+                for i, pt in enumerate(verts)
+            ]
+
+        marquee = None
+        if self._marquee_rect is not None:
+            w, h = self.canvas.GetClientSize()
+            x0, y0, x1, y1 = self._marquee_rect
+            marquee = (x0, y0, x1, y1, w, h)
+
+        grid = None
+        if self._grid_enabled:
+            grid = {
+                'width': self.scene.width,
+                'height': self.scene.height,
+                'z': 0.06,
+            }
 
         return {
-            'sound_radii': sound_radii,
-            'waypoint_paths': waypoint_paths,
-            'start_location': start_loc,
+            'sound_radii': sound_radii if self._overlays_enabled else [],
+            'waypoint_paths': waypoint_paths if self._overlays_enabled else [],
+            'start_location': start_loc if self._overlays_enabled else None,
             'selected_objects': selected_pts,
+            'grid': grid,
+            'start_preview': self._start_preview_point,
+            'polygon_vertices': poly_verts,
+            'gizmo': gizmo,
+            'marquee': marquee,
         }
 
+    def _selected_polygon_vertices(self):
+        """Return ``(obj, [(wx, wy, wz), ...])`` if a single polygon object is selected."""
+        indices = self._active_object_indices()
+        if len(indices) != 1 or self.git_gff is None:
+            return None
+        obj = self.area_model.objects[indices[0]]
+        if obj.list_name not in ('TriggerList', 'Encounter List') or obj.list_index < 0:
+            return None
+        try:
+            path = GFFPath((FieldStep(obj.list_name), ListItemStep(obj.list_index)))
+            st = resolve_node(self.git_gff, path).value
+            geom = st.entries.get('Geometry')
+            if not geom or not geom[0]:
+                return None
+            is_trig = obj.list_name == 'TriggerList'
+            fx, fy, fz = ('PointX', 'PointY', 'PointZ') if is_trig else ('X', 'Y', 'Z')
+            pts = []
+            for v in geom[0]:
+                vx = float(v.entries.get(fx, (0.0,))[0] or 0.0)
+                vy = float(v.entries.get(fy, (0.0,))[0] or 0.0)
+                vz = float(v.entries.get(fz, (0.0,))[0] or 0.0)
+                pts.append((obj.x + vx, obj.y + vy, obj.z + vz))
+            return (obj, pts)
+        except Exception:
+            return None
+
+    def _hit_test_polygon_vertex(self, sx, sy, width, height, radius=10.0):
+        info = self._selected_polygon_vertices()
+        if info is None:
+            return None
+        _obj, pts = info
+        best_idx = None
+        best_d2 = radius * radius
+        for i, (wx, wy, wz) in enumerate(pts):
+            proj = world_to_screen(self.camera, wx, wy, wz + 0.25, width, height)
+            if proj is None:
+                continue
+            d2 = (proj[0] - sx) ** 2 + (proj[1] - sy) ** 2
+            if d2 <= best_d2:
+                best_d2 = d2
+                best_idx = i
+        return best_idx
+
+    @staticmethod
+    def _point_to_seg_dist2(px, py, ax, ay, bx, by):
+        dx, dy = bx - ax, by - ay
+        l2 = dx * dx + dy * dy
+        if l2 <= 1e-9:
+            return (px - ax) ** 2 + (py - ay) ** 2
+        t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / l2))
+        cx, cy = ax + t * dx, ay + t * dy
+        return (px - cx) ** 2 + (py - cy) ** 2
+
+    def _hit_test_gizmo(self, sx, sy, width, height, threshold=12.0):
+        if not self._gizmo_mode:
+            return None
+        indices = self._active_object_indices()
+        if not indices:
+            return None
+        ox = sum(self.area_model.objects[i].x for i in indices) / len(indices)
+        oy = sum(self.area_model.objects[i].y for i in indices) / len(indices)
+        oz = sum(self.area_model.objects[i].z for i in indices) / len(indices)
+        size = max(1.8, min(6.0, self.camera.distance * 0.12))
+        p0 = world_to_screen(self.camera, ox, oy, oz, width, height)
+        if p0 is None:
+            return None
+        if self._gizmo_mode in ('move', 'scale'):
+            best_axis = None
+            best_d2 = threshold * threshold
+            for axis_name, (dx, dy, dz) in (
+                ('x', (size, 0.0, 0.0)),
+                ('y', (0.0, size, 0.0)),
+                ('z', (0.0, 0.0, size)),
+            ):
+                p1 = world_to_screen(self.camera, ox + dx, oy + dy, oz + dz, width, height)
+                if p1 is None:
+                    continue
+                d2 = self._point_to_seg_dist2(sx, sy, p0[0], p0[1], p1[0], p1[1])
+                if d2 <= best_d2:
+                    best_d2 = d2
+                    best_axis = axis_name
+            return best_axis
+        if self._gizmo_mode == 'rotate':
+            best_d2 = threshold * threshold
+            for i in range(36):
+                ang = 2.0 * math.pi * i / 36.0
+                pr = world_to_screen(
+                    self.camera,
+                    ox + size * math.cos(ang),
+                    oy + size * math.sin(ang),
+                    oz + 0.15,
+                    width, height,
+                )
+                if pr is None:
+                    continue
+                d2 = (pr[0] - sx) ** 2 + (pr[1] - sy) ** 2
+                if d2 <= best_d2:
+                    return 'ring'
+        return None
+
     def _on_scale_selected_object(self, factor):
-        if not self.can_edit_git or not self._selection or self._selection[0] != 'object':
-            return
-        idx = self._selection[1]
-        if not (0 <= idx < len(self.area_model.objects)):
-            return
-        obj = self.area_model.objects[idx]
-        if not obj.list_name or obj.list_index < 0:
-            return
-        path = GFFPath((FieldStep(obj.list_name), ListItemStep(obj.list_index)))
-        st = resolve_node(self.git_gff, path).value
-        cur = float(st.entries.get('Scale', (1.0,))[0] or 1.0)
-        cmd = ScaleAreaObjectCommand(self.git_gff, obj.list_name, obj.list_index, cur * factor)
-        self.workspace.execute_command(self.git_key, cmd, source=self)
+        self.scale_selected_objects(factor)
 
     def _on_edit_selected_object_props(self, _event=None):
-        if not self.can_edit_git or not self._selection or self._selection[0] != 'object':
+        indices = self._active_object_indices()
+        if not self.can_edit_git or len(indices) != 1:
             return
-        idx = self._selection[1]
-        if not (0 <= idx < len(self.area_model.objects)):
-            return
-        obj = self.area_model.objects[idx]
+        obj = self.area_model.objects[indices[0]]
         if not obj.list_name or obj.list_index < 0:
             return
         dlg = InstancePropertiesDialog(
@@ -930,42 +1346,61 @@ class Area3DViewer(wx.Panel):
         dlg.Destroy()
 
     def _on_copy_selected_object(self, _event=None):
-        if not self.can_edit_git or not self._selection or self._selection[0] != 'object':
+        indices = self._active_object_indices()
+        if not self.can_edit_git or not indices:
             return
-        idx = self._selection[1]
-        if not (0 <= idx < len(self.area_model.objects)):
+        copied = []
+        for idx in indices:
+            obj = self.area_model.objects[idx]
+            if not obj.list_name or obj.list_index < 0:
+                continue
+            path = GFFPath((FieldStep(obj.list_name), ListItemStep(obj.list_index)))
+            st = resolve_node(self.git_gff, path).value
+            copied.append((obj.list_name, copy.deepcopy(st)))
+        if not copied:
             return
-        obj = self.area_model.objects[idx]
-        if not obj.list_name or obj.list_index < 0:
-            return
-        path = GFFPath((FieldStep(obj.list_name), ListItemStep(obj.list_index)))
-        st = resolve_node(self.git_gff, path).value
-        self._clipboard_object = (obj.list_name, copy.deepcopy(st))
+        self._clipboard_objects = copied
+        self._clipboard_object = copied[0]
         self._update_edit_buttons()
 
     def _on_paste_object(self, _event=None):
-        if not self.can_edit_git or self._clipboard_object is None:
+        items = self._clipboard_objects or (
+            [self._clipboard_object] if self._clipboard_object is not None else []
+        )
+        if not self.can_edit_git or not items:
             return
-        list_name, struct_copy = self._clipboard_object
-        new_struct = copy.deepcopy(struct_copy)
-        for fx, fy in (('PositionX', 'PositionY'), ('XPosition', 'YPosition')):
-            if fx in new_struct.entries and fy in new_struct.entries:
-                new_struct.entries[fx] = (float(new_struct.entries[fx][0]) + 1.0, new_struct.entries[fx][1])
-                new_struct.entries[fy] = (float(new_struct.entries[fy][0]) + 1.0, new_struct.entries[fy][1])
-                break
-        cmd = AddAreaObjectCommand(self.git_gff, list_name, new_struct, label='Paste object')
+        cmds = []
+        for list_name, struct_copy in items:
+            new_struct = copy.deepcopy(struct_copy)
+            for fx, fy in (('PositionX', 'PositionY'), ('XPosition', 'YPosition')):
+                if fx in new_struct.entries and fy in new_struct.entries:
+                    new_struct.entries[fx] = (float(new_struct.entries[fx][0]) + 1.0, new_struct.entries[fx][1])
+                    new_struct.entries[fy] = (float(new_struct.entries[fy][0]) + 1.0, new_struct.entries[fy][1])
+                    break
+            cmds.append(AddAreaObjectCommand(self.git_gff, list_name, new_struct, label='Paste object'))
+        cmd = cmds[0] if len(cmds) == 1 else CompoundCommand(
+            cmds, label='Paste {} objects'.format(len(cmds)),
+        )
         self.workspace.execute_command(self.git_key, cmd, source=self)
 
-    def _on_set_starting_location(self, _event=None):
-        if self.resources is None or self._selection is None:
-            return
+    def _place_starting_location_at(self, x, y, z):
+        if self.resources is None or self.workspace is None:
+            return False
         ifo_entry = self.resources.find_entry('module', 'IFO')
         if ifo_entry is None:
-            return
+            return False
         doc = self.workspace.get_document(ifo_entry.key)
         if doc is None:
             doc = self.workspace.open_document(ifo_entry, self.resources.read_bytes(ifo_entry))
         if doc is None:
+            return False
+        cmd = SetStartingLocationCommand(doc.model, self.area_model.resref, x, y, z)
+        self.workspace.execute_command(ifo_entry.key, cmd, source=self)
+        self.canvas.Refresh()
+        return True
+
+    def _on_set_starting_location(self, _event=None):
+        if self.resources is None or self._selection is None:
             return
         kind, index = self._selection
         if kind == 'object' and 0 <= index < len(self.area_model.objects):
@@ -976,9 +1411,7 @@ class Area3DViewer(wx.Panel):
             x, y, z = (t.x + 0.5) * 10.0, (t.y + 0.5) * 10.0, t.z
         else:
             return
-        cmd = SetStartingLocationCommand(doc.model, self.area_model.resref, x, y, z)
-        self.workspace.execute_command(ifo_entry.key, cmd, source=self)
-        self.canvas.Refresh()
+        self._place_starting_location_at(x, y, z)
 
     def _on_edit_area_props(self, _event=None):
         if not self.can_edit_are:
@@ -1005,19 +1438,65 @@ class Area3DViewer(wx.Panel):
 
     def on_left_down(self, event):
         self.SetFocus()
-        kind = 'pan' if event.ShiftDown() or event.AltDown() else 'orbit'
-        self._drag = {
-            'kind': kind,
-            'start': (event.GetX(), event.GetY()),
-            'last': (event.GetX(), event.GetY()),
-            'moved': False,
-        }
+        x, y = event.GetX(), event.GetY()
+        width, height = self.canvas.GetClientSize()
+        shift_down = bool(event.ShiftDown())
+
+        if self._tool_mode == 'marquee':
+            self._marquee_rect = (x, y, x, y)
+            self._drag = {
+                'kind': 'marquee',
+                'start': (x, y),
+                'last': (x, y),
+                'moved': False,
+                'shift': shift_down,
+            }
+        elif self._tool_mode == 'select' and self.can_edit_git:
+            v_idx = self._hit_test_polygon_vertex(x, y, width, height)
+            if v_idx is not None:
+                info = self._selected_polygon_vertices()
+                if info is not None:
+                    obj, pts = info
+                    self._active_poly_vertex = v_idx
+                    self._drag = {
+                        'kind': 'poly_vertex',
+                        'start': (x, y),
+                        'last': (x, y),
+                        'moved': False,
+                        'obj': obj,
+                        'vertex_index': v_idx,
+                        'orig_pts': list(pts),
+                        'plane_z': pts[v_idx][2],
+                    }
+            if self._drag is None:
+                axis = self._hit_test_gizmo(x, y, width, height)
+                if axis is not None:
+                    self._active_gizmo_axis = axis
+                    self._drag = {
+                        'kind': 'gizmo',
+                        'axis': axis,
+                        'mode': self._gizmo_mode,
+                        'start': (x, y),
+                        'last': (x, y),
+                        'moved': False,
+                    }
+
+        if self._drag is None:
+            kind = 'pan' if shift_down or event.AltDown() else 'orbit'
+            self._drag = {
+                'kind': kind,
+                'start': (x, y),
+                'last': (x, y),
+                'moved': False,
+                'shift': shift_down,
+            }
         if (
             self.canvas.IsShownOnScreen()
             and not os.environ.get('NEVEREDIT_NO_MOUSE_CAPTURE')
             and not self.canvas.HasCapture()
         ):
             self.canvas.CaptureMouse()
+        self.canvas.Refresh()
         event.Skip()
 
     def on_pan_start(self, event):
@@ -1039,7 +1518,7 @@ class Area3DViewer(wx.Panel):
     def on_right_down(self, event):
         self.SetFocus()
         self._drag = {
-            'kind': 'pan',
+            'kind': 'rmb_pan',
             'start': (event.GetX(), event.GetY()),
             'last': (event.GetX(), event.GetY()),
             'moved': False,
@@ -1053,18 +1532,49 @@ class Area3DViewer(wx.Panel):
         event.Skip()
 
     def on_leave_window(self, event):
+        changed = False
         if self._polygon_hover_point is not None:
             self._polygon_hover_point = None
+            changed = True
+        if self._start_preview_point is not None:
+            self._start_preview_point = None
+            changed = True
+        if changed:
             self.canvas.Refresh()
         event.Skip()
 
+    def _world_point_at_cursor(self, x, y, default_z=0.0):
+        width, height = self.canvas.GetClientSize()
+        pt = screen_to_world_on_plane(
+            self.camera, x, y, width, height, plane_z=default_z,
+        )
+        if pt is None:
+            return None
+        wx_p, wy_p, wz_p = pt
+        if self._walkmesh_tris is None and self.resources is not None:
+            try:
+                self._walkmesh_tris = build_area_walkmesh(self.area_model, self.resources)
+            except Exception:
+                self._walkmesh_tris = []
+        if self._walkmesh_tris:
+            wz = walkmesh_height_at(self._walkmesh_tris, wx_p, wy_p)
+            if wz is not None:
+                wz_p = wz
+        return (wx_p, wy_p, wz_p)
+
     def on_motion(self, event):
+        x, y = event.GetX(), event.GetY()
         if self._drag is None:
-            if self._tool_mode == 'draw_polygon' and self._polygon_points:
+            if self._tool_mode == 'set_start':
+                pt = self._world_point_at_cursor(x, y, default_z=0.0)
+                if pt != self._start_preview_point:
+                    self._start_preview_point = pt
+                    self.canvas.Refresh()
+            elif self._tool_mode == 'draw_polygon' and self._polygon_points:
                 width, height = self.canvas.GetClientSize()
                 plane_z = self._polygon_points[-1][2]
                 pt = screen_to_world_on_plane(
-                    self.camera, event.GetX(), event.GetY(), width, height,
+                    self.camera, x, y, width, height,
                     plane_z=plane_z,
                 )
                 if pt != self._polygon_hover_point:
@@ -1073,14 +1583,18 @@ class Area3DViewer(wx.Panel):
             event.Skip()
             return
         drag = self._drag
-        x, y = event.GetX(), event.GetY()
         last_x, last_y = drag['last']
         dx = x - last_x
         dy = y - last_y
         moved = drag['moved'] or abs(x - drag['start'][0]) > 3 or abs(
             y - drag['start'][1],
         ) > 3
-        if drag['kind'] == 'orbit':
+        if drag['kind'] == 'marquee':
+            x0, y0 = drag['start']
+            self._marquee_rect = (x0, y0, x, y)
+        elif drag['kind'] in ('gizmo', 'poly_vertex'):
+            pass
+        elif drag['kind'] == 'orbit':
             self.camera.orbit(-dx * 0.4, dy * 0.4)
         else:
             scale = self._pan_scale()
@@ -1090,14 +1604,102 @@ class Area3DViewer(wx.Panel):
         self.canvas.Refresh()
         event.Skip()
 
+    def _apply_marquee_selection(self, x0, y0, x1, y1, additive=False):
+        width, height = self.canvas.GetClientSize()
+        left, right = min(x0, x1), max(x0, x1)
+        top, bottom = min(y0, y1), max(y0, y1)
+        matched = set()
+        for idx, obj in enumerate(self.area_model.objects):
+            proj = world_to_screen(self.camera, obj.x, obj.y, obj.z, width, height)
+            if proj is None:
+                continue
+            if left <= proj[0] <= right and top <= proj[1] <= bottom:
+                matched.add(idx)
+        if additive:
+            self._selected_objects.update(matched)
+        else:
+            self._selected_objects = matched
+        if self._selected_objects:
+            first = min(self._selected_objects)
+            self._selection = ('object', first)
+            if len(self._selected_objects) == 1:
+                self._show_detail(object_detail(self.scene.objects[first]))
+            else:
+                self._show_detail('{} objects selected'.format(len(self._selected_objects)))
+        else:
+            self._selection = None
+            self._hide_detail()
+        self._update_edit_buttons()
+
+    def _commit_gizmo_drag(self, drag, end_x, end_y):
+        dx = end_x - drag['start'][0]
+        dy = end_y - drag['start'][1]
+        if abs(dx) <= 2 and abs(dy) <= 2:
+            return
+        mode = drag['mode']
+        axis = drag['axis']
+        scale = self._pan_scale()
+        if mode == 'move':
+            if axis == 'x':
+                self.move_selected_objects(dx * scale, 0.0, 0.0)
+            elif axis == 'y':
+                self.move_selected_objects(0.0, -dy * scale, 0.0)
+            elif axis == 'z':
+                self.move_selected_objects(0.0, 0.0, -dy * scale)
+        elif mode == 'rotate':
+            self.rotate_selected_objects(dx * 0.6)
+        elif mode == 'scale':
+            factor = max(0.1, 1.0 + (dx - dy) * 0.005)
+            self.scale_selected_objects(factor)
+
+    def _commit_poly_vertex_drag(self, drag, end_x, end_y):
+        width, height = self.canvas.GetClientSize()
+        pt = screen_to_world_on_plane(
+            self.camera, end_x, end_y, width, height, plane_z=drag['plane_z'],
+        )
+        if pt is None:
+            return
+        obj = drag['obj']
+        pts = list(drag['orig_pts'])
+        pts[drag['vertex_index']] = pt
+        rel_pts = [(p[0] - obj.x, p[1] - obj.y, p[2] - obj.z) for p in pts]
+        cmd = EditObjectGeometryCommand(
+            self.git_gff, obj.list_name, obj.list_index, rel_pts,
+        )
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+
     def on_left_up(self, event):
         drag = self._drag
-        if drag is not None and drag['kind'] == 'orbit' and not drag['moved']:
-            self._pick_at(drag['start'][0], drag['start'][1])
+        x, y = event.GetX(), event.GetY()
+        if drag is not None:
+            if drag['kind'] == 'marquee':
+                self._marquee_rect = None
+                if drag['moved']:
+                    self._apply_marquee_selection(
+                        drag['start'][0], drag['start'][1], x, y,
+                        additive=drag.get('shift', False),
+                    )
+            elif drag['kind'] == 'gizmo':
+                self._active_gizmo_axis = None
+                if drag['moved']:
+                    self._commit_gizmo_drag(drag, x, y)
+            elif drag['kind'] == 'poly_vertex':
+                self._active_poly_vertex = None
+                if drag['moved']:
+                    self._commit_poly_vertex_drag(drag, x, y)
+            elif drag['kind'] in ('orbit', 'pan') and not drag['moved']:
+                self._pick_at(drag['start'][0], drag['start'][1], shift=drag.get('shift', False))
         self._finish_drag()
+        self.canvas.Refresh()
         event.Skip()
 
     def on_pan_end(self, event):
+        drag = self._drag
+        if drag is not None and drag['kind'] == 'rmb_pan' and not drag['moved']:
+            if self._tool_mode == 'paint_tile' and self.palette_panel is not None:
+                self.palette_panel.tile_palette.rotate_cw()
+            elif self._tool_mode == 'set_start':
+                self.set_select_mode()
         self._finish_drag()
         event.Skip()
 
@@ -1107,14 +1709,27 @@ class Area3DViewer(wx.Panel):
         if self.canvas.HasCapture():
             self.canvas.ReleaseMouse()
 
-    def _pick_at(self, x, y):
+    def _pick_at(self, x, y, shift=False):
         if not self._ensure_context():
+            return
+        if self._tool_mode == 'set_start':
+            pt = self._start_preview_point or self._world_point_at_cursor(x, y, default_z=0.0)
+            if pt is not None:
+                self._place_starting_location_at(pt[0], pt[1], pt[2])
+            self.set_select_mode()
             return
         width, height = self.canvas.GetClientSize()
         hit = self.renderer.pick(
             self.scene, self.camera, x, y, width, height,
             models=self._models_enabled,
         )
+        if self._tool_mode in ('tile_raise', 'tile_lower'):
+            if hit is not None and hit[0] == 'tile':
+                tile_idx = hit[1]
+                if 0 <= tile_idx < len(self.area_model.tiles):
+                    delta = 1 if self._tool_mode == 'tile_raise' else -1
+                    self.edit_tile(tile_idx, height=self.area_model.tiles[tile_idx].height + delta)
+            return
         if self._is_palette_open():
             if self._tool_mode == 'paint_tile' and self._active_tile_brush is not None:
                 if hit is not None and hit[0] == 'tile':
@@ -1150,16 +1765,37 @@ class Area3DViewer(wx.Panel):
                     self.place_object_at(cat_key, resref, world_pt[0], world_pt[1], world_pt[2])
                 return
         if hit is None:
-            self._selection = None
-            self._hide_detail()
-            self._update_edit_buttons()
+            if not shift:
+                self._selection = None
+                self._selected_objects.clear()
+                self._hide_detail()
+                self._update_edit_buttons()
             return
         kind, index = hit
+        if kind == 'object' and shift:
+            if index in self._selected_objects:
+                self._selected_objects.remove(index)
+            else:
+                self._selected_objects.add(index)
+            if self._selected_objects:
+                first = min(self._selected_objects)
+                self._selection = ('object', first)
+                if len(self._selected_objects) == 1:
+                    self._show_detail(object_detail(self.scene.objects[first]))
+                else:
+                    self._show_detail('{} objects selected'.format(len(self._selected_objects)))
+            else:
+                self._selection = None
+                self._hide_detail()
+            self._update_edit_buttons()
+            return
         self._selection = (kind, index)
         if kind == 'tile':
+            self._selected_objects.clear()
             tile = self.scene.tiles[index]
             self._show_detail(tile_detail(self.area_model, tile.x, tile.y))
         else:
+            self._selected_objects = {index}
             self._show_detail(object_detail(self.scene.objects[index]))
         self._update_edit_buttons()
 

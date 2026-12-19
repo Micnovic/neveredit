@@ -500,3 +500,25 @@ class ReplaceBytesCommand(Command):
 
     def undo(self):
         self._model.data = self._old_bytes
+
+
+class CompoundCommand(Command):
+    """Group multiple commands into a single atomic Undo/Redo step."""
+
+    def __init__(self, commands, label='Batch edit'):
+        self._commands = list(commands)
+        self.label = label
+        self.structural = any(getattr(c, 'structural', False) for c in self._commands)
+        self.affected_path = self._commands[0].affected_path if self._commands else None
+
+    @property
+    def is_empty(self):
+        return not self._commands
+
+    def execute(self):
+        for cmd in self._commands:
+            cmd.execute()
+
+    def undo(self):
+        for cmd in reversed(self._commands):
+            cmd.undo()

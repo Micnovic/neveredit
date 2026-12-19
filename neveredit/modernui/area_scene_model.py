@@ -547,3 +547,37 @@ def screen_to_world_on_plane(camera, x, y, width, height, plane_z=0.0, fov=DEFAU
         eye[1] + ray_dir[1] * t,
         float(plane_z),
     )
+
+
+def _dot3(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def world_to_screen(camera, wx, wy, wz, width, height, fov=DEFAULT_FOV):
+    """Project world point ``(wx, wy, wz)`` to top-left pixel ``(sx, sy)``.
+
+    Returns ``None`` if the point is behind the camera or viewport is empty.
+    """
+    if width <= 0 or height <= 0:
+        return None
+    eye = camera.eye()
+    forward = _norm3((
+        camera.target_x - eye[0],
+        camera.target_y - eye[1],
+        camera.target_z - eye[2],
+    ))
+    right = _norm3(_cross3(forward, camera.up()))
+    up = _cross3(right, forward)
+
+    rel = (float(wx) - eye[0], float(wy) - eye[1], float(wz) - eye[2])
+    depth = _dot3(rel, forward)
+    if depth <= 1e-6:
+        return None
+
+    tan_half = math.tan(math.radians(float(fov) * 0.5))
+    aspect = float(width) / float(height)
+    ndc_x = _dot3(rel, right) / (depth * tan_half * aspect)
+    ndc_y = _dot3(rel, up) / (depth * tan_half)
+    sx = (ndc_x + 1.0) * 0.5 * float(width)
+    sy = (1.0 - ndc_y) * 0.5 * float(height)
+    return (sx, sy)
