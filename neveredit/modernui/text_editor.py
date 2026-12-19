@@ -488,6 +488,7 @@ class TextEditorPanel(wx.Panel):
         if self.output_panel is None or self.output_list is None:
             return
         self._diagnostics = list(result.diagnostics or [])
+        self._highlight_diagnostic_lines()
         self.output_list.DeleteAllItems()
         for diag in self._diagnostics:
             row = self.output_list.InsertItem(
@@ -504,6 +505,22 @@ class TextEditorPanel(wx.Panel):
         self.output_panel.Show(show_output)
         self._output_sizer_item.Show(show_output)
         self.Layout()
+
+    def _highlight_diagnostic_lines(self):
+        """Mark error/warning lines directly in StyledTextCtrl margin and background."""
+        if stc is None or not isinstance(self.editor, stc.StyledTextCtrl):
+            return
+        err_marker = 1
+        warn_marker = 2
+        self.editor.MarkerDefine(err_marker, stc.STC_MARK_BACKGROUND, wx.Colour(255, 210, 210), wx.Colour(255, 210, 210))
+        self.editor.MarkerDefine(warn_marker, stc.STC_MARK_BACKGROUND, wx.Colour(255, 245, 200), wx.Colour(255, 245, 200))
+        self.editor.MarkerDeleteAll(err_marker)
+        self.editor.MarkerDeleteAll(warn_marker)
+        for diag in self._diagnostics:
+            if diag.line is not None and diag.line > 0:
+                line_idx = max(0, int(diag.line) - 1)
+                marker = warn_marker if diag.severity == 'warning' else err_marker
+                self.editor.MarkerAdd(line_idx, marker)
 
     def _on_diagnostic_jump(self, event):
         idx = event.GetIndex()

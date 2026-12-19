@@ -30,7 +30,7 @@ logger = logging.getLogger('neveredit.modernui')
 ResourceManager = ResourceManagerModule.ResourceManager
 
 IMAGE_EXTENSIONS = {'BMP', 'TGA', 'PNG', 'JPG', 'JPEG', 'DDS'}
-TEXT_EXTENSIONS = {'NSS', 'TXT', 'INI', 'MDL', 'TXI', 'SET', 'PLT'}
+TEXT_EXTENSIONS = {'NSS', 'TXT', 'INI', 'MDL', 'TXI', 'SET', 'PLT', 'DFT', 'LTR', 'NDB'}
 TLK_LIMIT = 1000
 
 
@@ -106,7 +106,43 @@ class ResourceLibrary:
         self.manager = None  # old game/module keys no longer apply
         self.game_dir = None
         self._rebuild_entries()
+        self._load_module_custom_tlk()
         return self.entries
+
+    def _load_module_custom_tlk(self):
+        """Auto-load ``Mod_CustomTlk`` into ``self.strrefs.custom_tlk`` when present."""
+        ifo_entry = self.find_entry('module', 'IFO')
+        if ifo_entry is None:
+            return
+        try:
+            ifo_gff = self.parse_entry(ifo_entry)
+            root = ifo_gff.getRoot() if ifo_gff is not None else None
+            if root is None or 'Mod_CustomTlk' not in root.entries:
+                return
+            tlk_name = str(root.entries['Mod_CustomTlk'][0] or '').strip()
+            if not tlk_name:
+                return
+            if not tlk_name.lower().endswith('.tlk'):
+                tlk_name = tlk_name + '.tlk'
+            search_dirs = []
+            if self.archive_path:
+                mod_dir = os.path.dirname(self.archive_path)
+                search_dirs.extend([
+                    os.path.join(os.path.dirname(mod_dir), 'tlk'),
+                    os.path.join(mod_dir, 'tlk'),
+                    mod_dir,
+                ])
+            if self.game_dir:
+                search_dirs.append(os.path.join(self.game_dir, 'tlk'))
+            for d in search_dirs:
+                cand = os.path.join(d, tlk_name)
+                if os.path.isfile(cand):
+                    tlk = TalkTableFile()
+                    tlk.fromFile(cand)
+                    self.strrefs.custom_tlk = tlk
+                    return
+        except Exception:
+            logger.debug('could not auto-load Mod_CustomTlk', exc_info=True)
 
     def close_archive(self, clear_workspace=True):
         if self.erf is not None:
