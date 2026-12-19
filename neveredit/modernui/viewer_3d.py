@@ -1563,7 +1563,7 @@ class Area3DViewer(wx.Panel):
                         },
                         'orig_model_instances': [
                             (mi_idx, mi)
-                            for mi_idx, mi in enumerate(self.scene.model_instances)
+                            for mi_idx, mi in enumerate(self.scene.models)
                             if mi.object_index in indices
                         ],
                         'live_move': (0.0, 0.0, 0.0),
@@ -1767,14 +1767,19 @@ class Area3DViewer(wx.Panel):
             mx, my, mz = self._compute_gizmo_move_delta(drag, cur_x, cur_y)
             drag['live_move'] = (mx, my, mz)
             for idx, orig_obj in drag['orig_scene_objects'].items():
+                new_fp = (
+                    tuple((px + mx, py + my, pz + mz) for (px, py, pz) in orig_obj.footprint)
+                    if orig_obj.footprint else ()
+                )
                 self.scene.objects[idx] = replace(
                     orig_obj,
                     x=orig_obj.x + mx,
                     y=orig_obj.y + my,
                     z=orig_obj.z + mz,
+                    footprint=new_fp,
                 )
             for mi_idx, orig_mi in drag['orig_model_instances']:
-                self.scene.model_instances[mi_idx] = replace(
+                self.scene.models[mi_idx] = replace(
                     orig_mi,
                     x=orig_mi.x + mx,
                     y=orig_mi.y + my,
@@ -1783,10 +1788,15 @@ class Area3DViewer(wx.Panel):
         elif mode == 'rotate':
             delta_deg = (cur_x - drag['start'][0]) * 0.6
             drag['live_rot'] = delta_deg
+            for idx, orig_obj in drag['orig_scene_objects'].items():
+                self.scene.objects[idx] = replace(
+                    orig_obj,
+                    bearing=(orig_obj.bearing + delta_deg) % 360.0,
+                )
             for mi_idx, orig_mi in drag['orig_model_instances']:
-                self.scene.model_instances[mi_idx] = replace(
+                self.scene.models[mi_idx] = replace(
                     orig_mi,
-                    rotation=(orig_mi.rotation + delta_deg) % 360.0,
+                    bearing=(orig_mi.bearing + delta_deg) % 360.0,
                 )
         elif mode == 'scale':
             dx = cur_x - drag['start'][0]
