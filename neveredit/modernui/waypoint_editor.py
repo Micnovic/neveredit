@@ -9,6 +9,7 @@ from neveredit.edit import (
     SetFieldValueCommand,
     resolve_node,
 )
+from .entity_widgets import VarTablePanel
 
 
 class WaypointEditorPanel(wx.Panel):
@@ -32,17 +33,19 @@ class WaypointEditorPanel(wx.Panel):
         note_text = resolver.format_loc_string(note_val) if resolver and note_val is not None else ''
         comment = str(root.entries.get('Comment', ('',))[0] or '')
 
+        self.notebook = wx.Notebook(self, -1)
+        gen_panel = wx.Panel(self.notebook)
         grid = wx.FlexGridSizer(cols=2, vgap=6, hgap=8)
         grid.AddGrowableCol(1, 1)
 
-        self.tag_ctrl = wx.TextCtrl(self, -1, tag)
-        self.linked_ctrl = wx.TextCtrl(self, -1, linked)
-        self.has_note_cb = wx.CheckBox(self, -1, 'Has Map Note')
+        self.tag_ctrl = wx.TextCtrl(gen_panel, -1, tag)
+        self.linked_ctrl = wx.TextCtrl(gen_panel, -1, linked)
+        self.has_note_cb = wx.CheckBox(gen_panel, -1, 'Has Map Note')
         self.has_note_cb.SetValue(has_note)
-        self.note_enabled_cb = wx.CheckBox(self, -1, 'Map Note Enabled')
+        self.note_enabled_cb = wx.CheckBox(gen_panel, -1, 'Map Note Enabled')
         self.note_enabled_cb.SetValue(note_enabled)
-        self.note_ctrl = wx.TextCtrl(self, -1, note_text)
-        self.comment_ctrl = wx.TextCtrl(self, -1, comment, style=wx.TE_MULTILINE, size=(-1, 70))
+        self.note_ctrl = wx.TextCtrl(gen_panel, -1, note_text)
+        self.comment_ctrl = wx.TextCtrl(gen_panel, -1, comment, style=wx.TE_MULTILINE, size=(-1, 70))
 
         for label, ctrl in (
             ('Tag:', self.tag_ctrl),
@@ -52,16 +55,28 @@ class WaypointEditorPanel(wx.Panel):
             ('Map Note:', self.note_ctrl),
             ('Comment:', self.comment_ctrl),
         ):
-            grid.Add(wx.StaticText(self, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
+            grid.Add(wx.StaticText(gen_panel, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
             grid.Add(ctrl, 1, wx.EXPAND)
 
-        self.apply_btn = wx.Button(self, -1, 'Apply Changes')
+        self.apply_btn = wx.Button(gen_panel, -1, 'Apply Changes')
         self.apply_btn.Enable(self._editable)
         self.apply_btn.Bind(wx.EVT_BUTTON, self._on_apply)
 
+        gen_sizer = wx.BoxSizer(wx.VERTICAL)
+        gen_sizer.Add(grid, 0, wx.EXPAND | wx.ALL, 10)
+        gen_sizer.Add(self.apply_btn, 0, wx.ALIGN_RIGHT | wx.RIGHT | wx.BOTTOM, 10)
+        gen_panel.SetSizer(gen_sizer)
+
+        self.notebook.AddPage(gen_panel, 'General')
+        self.notebook.AddPage(
+            VarTablePanel(
+                self.notebook, gff, entry=entry, workspace=workspace, editable=self._editable,
+            ),
+            'Variables',
+        )
+
         sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(grid, 0, wx.EXPAND | wx.ALL, 10)
-        sizer.Add(self.apply_btn, 0, wx.ALIGN_RIGHT | wx.RIGHT | wx.BOTTOM, 10)
+        sizer.Add(self.notebook, 1, wx.EXPAND)
         self.SetSizer(sizer)
 
     def _on_apply(self, _event=None):

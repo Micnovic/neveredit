@@ -58,6 +58,10 @@ EQUIPMENT_SLOTS = (
     (2048, 'Arrows'),
     (4096, 'Bullets'),
     (8192, 'Bolts'),
+    (16384, 'Creature Left Weapon (CWeaponL)'),
+    (32768, 'Creature Right Weapon (CWeaponR)'),
+    (65536, 'Creature Bite/Special (CWeaponB)'),
+    (131072, 'Creature Hide/Armour (CArmour)'),
 )
 
 

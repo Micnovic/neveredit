@@ -3,7 +3,7 @@
 import wx
 
 from neveredit.file.GFFFile import GFFStruct
-from .entity_widgets import LocStringCtrl, execute_gff_updates
+from .entity_widgets import LocStringCtrl, VarTablePanel, execute_gff_updates
 from .twoda_resolver import TwoDAResolver
 
 
@@ -130,6 +130,12 @@ class MerchantEditorPanel(wx.Panel):
             self._refresh_panel(pid)
 
         self._build_restrictions_tab()
+        self.notebook.AddPage(
+            VarTablePanel(
+                self.notebook, gff, entry=entry, workspace=workspace, editable=self._editable,
+            ),
+            'Variables',
+        )
 
         self.apply_btn = wx.Button(self, -1, 'Apply Store Pricing')
         self.apply_btn.Enable(self._editable)

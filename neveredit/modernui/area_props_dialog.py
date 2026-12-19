@@ -5,6 +5,7 @@ import wx
 
 from neveredit.edit import Command, normalize_loc_string
 from neveredit.file.GFFFile import GFFStruct
+from .instance_props_dialog import _VarTableTab, build_var_table
 
 
 class ApplyAreaPropertiesCommand(Command):
@@ -95,6 +96,8 @@ class AreaPropertiesDialog(wx.Dialog):
         self._build_weather_tab()
         if git_gff is not None:
             self._build_audio_tab()
+        self.var_tab = _VarTableTab(self.notebook, self._are_root)
+        self.notebook.AddPage(self.var_tab, 'Variables')
 
         btns = self.CreateButtonSizer(wx.OK | wx.CANCEL)
         self.Bind(wx.EVT_BUTTON, self._on_ok, id=wx.ID_OK)
@@ -286,6 +289,7 @@ class AreaPropertiesDialog(wx.Dialog):
             are_updates.append((field, 'DWORD', int(ctrl.GetValue().strip(), 0) & 0xFFFFFF))
         for field, ctrl in self.weather_ctrls.items():
             are_updates.append((field, 'INT', int(ctrl.GetValue())))
+        are_updates.append(('VarTable', 'List', build_var_table(self.var_tab.get_rows())))
 
         are_cmd = ApplyAreaPropertiesCommand(self.are_gff, are_updates)
         if self.workspace is not None and self.are_key is not None:

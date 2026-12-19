@@ -57,3 +57,24 @@ def test_conversation_action_and_condition_params_roundtrip():
     node = model.roots[0]
     assert node.action_params == (('amount', '100'), ('item', 'nw_it_gold001'))
     assert node.condition_params == (('var', 'met_guard'), ('val', '1'))
+
+
+def test_creature_natural_slots_trap_hooks_and_var_table_roundtrip():
+    from neveredit.file.GFFFile import GFFStruct
+    from neveredit.modernui.blueprint_editor import _HOOKS_BY_EXT
+    from neveredit.modernui.creature_editor import EQUIPMENT_SLOTS
+    from neveredit.modernui.instance_props_dialog import build_var_table, read_var_table
+
+    slot_bits = {bit for bit, _ in EQUIPMENT_SLOTS}
+    for natural_bit in (16384, 32768, 65536, 131072):
+        assert natural_bit in slot_bits
+
+    for ext in ('UTP', 'UTD', 'UTT'):
+        fields = {f for f, _ in _HOOKS_BY_EXT[ext]}
+        assert 'OnDisarm' in fields
+        assert 'OnTrapTriggered' in fields
+
+    st = GFFStruct(0)
+    rows = [('quest_stage', 1, '3'), ('timer', 2, '1.5'), ('speaker', 3, 'Elminster')]
+    st.add('VarTable', build_var_table(rows), 'List')
+    assert read_var_table(st) == [('quest_stage', 1, '3'), ('timer', 2, '1.5'), ('speaker', 3, 'Elminster')]
