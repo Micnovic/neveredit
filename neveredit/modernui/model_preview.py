@@ -19,6 +19,17 @@ from .tile_textures import TileTextureCache
 logger = logging.getLogger('neveredit.modernui')
 
 
+def list_model_animation_names(mdl):
+    """Return sorted animation names from a parsed ``cleanmodels`` ``Model``."""
+    anims = getattr(mdl, 'animations', None) or ()
+    names = []
+    for a in anims:
+        nm = str(getattr(a, 'name', '') or '').strip()
+        if nm:
+            names.append(nm)
+    return sorted(set(names))
+
+
 class ModelPreview3D(wx.Panel):
     """Compact interactive OpenGL viewport for previewing a single MDL resource."""
 
@@ -29,6 +40,10 @@ class ModelPreview3D(wx.Panel):
         self._framed_resref = None
         self._gl_ready = False
         self._drag = None
+        self._anim_name = None
+        self._anim_time = 0.0
+        self._anim_timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self._on_anim_tick, self._anim_timer)
         self.camera = SceneCamera(
             target_x=0.0, target_y=0.0, target_z=0.9,
             distance=3.2, yaw=-35.0, pitch=20.0,
@@ -60,7 +75,18 @@ class ModelPreview3D(wx.Panel):
         sizer = wx.BoxSizer(wx.VERTICAL)
         if self.canvas is not None:
             sizer.Add(self.canvas, 1, wx.EXPAND)
+            ctrl_row = wx.BoxSizer(wx.HORIZONTAL)
+            self.anim_choice = wx.Choice(self, -1, choices=['(Bind Pose)'])
+            self.anim_choice.SetSelection(0)
+            self.anim_choice.Bind(wx.EVT_CHOICE, self._on_anim_selected)
+            self.play_btn = wx.ToggleButton(self, -1, 'Play', style=wx.BU_EXACTFIT)
+            self.play_btn.Bind(wx.EVT_TOGGLEBUTTON, self._on_toggle_play)
+            ctrl_row.Add(self.anim_choice, 1, wx.EXPAND | wx.RIGHT, 4)
+            ctrl_row.Add(self.play_btn, 0)
+            sizer.Add(ctrl_row, 0, wx.EXPAND | wx.ALL, 2)
         else:
+            self.anim_choice = None
+            self.play_btn = None
             sizer.Add(wx.StaticText(self, -1, '3D preview unavailable'), 1, wx.ALL | wx.ALIGN_CENTER, 8)
         self.SetSizer(sizer)
         self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
@@ -71,6 +97,45 @@ class ModelPreview3D(wx.Panel):
         """Switch the displayed MDL resref and re-frame the camera."""
         self._resref = str(resref).strip().casefold() if resref else None
         self._framed_resref = None
+        self._anim_name = None
+        self._anim_time = 0.0
+        if self._anim_timer.IsRunning():
+            self._anim_timer.Stop()
+        if self.play_btn is not None:
+            self.play_btn.SetValue(False)
+        if self.anim_choice is not None:
+            choices = ['(Bind Pose)']
+            if self._resref:
+                try:
+                    mdl = self.models.load_raw_model(self._resref) if hasattr(self.models, 'load_raw_model') else None
+                    if mdl is not None:
+                        choices.extend(list_model_animation_names(mdl))
+                except Exception:
+                    pass
+            self.anim_choice.SetItems(choices)
+            self.anim_choice.SetSelection(0)
+        if self.canvas is not None:
+            self.canvas.Refresh()
+
+    def _on_anim_selected(self, _event=None):
+        if self.anim_choice is None:
+            return
+        sel = self.anim_choice.GetSelection()
+        self._anim_name = None if sel <= 0 else self.anim_choice.GetString(sel)
+        self._anim_time = 0.0
+        if self.canvas is not None:
+            self.canvas.Refresh()
+
+    def _on_toggle_play(self, _event=None):
+        if self.play_btn is not None and self.play_btn.GetValue():
+            if not self._anim_timer.IsRunning():
+                self._anim_timer.Start(33)
+        else:
+            if self._anim_timer.IsRunning():
+                self._anim_timer.Stop()
+
+    def _on_anim_tick(self, _event=None):
+        self._anim_time += 0.033
         if self.canvas is not None:
             self.canvas.Refresh()
 
@@ -169,6 +234,8 @@ class ModelPreview3D(wx.Panel):
         event.Skip()
 
     def _on_destroy(self, event):
+        if hasattr(self, '_anim_timer') and self._anim_timer.IsRunning():
+            self._anim_timer.Stop()
         if self._gl_ready and self.canvas is not None and self.context is not None:
             try:
                 self.context.SetCurrent(self.canvas)

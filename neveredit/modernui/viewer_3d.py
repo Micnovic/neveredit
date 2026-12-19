@@ -63,6 +63,15 @@ from .tileset_model import build_tileset_catalog
 
 logger = logging.getLogger('neveredit.modernui')
 
+
+def select_nearest_tile_lights(tile_lights, cx, cy, limit=7):
+    """Return up to *limit* tile lights closest to ``(cx, cy)``."""
+    lights = list(tile_lights or ())
+    if len(lights) <= limit:
+        return lights
+    lights.sort(key=lambda item: (item[0] - cx) ** 2 + (item[1] - cy) ** 2)
+    return lights[:limit]
+
 MIN_DETAIL_HEIGHT = 80
 MAX_DETAIL_HEIGHT = 180
 
@@ -93,6 +102,7 @@ class Area3DViewer(wx.Panel):
         self._snap_enabled = False
         self._atmosphere_enabled = False
         self._lighting_mode = None  # None | 'day' | 'night'
+        self._live_are_override = None
         self._grid_enabled = False
         self._hidden_categories = set()
         self._tilefade_enabled = False
@@ -755,6 +765,12 @@ class Area3DViewer(wx.Panel):
         if code == wx.WXK_DELETE:
             self._on_delete_selected_object(None)
             return
+        if code == wx.WXK_PAGEUP and self.can_edit_git:
+            self.nudge_selected_z(0.05 if event.ShiftDown() else 0.25)
+            return
+        if code == wx.WXK_PAGEDOWN and self.can_edit_git:
+            self.nudge_selected_z(-0.05 if event.ShiftDown() else -0.25)
+            return
         if code == wx.WXK_F7:
             top = wx.GetTopLevelParent(self)
             if top is not None and hasattr(top, 'on_compile_all_scripts'):
@@ -1103,16 +1119,23 @@ class Area3DViewer(wx.Panel):
         if self.are_gff is None or self.are_gff.getRoot() is None:
             return None
         root = self.are_gff.getRoot()
+        ov = self._live_are_override or {}
+
+        def _are_val(field, default):
+            if field in ov:
+                return ov[field]
+            return root.entries.get(field, (default,))[0]
+
         if self._lighting_mode == 'night':
             is_night = True
         elif self._lighting_mode == 'day':
             is_night = False
         else:
-            is_night = bool(int(root.entries.get('IsNight', (0,))[0] or 0))
-        fog_amt = int(root.entries.get('MoonFogAmount' if is_night else 'SunFogAmount', (0,))[0] or 0)
-        fog_raw = int(root.entries.get('MoonFogColor' if is_night else 'SunFogColor', (0x404050,))[0] or 0)
-        amb_raw = int(root.entries.get('MoonAmbientColor' if is_night else 'SunAmbientColor', (0x303038 if is_night else 0x686860,))[0] or 0)
-        dif_raw = int(root.entries.get('MoonDiffuseColor' if is_night else 'SunDiffuseColor', (0x556699 if is_night else 0xF0E8D4,))[0] or 0)
+            is_night = bool(int(_are_val('IsNight', 0) or 0))
+        fog_amt = int(_are_val('MoonFogAmount' if is_night else 'SunFogAmount', 0) or 0)
+        fog_raw = int(_are_val('MoonFogColor' if is_night else 'SunFogColor', 0x404050) or 0)
+        amb_raw = int(_are_val('MoonAmbientColor' if is_night else 'SunAmbientColor', 0x303038 if is_night else 0x686860) or 0)
+        dif_raw = int(_are_val('MoonDiffuseColor' if is_night else 'SunDiffuseColor', 0x556699 if is_night else 0xF0E8D4) or 0)
 
         def _rgb(v):
             return ((v & 0xFF) / 255.0, ((v >> 8) & 0xFF) / 255.0, ((v >> 16) & 0xFF) / 255.0)
@@ -1135,13 +1158,13 @@ class Area3DViewer(wx.Panel):
                     lz = h * 5.0 + 3.5
                     # Warm torch/lantern tint for active lights
                     tile_lights.append((lx, ly, lz, 1.0, 0.82, 0.55))
-            if len(tile_lights) > 7:
-                tx, ty = self.camera.target_x, self.camera.target_y
-                tile_lights.sort(key=lambda item: (item[0] - tx) ** 2 + (item[1] - ty) ** 2)
+            tile_lights = select_nearest_tile_lights(
+                tile_lights, self.camera.target_x, self.camera.target_y, limit=7,
+            )
 
-        fog_clip_dist = float(root.entries.get('FogClipDist', (0.0,))[0] or 0.0)
-        chance_rain = int(root.entries.get('ChanceRain', (0,))[0] or 0)
-        chance_snow = int(root.entries.get('ChanceSnow', (0,))[0] or 0)
+        fog_clip_dist = float(_are_val('FogClipDist', 0.0) or 0.0)
+        chance_rain = int(_are_val('ChanceRain', 0) or 0)
+        chance_snow = int(_are_val('ChanceSnow', 0) or 0)
         grass_density = float(root.entries.get('Grass_Density', (0.0,))[0] or 0.0)
         grass_quad_size = float(root.entries.get('Grass_QuadSize', (0.5,))[0] or 0.5)
         grass_dif_raw = int(root.entries.get('Grass_Diffuse', (0x388448,))[0] or 0x388448)
@@ -1507,15 +1530,52 @@ class Area3DViewer(wx.Panel):
             return
         self._place_starting_location_at(x, y, z)
 
+    def nudge_selected_z(self, delta_z):
+        """Adjust Z elevation of all selected objects by *delta_z* metres."""
+        if not self.can_edit_git:
+            return 0
+        indices = sorted(self._selected_objects) if self._selected_objects else (
+            [self._selection[1]] if self._selection and self._selection[0] == 'object' else []
+        )
+        if not indices:
+            return 0
+        cmds = []
+        for idx in indices:
+            if 0 <= idx < len(self.area_model.objects):
+                obj = self.area_model.objects[idx]
+                cmds.append(MoveAreaObjectCommand(
+                    self.git_gff, obj.list_name, obj.list_index,
+                    obj.x, obj.y, obj.z + float(delta_z),
+                ))
+        if not cmds:
+            return 0
+        cmd = cmds[0] if len(cmds) == 1 else CompoundCommand(cmds, label='Adjust Z ({:+.2f})'.format(delta_z))
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+        self.refresh_from_models(preserve_camera=True)
+        return len(cmds)
+
+    def _on_live_area_preview(self, preview_dict):
+        self._live_are_override = dict(preview_dict) if preview_dict else None
+        if self._live_are_override is not None and self._lighting_mode is None:
+            self._atmosphere_enabled = True
+        if hasattr(self, 'canvas') and self.canvas is not None:
+            self.canvas.Refresh()
+
     def _on_edit_area_props(self, _event=None):
         if not self.can_edit_are:
             return
         dlg = AreaPropertiesDialog(
             self, self.are_gff, self.git_gff,
             workspace=self.workspace, are_key=self.are_key, git_key=self.git_key,
+            on_live_preview=self._on_live_area_preview,
         )
-        dlg.ShowModal()
-        dlg.Destroy()
+        try:
+            dlg.ShowModal()
+        finally:
+            self._live_are_override = None
+            dlg.Destroy()
+            if hasattr(self, 'canvas') and self.canvas is not None:
+                self.canvas.Refresh()
 
     def on_wheel(self, event):
         rotation = event.GetWheelRotation()

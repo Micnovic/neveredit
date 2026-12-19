@@ -74,7 +74,8 @@ class ApplyGitAudioPropertiesCommand(Command):
 class AreaPropertiesDialog(wx.Dialog):
     """Aurora-style Area Properties dialog (General, Lighting/Fog, Weather, Audio)."""
 
-    def __init__(self, parent, are_gff, git_gff=None, workspace=None, are_key=None, git_key=None):
+    def __init__(self, parent, are_gff, git_gff=None, workspace=None, are_key=None, git_key=None,
+                 on_live_preview=None):
         super().__init__(
             parent, -1, 'Area Properties',
             size=(520, 440),
@@ -85,6 +86,7 @@ class AreaPropertiesDialog(wx.Dialog):
         self.workspace = workspace
         self.are_key = are_key
         self.git_key = git_key
+        self._on_live_preview = on_live_preview
         self._are_root = are_gff.getRoot()
         self._git_props = None
         if git_gff is not None and 'AreaProperties' in git_gff.getRoot().entries:
@@ -98,6 +100,16 @@ class AreaPropertiesDialog(wx.Dialog):
             self._build_audio_tab()
         self.var_tab = _VarTableTab(self.notebook, self._are_root)
         self.notebook.AddPage(self.var_tab, 'Variables')
+
+        if self._on_live_preview is not None:
+            for cb in (self.day_night_cb, self.is_night_cb):
+                cb.Bind(wx.EVT_CHECKBOX, lambda _e: self._emit_live_preview())
+            for sp in (self.skybox_ctrl, self.sun_fog_ctrl, self.moon_fog_ctrl):
+                sp.Bind(wx.EVT_SPINCTRL, lambda _e: self._emit_live_preview())
+            for tc in self.light_ctrls.values():
+                tc.Bind(wx.EVT_TEXT, lambda _e: self._emit_live_preview())
+            for sp in self.weather_ctrls.values():
+                sp.Bind(wx.EVT_SPINCTRL, lambda _e: self._emit_live_preview())
 
         btns = self.CreateButtonSizer(wx.OK | wx.CANCEL)
         self.Bind(wx.EVT_BUTTON, self._on_ok, id=wx.ID_OK)
@@ -307,6 +319,24 @@ class AreaPropertiesDialog(wx.Dialog):
                 self.workspace.execute_command(self.git_key, git_cmd, source=self)
             else:
                 git_cmd.execute()
+
+    def _emit_live_preview(self):
+        if self._on_live_preview is None:
+            return
+        data = {
+            'IsNight': 1 if self.is_night_cb.GetValue() else 0,
+            'SkyBox': int(self.skybox_ctrl.GetValue()),
+            'SunFogAmount': int(self.sun_fog_ctrl.GetValue()),
+            'MoonFogAmount': int(self.moon_fog_ctrl.GetValue()),
+        }
+        for field, ctrl in self.light_ctrls.items():
+            try:
+                data[field] = int(ctrl.GetValue().strip(), 0) & 0xFFFFFF
+            except Exception:
+                pass
+        for field, ctrl in self.weather_ctrls.items():
+            data[field] = int(ctrl.GetValue())
+        self._on_live_preview(data)
 
     def _on_ok(self, _event):
         try:

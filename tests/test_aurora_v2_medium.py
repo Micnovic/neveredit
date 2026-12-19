@@ -85,3 +85,27 @@ def test_duplicate_area_in_library(tmp_path):
     ]
     assert 'tavern01' in area_names
     assert 'tavern02' in area_names
+
+
+def test_select_nearest_tile_lights_and_model_animation_names():
+    from types import SimpleNamespace
+    from neveredit.modernui.model_preview import list_model_animation_names
+    from neveredit.modernui.viewer_3d import select_nearest_tile_lights
+
+    lights = [
+        (float(i * 10), 0.0, 3.0, 1.0, 0.8, 0.5)
+        for i in range(12)
+    ]
+    nearest = select_nearest_tile_lights(lights, cx=95.0, cy=0.0, limit=7)
+    assert len(nearest) == 7
+    # Closest to x=95 is x=90 or x=100
+    assert nearest[0][0] in (90.0, 100.0)
+    assert all(l[0] >= 50.0 for l in nearest)
+
+    fake_mdl = SimpleNamespace(animations=[
+        SimpleNamespace(name='walk'),
+        SimpleNamespace(name='pause1'),
+        SimpleNamespace(name='attack1'),
+        SimpleNamespace(name='walk'),
+    ])
+    assert list_model_animation_names(fake_mdl) == ['attack1', 'pause1', 'walk']
