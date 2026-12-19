@@ -19,3 +19,41 @@ def test_build_module_report_records_script_error_line(tmp_path):
     assert len(script_issues) == 1
     assert script_issues[0].line == 2
     assert 'UnknownFunc' in script_issues[0].message
+
+
+def test_conversation_action_and_condition_params_roundtrip():
+    from neveredit.file.GFFFile import GFFFile, GFFStruct
+    from neveredit.modernui.conversation_model import (
+        build_conversation_model,
+        build_script_params_list,
+        read_script_params,
+    )
+
+    gff = GFFFile()
+    root = GFFStruct(0xFFFFFFFF)
+    gff.rootStructure = root
+
+    entry0 = GFFStruct(0)
+    entry0.add('Speaker', 'guard', 'CExoString')
+    entry0.add('Text', (-1, [(0, 'Halt!')]), 'CExoLocString')
+    entry0.add('Script', 'act_give_gold', 'ResRef')
+    entry0.add('ActionParams', build_script_params_list([('amount', '100'), ('item', 'nw_it_gold001')]), 'List')
+    entry0.add('RepliesList', [], 'List')
+
+    start0 = GFFStruct(0)
+    start0.add('Index', 0, 'DWORD')
+    start0.add('Active', 'cond_check_var', 'ResRef')
+    start0.add('ConditionParams', build_script_params_list([('var', 'met_guard'), ('val', '1')]), 'List')
+
+    root.add('EntryList', [entry0], 'List')
+    root.add('ReplyList', [], 'List')
+    root.add('StartingList', [start0], 'List')
+
+    assert read_script_params(entry0, 'ActionParams') == (('amount', '100'), ('item', 'nw_it_gold001'))
+    assert read_script_params(start0, 'ConditionParams') == (('var', 'met_guard'), ('val', '1'))
+
+    model = build_conversation_model(gff, name='guard_dlg')
+    assert len(model.roots) == 1
+    node = model.roots[0]
+    assert node.action_params == (('amount', '100'), ('item', 'nw_it_gold001'))
+    assert node.condition_params == (('var', 'met_guard'), ('val', '1'))

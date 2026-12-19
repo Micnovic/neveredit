@@ -17,7 +17,7 @@ from neveredit.edit import (
 )
 from neveredit.file.GFFFile import GFFStruct
 
-from .conversation_model import build_conversation_model
+from .conversation_model import build_conversation_model, build_script_params_list
 from .dialog_simulator import DialogSimulator
 from .media_viewers import play_resource_audio
 from .script_wizard import ScriptWizardDialog
@@ -433,7 +433,10 @@ class ConversationEditorPanel(wx.Panel):
         self.act_wizard_btn.Bind(wx.EVT_BUTTON, lambda _e: self._run_script_wizard(self.script_ctrl))
         act_row.Add(self.script_ctrl, 1, wx.EXPAND | wx.RIGHT, 4)
         act_row.Add(act_btn, 0, wx.RIGHT, 4)
-        act_row.Add(self.act_wizard_btn, 0)
+        act_row.Add(self.act_wizard_btn, 0, wx.RIGHT, 4)
+        self.act_params_btn = wx.Button(panel, -1, 'Params (0)...', style=wx.BU_EXACTFIT)
+        self.act_params_btn.Bind(wx.EVT_BUTTON, lambda _e: self._edit_script_params('action'))
+        act_row.Add(self.act_params_btn, 0)
         grid.Add(act_row, 1, wx.EXPAND)
 
         grid.Add(wx.StaticText(panel, -1, 'Condition Script:'), 0, wx.ALIGN_CENTER_VERTICAL)
@@ -445,7 +448,10 @@ class ConversationEditorPanel(wx.Panel):
         self.cond_wizard_btn.Bind(wx.EVT_BUTTON, lambda _e: self._run_script_wizard(self.active_ctrl))
         cond_row.Add(self.active_ctrl, 1, wx.EXPAND | wx.RIGHT, 4)
         cond_row.Add(cond_btn, 0, wx.RIGHT, 4)
-        cond_row.Add(self.cond_wizard_btn, 0)
+        cond_row.Add(self.cond_wizard_btn, 0, wx.RIGHT, 4)
+        self.cond_params_btn = wx.Button(panel, -1, 'Params (0)...', style=wx.BU_EXACTFIT)
+        self.cond_params_btn.Bind(wx.EVT_BUTTON, lambda _e: self._edit_script_params('condition'))
+        cond_row.Add(self.cond_params_btn, 0)
         grid.Add(cond_row, 1, wx.EXPAND)
 
         grid.Add(wx.StaticText(panel, -1, 'Sound / Anim:'), 0, wx.ALIGN_CENTER_VERTICAL)
@@ -568,8 +574,12 @@ class ConversationEditorPanel(wx.Panel):
         self.speaker_ctrl.SetValue(node.speaker if is_npc else '')
         self.script_ctrl.Enable(is_real)
         self.script_ctrl.SetValue(node.script if is_real else '')
+        self.act_params_btn.Enable(is_real)
+        self.act_params_btn.SetLabel('Params ({})...'.format(len(node.action_params)))
         self.active_ctrl.Enable(node.link_path is not None)
         self.active_ctrl.SetValue(node.active_script or '')
+        self.cond_params_btn.Enable(node.link_path is not None)
+        self.cond_params_btn.SetLabel('Params ({})...'.format(len(node.condition_params)))
         self.sound_ctrl.Enable(is_real)
         self.sound_ctrl.SetValue(node.sound if is_real else '')
         self.anim_ctrl.Enable(is_real)
@@ -639,9 +649,100 @@ class ConversationEditorPanel(wx.Panel):
             cmd = AddFieldCommand(self.gff, struct_path, field_name, type_name, new_value)
         self.workspace.execute_command(self.entry.key, cmd, source=self)
 
+    def _edit_script_params(self, kind):
+        node = self._current_node
+        if not self.editable or node is None:
+            return
+        if kind == 'action':
+            if node.struct_path is None or node.role not in ('NPC', 'PC'):
+                return
+            title = 'Action Script Parameters (ActionParams)'
+            initial = list(node.action_params)
+        else:
+            if node.link_path is None:
+                return
+            title = 'Condition Script Parameters (ConditionParams)'
+            initial = list(node.condition_params)
+
+        dlg = wx.Dialog(self, -1, title, size=(420, 320), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
+        rows = list(initial)
+        lst = wx.ListCtrl(dlg, -1, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
+        lst.InsertColumn(0, 'Key', width=150)
+        lst.InsertColumn(1, 'Value', width=220)
+
+        def _refresh():
+            lst.DeleteAllItems()
+            for k, v in rows:
+                idx = lst.InsertItem(lst.GetItemCount(), str(k))
+                lst.SetItem(idx, 1, str(v))
+
+        def _prompt_pair(k='', v=''):
+            pdlg = wx.Dialog(dlg, -1, 'Script Parameter', size=(320, 150))
+            kctrl = wx.TextCtrl(pdlg, -1, k)
+            vctrl = wx.TextCtrl(pdlg, -1, v)
+            g = wx.FlexGridSizer(cols=2, vgap=6, hgap=8)
+            g.AddGrowableCol(1, 1)
+            g.Add(wx.StaticText(pdlg, -1, 'Key:'), 0, wx.ALIGN_CENTER_VERTICAL)
+            g.Add(kctrl, 1, wx.EXPAND)
+            g.Add(wx.StaticText(pdlg, -1, 'Value:'), 0, wx.ALIGN_CENTER_VERTICAL)
+            g.Add(vctrl, 1, wx.EXPAND)
+            s = wx.BoxSizer(wx.VERTICAL)
+            s.Add(g, 1, wx.EXPAND | wx.ALL, 10)
+            s.Add(pdlg.CreateButtonSizer(wx.OK | wx.CANCEL), 0, wx.ALIGN_RIGHT | wx.ALL, 8)
+            pdlg.SetSizer(s)
+            res = None
+            if pdlg.ShowModal() == wx.ID_OK:
+                nk = kctrl.GetValue().strip()
+                if nk:
+                    res = (nk, vctrl.GetValue())
+            pdlg.Destroy()
+            return res
+
+        def _on_add(_e):
+            pair = _prompt_pair()
+            if pair is not None:
+                rows.append(pair)
+                _refresh()
+
+        def _on_edit(_e):
+            sel = lst.GetFirstSelected()
+            if 0 <= sel < len(rows):
+                pair = _prompt_pair(rows[sel][0], rows[sel][1])
+                if pair is not None:
+                    rows[sel] = pair
+                    _refresh()
+
+        def _on_del(_e):
+            sel = lst.GetFirstSelected()
+            if 0 <= sel < len(rows):
+                rows.pop(sel)
+                _refresh()
+
+        _refresh()
+        btn_row = wx.BoxSizer(wx.HORIZONTAL)
+        for lbl, fn in (('Add', _on_add), ('Edit', _on_edit), ('Remove', _on_del)):
+            b = wx.Button(dlg, -1, lbl, style=wx.BU_EXACTFIT)
+            b.Bind(wx.EVT_BUTTON, fn)
+            btn_row.Add(b, 0, wx.RIGHT, 6)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(lst, 1, wx.EXPAND | wx.ALL, 8)
+        sizer.Add(btn_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+        sizer.Add(dlg.CreateButtonSizer(wx.OK | wx.CANCEL), 0, wx.ALIGN_RIGHT | wx.ALL, 8)
+        dlg.SetSizer(sizer)
+        try:
+            if dlg.ShowModal() == wx.ID_OK:
+                if kind == 'action':
+                    self.apply_node_edits(node, action_params=rows)
+                else:
+                    self.apply_node_edits(node, condition_params=rows)
+                self.reload_tree()
+        finally:
+            dlg.Destroy()
+
     def apply_node_edits(self, node, text=None, speaker=None, script=None,
                          active_script=None, comment=None, sound=None,
-                         animation=None, quest=None, quest_entry=None):
+                         animation=None, quest=None, quest_entry=None,
+                         action_params=None, condition_params=None):
         """Apply edited fields to *node* via EditWorkspace commands."""
         if not self.editable or node is None:
             return False
@@ -671,9 +772,19 @@ class ConversationEditorPanel(wx.Panel):
                 self._set_or_add_field(node.struct_path, 'QuestEntry', 'DWORD', int(quest_entry))
             if comment is not None:
                 self._set_or_add_field(node.struct_path, 'Comment', 'CExoString', str(comment))
+            if action_params is not None:
+                self._set_or_add_field(
+                    node.struct_path, 'ActionParams', 'List',
+                    build_script_params_list(action_params),
+                )
         if node.link_path is not None:
             if active_script is not None:
                 self._set_or_add_field(node.link_path, 'Active', 'ResRef', str(active_script))
+            if condition_params is not None:
+                self._set_or_add_field(
+                    node.link_path, 'ConditionParams', 'List',
+                    build_script_params_list(condition_params),
+                )
             if not is_real and comment is not None:
                 self._set_or_add_field(node.link_path, 'LinkComment', 'CExoString', str(comment))
         return True

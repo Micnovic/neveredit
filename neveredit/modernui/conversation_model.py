@@ -7,7 +7,7 @@ inert. Cycles are represented as link nodes instead of recursing forever.
 """
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from neveredit.edit.gff_path import FieldStep, GFFPath, ListItemStep
 from neveredit.file.CExoLocString import CExoLocString
@@ -40,6 +40,8 @@ class ConversationNode:
     link_list_path: Optional[GFFPath] = None
     link_item_index: int = -1
     link_sibling_count: int = 0
+    action_params: Tuple[Tuple[str, str], ...] = ()
+    condition_params: Tuple[Tuple[str, str], ...] = ()
 
     @property
     def label(self):
@@ -88,6 +90,32 @@ def _as_int(value, default=-1):
         return default
 
 
+def read_script_params(struct, field_name) -> Tuple[Tuple[str, str], ...]:
+    """Read NWN 1.69/EE ``ActionParams`` or ``ConditionParams`` list from *struct*."""
+    items = _entries(struct, field_name)
+    out = []
+    for item in items:
+        if isinstance(item, GFFStruct):
+            key = _plain_text(_field(item, 'Key'))
+            val = _plain_text(_field(item, 'Value'))
+            out.append((key, val))
+    return tuple(out)
+
+
+def build_script_params_list(pairs) -> List[GFFStruct]:
+    """Build a GFF ``List`` of ``GFFStruct(0)`` items with ``Key`` and ``Value`` fields."""
+    out = []
+    for key, val in (pairs or ()):
+        k = str(key or '').strip()
+        if not k:
+            continue
+        st = GFFStruct(0)
+        st.add('Key', k, 'CExoString')
+        st.add('Value', str(val or ''), 'CExoString')
+        out.append(st)
+    return out
+
+
 def _indexed(structs):
     """Index DLG nodes by their position in ``EntryList``/``ReplyList``.
 
@@ -132,7 +160,7 @@ def _node_text(index, role, npc_entries, pc_entries, resolver=None):
 
 
 def _build_node(index, role, npc_entries, pc_entries, resolver, path, depth=0,
-                link_path=None, active_script=''):
+                link_path=None, active_script='', condition_params=()):
     if index < 0 or depth > MAX_DEPTH:
         return None
 
@@ -143,6 +171,7 @@ def _build_node(index, role, npc_entries, pc_entries, resolver, path, depth=0,
             text='Cycle → {}'.format(index),
             link_path=link_path,
             active_script=active_script,
+            condition_params=tuple(condition_params or ()),
         )
 
     entries = npc_entries if role == 'NPC' else pc_entries
@@ -156,6 +185,7 @@ def _build_node(index, role, npc_entries, pc_entries, resolver, path, depth=0,
             struct_path=struct_path,
             link_path=link_path,
             active_script=active_script,
+            condition_params=tuple(condition_params or ()),
         )
 
     node = ConversationNode(
@@ -180,6 +210,8 @@ def _build_node(index, role, npc_entries, pc_entries, resolver, path, depth=0,
             if link_path is not None and hasattr(link_path.steps[-1], 'index')
             else -1
         ),
+        action_params=read_script_params(struct, 'ActionParams'),
+        condition_params=tuple(condition_params or ()),
     )
 
     next_path = path | {key}
@@ -192,6 +224,7 @@ def _build_node(index, role, npc_entries, pc_entries, resolver, path, depth=0,
         target = _as_int(_field(child, 'Index'), -1)
         child_link_path = struct_path.child_field(child_field).child_index(child_idx)
         child_active = _plain_text(_field(child, 'Active'))
+        child_cond_params = read_script_params(child, 'ConditionParams')
         # In the DLG format IsChild == 0 means an embedded real node; 1 marks
         # a terminal link whose Index points at a node in the opposite list.
         real_node = _as_int(_field(child, 'IsChild'), 0) == 0
@@ -201,6 +234,7 @@ def _build_node(index, role, npc_entries, pc_entries, resolver, path, depth=0,
                 resolver, next_path, depth + 1,
                 link_path=child_link_path,
                 active_script=child_active,
+                condition_params=child_cond_params,
             )
             if child_node is not None:
                 child_node.link_sibling_count = sibling_count
@@ -220,6 +254,7 @@ def _build_node(index, role, npc_entries, pc_entries, resolver, path, depth=0,
                 link_list_path=child_link_path.parent,
                 link_item_index=child_idx,
                 link_sibling_count=sibling_count,
+                condition_params=child_cond_params,
             )
         if child_node is not None:
             node.children.append(child_node)
@@ -247,6 +282,7 @@ def build_conversation_model(gff, resolver: Optional[StrRefResolver] = None,
             npc_entries, pc_entries, resolver, set(),
             link_path=start_link_path,
             active_script=_plain_text(_field(starting, 'Active')),
+            condition_params=read_script_params(starting, 'ConditionParams'),
         )
         if node is not None:
             node.link_sibling_count = start_count
