@@ -1139,9 +1139,12 @@ class Area3DViewer(wx.Panel):
                 tx, ty = self.camera.target_x, self.camera.target_y
                 tile_lights.sort(key=lambda item: (item[0] - tx) ** 2 + (item[1] - ty) ** 2)
 
+        sky_top = (0.04, 0.06, 0.14) if is_night else (0.28, 0.48, 0.78)
+        sky_bot = (0.10, 0.12, 0.20) if is_night else (0.68, 0.76, 0.86)
         return {
             'lighting_mode': self._lighting_mode or ('night' if is_night else 'day'),
             'clear_rgb': _rgb(fog_raw if fog_amt > 0 else amb_raw),
+            'skybox_colors': (sky_top, sky_bot),
             'fog_color': _rgb(fog_raw),
             'fog_amount': fog_amt,
             'ambient_color': _rgb(amb_raw),
@@ -1952,8 +1955,10 @@ class Area3DViewer(wx.Panel):
                 if 0 <= hit_idx < len(self.scene.objects):
                     candidates.insert(0, (0.0, hit_idx, self.scene.objects[hit_idx]))
         if len(candidates) > 1:
-            self._show_overlap_pick_menu(x, y, candidates, shift=shift)
-            return
+            if self.canvas.IsShownOnScreen():
+                self._show_overlap_pick_menu(x, y, candidates, shift=shift)
+                return
+            hit = ('object', candidates[0][1])
         if len(candidates) == 1 and (hit is None or hit[0] != 'object'):
             hit = ('object', candidates[0][1])
 
@@ -2042,6 +2047,8 @@ class Area3DViewer(wx.Panel):
             lambda _e: self.set_tilefade(not self._tilefade_enabled),
             tf_item,
         )
+        amb_item = menu.Append(wx.ID_ANY, 'Play Area Ambient Audio')
+        menu.Bind(wx.EVT_MENU, self._on_play_ambient_audio, amb_item)
         menu.AppendSeparator()
         for cat, label in self._LAYER_CATEGORIES:
             item = menu.AppendCheckItem(wx.ID_ANY, label)
@@ -2198,6 +2205,10 @@ class Area3DViewer(wx.Panel):
 
             mi_gic = menu.Append(wx.ID_ANY, 'Edit GIC Comment...')
             menu.Bind(wx.EVT_MENU, lambda _e: self._on_edit_gic_comment(obj), mi_gic)
+
+            if getattr(obj, 'kind', getattr(obj, 'category', None)) == 'door' and self.can_edit_git:
+                mi_door = menu.Append(wx.ID_ANY, 'Toggle Door Open/Closed')
+                menu.Bind(wx.EVT_MENU, lambda _e: self.toggle_door_state(obj), mi_door)
 
             if getattr(obj, 'kind', getattr(obj, 'category', None)) == 'encounter' and self.can_edit_git:
                 mi_sp = menu.Append(wx.ID_ANY, 'Add Spawn Point Here')
@@ -2362,6 +2373,45 @@ class Area3DViewer(wx.Panel):
                 self.set_gic_comment(obj, dlg.GetValue())
         finally:
             dlg.Destroy()
+
+    def toggle_door_state(self, obj=None):
+        """Toggle a door instance's ``AnimationState`` between 0 (closed) and 1 (open)."""
+        obj, st = self._get_selected_git_struct(obj)
+        if st is None:
+            return None
+        cur = int(st.entries.get('AnimationState', (0,))[0] or 0)
+        nxt = 0 if cur else 1
+        st.entries['AnimationState'] = (nxt, 'BYTE')
+        self.canvas.Refresh()
+        return nxt
+
+    def play_area_ambient_audio(self):
+        """Play the area's configured day/night background music or ambient sound."""
+        if self.are_gff is None or self.resources is None:
+            return False, 'No area audio configured.'
+        from .twoda_resolver import TwoDAResolver
+        from .media_viewers import play_resource_audio
+        root = self.are_gff.getRoot()
+        twoda = TwoDAResolver(self.resources)
+        is_night = self._lighting_mode == 'night'
+        music_field = 'MusicNight' if is_night else 'MusicDay'
+        amb_field = 'AmbientSndNight' if is_night else 'AmbientSndDay'
+        for field_name, table_name, col_name in (
+            (music_field, 'ambientmusic', 'Resource'),
+            (amb_field, 'ambientsound', 'Resource'),
+        ):
+            if field_name in root.entries:
+                row_id = int(root.entries[field_name][0] or 0)
+                if row_id > 0:
+                    resref = twoda.cell(table_name, row_id, col_name).strip().lower()
+                    if resref and resref != '****':
+                        return play_resource_audio(self.resources, resref)
+        return False, 'No ambient music/sound set in area properties.'
+
+    def _on_play_ambient_audio(self, _event=None):
+        ok, msg = self.play_area_ambient_audio()
+        if not ok:
+            wx.MessageBox(msg, 'Area Ambient Audio', wx.OK | wx.ICON_INFORMATION, self)
 
 
 def create_area_3d_viewer(parent, model, resources=None, **kwargs):

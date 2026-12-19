@@ -231,7 +231,18 @@ def _area_factory(parent, entry, parsed, resolver=None, resources=None, workspac
     if not isinstance(parsed, GFFFile):
         return None
     if ext == 'GIC':
-        return _call_property_factory(parent, entry, parsed, resolver, workspace=workspace)
+        base = _call_property_factory(parent, entry, parsed, resolver, workspace=workspace)
+        if parent is None:
+            return base
+        from .tabular_editors import GICEditorPanel
+        pages = list(base) if isinstance(base, (list, tuple)) else ([base] if base else [])
+        return [
+            ViewerPage(
+                'Comments',
+                GICEditorPanel(parent, parsed, entry=entry, workspace=workspace),
+                order=15,
+            ),
+        ] + pages
 
     resref = getattr(entry, 'resref', '') or getattr(entry, 'name', '')
     entry_key = getattr(entry, 'key', None)
@@ -477,6 +488,10 @@ class ViewerRegistry:
             )
 
         def _palette_factory(parent, entry, parsed):
+            ext = str(getattr(entry, 'ext', '')).upper()
+            if ext in ('PTM', 'PTT'):
+                from .tabular_editors import PaletteTablePanel
+                return _with_domain_page('Table', PaletteTablePanel, parent, entry, parsed)
             from .itp_editor import ITPPaletteEditorPanel
             return _with_domain_page('Palette', ITPPaletteEditorPanel, parent, entry, parsed)
 
@@ -536,7 +551,7 @@ class ViewerRegistry:
             self.register(bp_hint, 'Blueprint', _blueprint_factory)
 
         # ARE and GIT resources get a 2D map backed by their sibling file.
-        # GIC has no geometry, so it keeps the generic property pages.
+        # GIC has no geometry, so it gets the tabular Comments editor + generic property pages.
         self.register(
             'area', 'Map',
             lambda parent, entry, parsed: _area_factory(

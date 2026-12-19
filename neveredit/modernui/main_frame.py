@@ -329,6 +329,15 @@ class MainFrame(wx.Frame):
         module_menu.AppendSeparator()
         self.compile_all_menu_item = module_menu.Append(self.compile_all_menu_id, 'Compile All Scripts\tCtrl+Shift+B')
         self.script_wiz_menu_item = module_menu.Append(self.script_wiz_menu_id, 'Script Wizard...')
+        self.module_wiz_menu_id = wx.NewIdRef()
+        self.plot_wiz_menu_id = wx.NewIdRef()
+        self.item_wiz_menu_id = wx.NewIdRef()
+        self.Bind(wx.EVT_MENU, self.on_module_wizard, id=self.module_wiz_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_plot_wizard, id=self.plot_wiz_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_item_wizard, id=self.item_wiz_menu_id)
+        module_menu.Append(self.module_wiz_menu_id, 'Module Wizard...')
+        module_menu.Append(self.plot_wiz_menu_id, 'Plot Wizard...')
+        module_menu.Append(self.item_wiz_menu_id, 'Item Wizard...')
         self.find_refs_menu_item = module_menu.Append(self.find_refs_menu_id, 'Find References...')
         self.find_orphans_menu_item = module_menu.Append(self.find_orphans_menu_id, 'Find Unused Resources...')
         module_menu.AppendSeparator()
@@ -1433,6 +1442,70 @@ class MainFrame(wx.Frame):
             dlg.ShowModal()
         finally:
             dlg.Destroy()
+
+    def on_module_wizard(self, _event):
+        from .aurora_wizards import ModuleWizardDialog
+        from neveredit.file.ERFFile import ERFFile
+        dlg = ModuleWizardDialog(self)
+        try:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            resources = dlg.build_resources()
+        finally:
+            dlg.Destroy()
+        save_dlg = wx.FileDialog(
+            self, 'Save New Module',
+            defaultFile='new_module.mod',
+            wildcard='NWN Module (*.mod)|*.mod',
+            style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
+        )
+        try:
+            if save_dlg.ShowModal() != wx.ID_OK:
+                return
+            path = save_dlg.GetPath()
+        finally:
+            save_dlg.Destroy()
+        erf = ERFFile()
+        erf.header.type = 'MOD '
+        for resref, ext, raw in resources:
+            erf.addResourceByName('{}.{}'.format(resref, ext.lower()), raw)
+        erf.toFile(path)
+        self.open_archive(path)
+
+    def on_plot_wizard(self, _event):
+        if self.library.erf is None:
+            wx.MessageBox('Open a module first.', 'Plot Wizard', wx.OK | wx.ICON_INFORMATION, self)
+            return
+        from .aurora_wizards import PlotWizardDialog
+        dlg = PlotWizardDialog(self)
+        try:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            items = dlg.build_resources()
+        finally:
+            dlg.Destroy()
+        for resref, ext, raw in items:
+            self.library.add_module_resource(resref, ext, raw)
+        self._refresh_tree_and_list()
+        self._set_status('Plot Wizard created {} resource(s).'.format(len(items)))
+
+    def on_item_wizard(self, _event):
+        if self.library.erf is None:
+            wx.MessageBox('Open a module first.', 'Item Wizard', wx.OK | wx.ICON_INFORMATION, self)
+            return
+        from .aurora_wizards import ItemWizardDialog, _gff_to_bytes
+        dlg = ItemWizardDialog(self)
+        try:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            gff = dlg.build_gff()
+            resref = str(gff.getRoot().entries['TemplateResRef'][0])
+        finally:
+            dlg.Destroy()
+        entry = self.library.add_module_resource(resref, 'UTI', _gff_to_bytes(gff))
+        self._refresh_tree_and_list()
+        if entry is not None:
+            self.open_resource(entry)
 
     def on_test_module(self, event):
         if self.library.erf is None or not self.library.archive_path:

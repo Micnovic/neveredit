@@ -163,6 +163,8 @@ class GLRenderer:
         else:
             glClearColor(0.08, 0.08, 0.10, 1.0)
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+        if atmosphere and atmosphere.get('skybox_colors'):
+            self._draw_skybox_backdrop(atmosphere['skybox_colors'])
         fog_active = bool(atmosphere and (atmosphere.get('fog_amount') or 0) > 0)
         if fog_active:
             fr, fg, fb = atmosphere.get('fog_color', (0.5, 0.5, 0.55))
@@ -198,6 +200,35 @@ class GLRenderer:
             self._draw_draft_polygon(draft_polygon)
         if fog_active:
             glDisable(GL_FOG)
+
+    @staticmethod
+    def _draw_skybox_backdrop(skybox_colors):
+        """Draw a full-screen vertical sky gradient behind the 3D scene."""
+        top_rgb, bot_rgb = skybox_colors
+        glDisable(GL_DEPTH_TEST)
+        glDepthMask(GL_FALSE)
+        glDisable(GL_LIGHTING)
+        glDisable(GL_TEXTURE_2D)
+        glMatrixMode(GL_PROJECTION)
+        glPushMatrix()
+        glLoadIdentity()
+        glMatrixMode(GL_MODELVIEW)
+        glPushMatrix()
+        glLoadIdentity()
+        glBegin(GL_QUADS)
+        glColor3f(float(bot_rgb[0]), float(bot_rgb[1]), float(bot_rgb[2]))
+        glVertex2f(-1.0, -1.0)
+        glVertex2f(1.0, -1.0)
+        glColor3f(float(top_rgb[0]), float(top_rgb[1]), float(top_rgb[2]))
+        glVertex2f(1.0, 1.0)
+        glVertex2f(-1.0, 1.0)
+        glEnd()
+        glPopMatrix()
+        glMatrixMode(GL_PROJECTION)
+        glPopMatrix()
+        glMatrixMode(GL_MODELVIEW)
+        glDepthMask(GL_TRUE)
+        glEnable(GL_DEPTH_TEST)
 
     @staticmethod
     def _begin_lighting(atmosphere):
