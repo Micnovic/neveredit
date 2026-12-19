@@ -29,6 +29,7 @@ from .drop_target import ModuleDropTarget
 from .extraction import extract_entries
 from .find_in_module import FindInModuleDialog
 from .log_panel import LogPanel, WxLogHandler
+from .module_maintenance_dialogs import FindReferencesDialog, OrphanResourcesDialog
 from .module_props_dialog import ModulePropertiesDialog
 from .prefs_dialog import PreferencesDialog
 from .progress import BackgroundRunner, EVT_PROGRESS, EVT_RESULT
@@ -299,6 +300,8 @@ class MainFrame(wx.Frame):
         self.script_wiz_menu_id = wx.NewIdRef()
         self.build_mod_menu_id = wx.NewIdRef()
         self.test_mod_menu_id = wx.NewIdRef()
+        self.find_refs_menu_id = wx.NewIdRef()
+        self.find_orphans_menu_id = wx.NewIdRef()
         self.Bind(wx.EVT_MENU, self.on_module_properties, id=self.module_props_menu_id)
         self.Bind(wx.EVT_MENU, self.on_new_area, id=self.new_area_menu_id)
         self.Bind(wx.EVT_MENU, self.on_resize_area, id=self.resize_area_menu_id)
@@ -309,6 +312,8 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, self.on_update_blueprint_instances, id=self.sync_bp_menu_id)
         self.Bind(wx.EVT_MENU, self.on_compile_all_scripts, id=self.compile_all_menu_id)
         self.Bind(wx.EVT_MENU, self.on_script_wizard, id=self.script_wiz_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_find_references, id=self.find_refs_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_find_orphans, id=self.find_orphans_menu_id)
         self.Bind(wx.EVT_MENU, self.on_build_module, id=self.build_mod_menu_id)
         self.Bind(wx.EVT_MENU, self.on_test_module, id=self.test_mod_menu_id)
         self.module_props_menu_item = module_menu.Append(self.module_props_menu_id, 'Module Properties...')
@@ -324,6 +329,8 @@ class MainFrame(wx.Frame):
         module_menu.AppendSeparator()
         self.compile_all_menu_item = module_menu.Append(self.compile_all_menu_id, 'Compile All Scripts\tCtrl+Shift+B')
         self.script_wiz_menu_item = module_menu.Append(self.script_wiz_menu_id, 'Script Wizard...')
+        self.find_refs_menu_item = module_menu.Append(self.find_refs_menu_id, 'Find References...')
+        self.find_orphans_menu_item = module_menu.Append(self.find_orphans_menu_id, 'Find Unused Resources...')
         module_menu.AppendSeparator()
         self.build_mod_menu_item = module_menu.Append(self.build_mod_menu_id, 'Build Module...')
         self.test_mod_menu_item = module_menu.Append(self.test_mod_menu_id, 'Test Module')
@@ -803,6 +810,8 @@ class MainFrame(wx.Frame):
         self.new_resource_menu_item.Enable(has_archive)
         self.compile_all_menu_item.Enable(has_archive)
         self.script_wiz_menu_item.Enable(has_archive)
+        self.find_refs_menu_item.Enable(has_archive)
+        self.find_orphans_menu_item.Enable(has_archive)
         self.build_mod_menu_item.Enable(has_archive)
         self.test_mod_menu_item.Enable(has_archive)
         self.find_in_mod_item.Enable(has_archive)
@@ -1194,7 +1203,20 @@ class MainFrame(wx.Frame):
             return
         dlg = ModulePropertiesDialog(self, self.library, ifo_entry, doc.model)
         if dlg.ShowModal() == wx.ID_OK:
-            self._set_status('Updated module.ifo properties')
+            root = doc.model.getRoot()
+            hak_structs = root.entries.get('Mod_HakList', ([],))[0] or []
+            hak_names = [
+                str(s.entries.get('Mod_Hak', ('',))[0] or '').strip()
+                for s in hak_structs
+                if hasattr(s, 'entries')
+            ]
+            loaded, missing = self.library.reload_haks(hak_names)
+            self._request_filter()
+            self._rebuild_module_tree()
+            msg = 'Updated module.ifo properties'
+            if loaded or missing:
+                msg += ' (HAKs loaded: {}, missing: {})'.format(len(loaded), len(missing))
+            self._set_status(msg)
         dlg.Destroy()
 
     def on_compile_all_scripts(self, event):
@@ -1339,6 +1361,33 @@ class MainFrame(wx.Frame):
         if self.library.erf is None:
             return
         dlg = FindInModuleDialog(self, self.library, on_open_entry=self._open_resource_entry)
+        dlg.ShowModal()
+        dlg.Destroy()
+
+    def on_find_references(self, event):
+        if self.library.erf is None:
+            return
+        cur = self.viewers.current_entry
+        initial = getattr(cur, 'resref', '') if cur is not None else ''
+        dlg = FindReferencesDialog(
+            self, self.library, initial_target=initial,
+            on_open_entry=self._open_resource_entry,
+        )
+        dlg.ShowModal()
+        dlg.Destroy()
+
+    def on_find_orphans(self, event):
+        if self.library.erf is None:
+            return
+        def _after_delete(count):
+            self._request_filter()
+            self._rebuild_module_tree()
+            self._set_status('Removed {} unused resource(s)'.format(count))
+        dlg = OrphanResourcesDialog(
+            self, self.library,
+            on_open_entry=self._open_resource_entry,
+            on_deleted=_after_delete,
+        )
         dlg.ShowModal()
         dlg.Destroy()
 

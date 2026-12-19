@@ -63,6 +63,175 @@ def set_loc_text(root, field_name, new_text, lang=0):
     return normalize_loc_string((strref, sorted(mapping.items())))
 
 
+_LOC_LANGUAGES = (
+    (0, 'English (M)'),
+    (1, 'English (F)'),
+    (2, 'French (M)'),
+    (3, 'French (F)'),
+    (4, 'German (M)'),
+    (5, 'German (F)'),
+    (6, 'Italian (M)'),
+    (7, 'Italian (F)'),
+    (8, 'Spanish (M)'),
+    (9, 'Spanish (F)'),
+    (10, 'Polish (M)'),
+    (11, 'Polish (F)'),
+)
+_LOC_LANG_LABELS = dict(_LOC_LANGUAGES)
+
+
+class LocStringDialog(wx.Dialog):
+    """Full CExoLocString editor (StrRef with TLK preview + per-language texts)."""
+
+    def __init__(self, parent, loc_value, resolver=None, title='Edit Localized String'):
+        super().__init__(parent, title=title, size=(500, 360),
+                         style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
+        self.resolver = resolver
+        strref, pairs = normalize_loc_string(loc_value)
+        self._strref = int(strref)
+        self._mapping = {int(lid): str(txt) for lid, txt in pairs}
+
+        top = wx.BoxSizer(wx.HORIZONTAL)
+        top.Add(wx.StaticText(self, -1, 'StrRef (-1=custom):'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+        self.strref_ctrl = wx.SpinCtrl(self, -1, min=-1, max=0x7FFFFFFF, initial=max(-1, self._strref), size=(110, -1))
+        self.strref_ctrl.Bind(wx.EVT_SPINCTRL, lambda _e: self._update_tlk_preview())
+        top.Add(self.strref_ctrl, 0, wx.RIGHT, 8)
+        self.tlk_preview = wx.StaticText(self, -1, '')
+        top.Add(self.tlk_preview, 1, wx.ALIGN_CENTER_VERTICAL)
+
+        self.list_ctrl = wx.ListCtrl(self, -1, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
+        self.list_ctrl.InsertColumn(0, 'Language', width=130)
+        self.list_ctrl.InsertColumn(1, 'Text', width=320)
+        self.list_ctrl.Bind(wx.EVT_LIST_ITEM_SELECTED, self._on_select)
+
+        edit_row = wx.BoxSizer(wx.HORIZONTAL)
+        self.lang_choice = wx.Choice(self, -1, choices=['{}: {}'.format(k, v) for k, v in _LOC_LANGUAGES])
+        self.lang_choice.SetSelection(0)
+        self.text_ctrl = wx.TextCtrl(self, -1, '')
+        set_btn = wx.Button(self, -1, 'Set', style=wx.BU_EXACTFIT)
+        del_btn = wx.Button(self, -1, 'Remove', style=wx.BU_EXACTFIT)
+        set_btn.Bind(wx.EVT_BUTTON, self._on_set)
+        del_btn.Bind(wx.EVT_BUTTON, self._on_del)
+        edit_row.Add(self.lang_choice, 0, wx.RIGHT, 4)
+        edit_row.Add(self.text_ctrl, 1, wx.RIGHT, 4)
+        edit_row.Add(set_btn, 0, wx.RIGHT, 4)
+        edit_row.Add(del_btn, 0)
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(top, 0, wx.EXPAND | wx.ALL, 8)
+        sizer.Add(self.list_ctrl, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
+        sizer.Add(edit_row, 0, wx.EXPAND | wx.ALL, 8)
+        sizer.Add(self.CreateButtonSizer(wx.OK | wx.CANCEL), 0, wx.ALIGN_RIGHT | wx.ALL, 8)
+        self.SetSizer(sizer)
+
+        self._update_tlk_preview()
+        self._refresh_list()
+
+    def _update_tlk_preview(self):
+        sr = int(self.strref_ctrl.GetValue())
+        if sr >= 0 and self.resolver is not None:
+            txt = self.resolver.lookup(sr) or '(not found)'
+            self.tlk_preview.SetLabel('TLK: ' + txt[:60])
+        else:
+            self.tlk_preview.SetLabel('')
+
+    def _refresh_list(self):
+        self.list_ctrl.DeleteAllItems()
+        for lid in sorted(self._mapping):
+            lbl = _LOC_LANG_LABELS.get(lid, 'Lang {}'.format(lid))
+            r = self.list_ctrl.InsertItem(self.list_ctrl.GetItemCount(), '{}: {}'.format(lid, lbl))
+            self.list_ctrl.SetItem(r, 1, self._mapping[lid])
+
+    def _on_select(self, _event):
+        idx = self.list_ctrl.GetFirstSelected()
+        keys = sorted(self._mapping)
+        if 0 <= idx < len(keys):
+            lid = keys[idx]
+            for pos, (k, _lbl) in enumerate(_LOC_LANGUAGES):
+                if k == lid:
+                    self.lang_choice.SetSelection(pos)
+                    break
+            self.text_ctrl.SetValue(self._mapping[lid])
+
+    def _on_set(self, _event):
+        sel = self.lang_choice.GetSelection()
+        lid = _LOC_LANGUAGES[sel][0] if 0 <= sel < len(_LOC_LANGUAGES) else 0
+        self._mapping[lid] = self.text_ctrl.GetValue()
+        self._refresh_list()
+
+    def _on_del(self, _event):
+        idx = self.list_ctrl.GetFirstSelected()
+        keys = sorted(self._mapping)
+        if 0 <= idx < len(keys):
+            self._mapping.pop(keys[idx], None)
+            self._refresh_list()
+
+    def get_loc_value(self):
+        return normalize_loc_string((int(self.strref_ctrl.GetValue()), sorted(self._mapping.items())))
+
+
+class LocStringCtrl(wx.Panel):
+    """Inline CExoLocString control with text box + ``...`` full localization dialog."""
+
+    def __init__(self, parent, root, field_name, resolver=None, editable=True, multiline=False):
+        super().__init__(parent)
+        self.resolver = resolver
+        self.editable = bool(editable)
+        if root is not None and field_name in root.entries:
+            self._loc = normalize_loc_string(root.entries[field_name][0])
+        else:
+            self._loc = (-1, [])
+
+        style = wx.TE_MULTILINE if multiline else 0
+        self.text_ctrl = wx.TextCtrl(self, -1, self._primary_text(), style=style)
+        self.text_ctrl.Enable(self.editable)
+        self.more_btn = wx.Button(self, -1, '...', style=wx.BU_EXACTFIT)
+        self.more_btn.SetToolTip('Edit StrRef and all language variants')
+        self.more_btn.Enable(self.editable)
+        self.more_btn.Bind(wx.EVT_BUTTON, self._on_open_dialog)
+
+        sizer = wx.BoxSizer(wx.HORIZONTAL)
+        sizer.Add(self.text_ctrl, 1, wx.EXPAND | wx.RIGHT, 4)
+        sizer.Add(self.more_btn, 0, wx.ALIGN_TOP if multiline else wx.ALIGN_CENTER_VERTICAL)
+        self.SetSizer(sizer)
+
+    def _primary_text(self):
+        _sr, pairs = self._loc
+        for lid, txt in pairs:
+            if lid == 0:
+                return txt
+        return pairs[0][1] if pairs else ''
+
+    def GetValue(self):
+        return self.text_ctrl.GetValue()
+
+    def SetValue(self, text):
+        self.text_ctrl.SetValue(str(text))
+
+    def Enable(self, enable=True):
+        self.editable = bool(enable)
+        self.text_ctrl.Enable(self.editable)
+        self.more_btn.Enable(self.editable)
+        return super().Enable(enable)
+
+    def get_loc_value(self):
+        strref, pairs = self._loc
+        mapping = dict(pairs)
+        mapping[0] = self.text_ctrl.GetValue()
+        return normalize_loc_string((strref, sorted(mapping.items())))
+
+    def _on_open_dialog(self, _event):
+        if not self.editable:
+            return
+        dlg = LocStringDialog(self, self.get_loc_value(), resolver=self.resolver)
+        try:
+            if dlg.ShowModal() == wx.ID_OK:
+                self._loc = dlg.get_loc_value()
+                self.text_ctrl.SetValue(self._primary_text())
+        finally:
+            dlg.Destroy()
+
+
 def execute_gff_updates(gff, updates, entry=None, workspace=None, source=None, label='Edit properties'):
     cmd = ApplyStructFieldsCommand(gff, updates, label=label)
     if workspace is not None and entry is not None and workspace.get_document(entry.key) is not None:

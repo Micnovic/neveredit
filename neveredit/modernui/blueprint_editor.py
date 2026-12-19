@@ -4,8 +4,15 @@ import wx
 
 from neveredit.edit.blueprint_sync import update_blueprint_instances
 from neveredit.file.GFFFile import GFFStruct
+from .preview_widgets import (
+    create_model_preview,
+    resolve_door_model_resref,
+    resolve_placeable_model_resref,
+)
+from .twoda_resolver import TwoDAResolver
 from .entity_widgets import (
     InventoryPanel,
+    LocStringCtrl,
     ScriptHooksPanel,
     VarTablePanel,
     execute_gff_updates,
@@ -56,6 +63,8 @@ class BlueprintEditorPanel(wx.Panel):
         self.entry = entry
         self.workspace = workspace
         self.resources = resources
+        self.resolver = resolver
+        self.twoda = TwoDAResolver(resources, resolver)
         self.ext = str(getattr(entry, 'ext', '')).upper()
         self.editable = bool(
             workspace is not None
@@ -121,7 +130,7 @@ class BlueprintEditorPanel(wx.Panel):
         grid = wx.FlexGridSizer(cols=2, vgap=6, hgap=8)
         grid.AddGrowableCol(1, 1)
 
-        self.name_ctrl = wx.TextCtrl(panel, -1, get_loc_text(self._root, self._name_field))
+        self.name_ctrl = LocStringCtrl(panel, self._root, self._name_field, resolver=self.resolver, editable=self.editable)
         self.tag_ctrl = wx.TextCtrl(panel, -1, str(self._val('Tag', '')))
         self.resref_ctrl = wx.TextCtrl(panel, -1, str(self._val('TemplateResRef', '')))
         for label, ctrl in (
@@ -148,9 +157,12 @@ class BlueprintEditorPanel(wx.Panel):
             flag_specs = [('BlackMarket', 'Black Market', 0)]
         elif self.ext in ('UTP', 'UTD'):
             specs = [
+                ('Appearance', 'Appearance ID:', 'DWORD', 0, 65535, 0),
                 ('HP', 'Hit Points:', 'SHORT', 1, 32767, 15),
                 ('Hardness', 'Hardness:', 'BYTE', 0, 255, 5),
             ]
+            if self.ext == 'UTD':
+                specs.insert(0, ('GenericType', 'Door Type ID:', 'BYTE', 0, 255, 0))
             flag_specs = [('Plot', 'Plot', 0), ('Static', 'Static', 0), ('Useable', 'Useable', 1)]
         elif self.ext == 'UTE':
             specs = [
@@ -179,8 +191,9 @@ class BlueprintEditorPanel(wx.Panel):
             grid.Add(ctrl, 0)
             self.extra_ctrls[field] = (gff_type, ctrl)
 
-        sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(grid, 0, wx.EXPAND | wx.ALL, 10)
+        self.model_preview = None
+        left_sizer = wx.BoxSizer(wx.VERTICAL)
+        left_sizer.Add(grid, 0, wx.EXPAND | wx.ALL, 10)
         if flag_specs:
             frow = wx.BoxSizer(wx.HORIZONTAL)
             for field, label, default in flag_specs:
@@ -189,9 +202,35 @@ class BlueprintEditorPanel(wx.Panel):
                 cb.Enable(self.editable)
                 frow.Add(cb, 0, wx.RIGHT, 10)
                 self.flag_cbs[field] = cb
-            sizer.Add(frow, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
-        panel.SetSizer(sizer)
+            left_sizer.Add(frow, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+
+        if self.ext in ('UTP', 'UTD'):
+            self.model_preview = create_model_preview(panel, resources=self.resources, size=(210, 210))
+            for field in ('Appearance', 'GenericType'):
+                if field in self.extra_ctrls:
+                    self.extra_ctrls[field][1].Bind(wx.EVT_SPINCTRL, lambda _e: self._refresh_model_preview())
+            body = wx.BoxSizer(wx.HORIZONTAL)
+            body.Add(left_sizer, 1, wx.EXPAND)
+            body.Add(self.model_preview, 0, wx.EXPAND | wx.ALL, 10)
+            panel.SetSizer(body)
+            self._refresh_model_preview()
+        else:
+            panel.SetSizer(left_sizer)
         nb.AddPage(panel, 'General')
+
+    def _refresh_model_preview(self):
+        if self.model_preview is None:
+            return
+        if self.ext == 'UTP':
+            app_id = int(self.extra_ctrls['Appearance'][1].GetValue()) if 'Appearance' in self.extra_ctrls else int(self._val('Appearance', 0) or 0)
+            mdl = resolve_placeable_model_resref(self.twoda, app_id)
+        elif self.ext == 'UTD':
+            gtype = int(self.extra_ctrls['GenericType'][1].GetValue()) if 'GenericType' in self.extra_ctrls else int(self._val('GenericType', 0) or 0)
+            app_id = int(self.extra_ctrls['Appearance'][1].GetValue()) if 'Appearance' in self.extra_ctrls else int(self._val('Appearance', 0) or 0)
+            mdl = resolve_door_model_resref(self.twoda, gtype, app_id)
+        else:
+            mdl = ''
+        self.model_preview.set_model(mdl or None)
 
     def _build_locks_traps_tab(self, nb):
         panel = wx.Panel(nb)
@@ -352,7 +391,7 @@ class BlueprintEditorPanel(wx.Panel):
 
     def apply_changes(self):
         updates = [
-            (self._name_field, 'CExoLocString', set_loc_text(self._root, self._name_field, self.name_ctrl.GetValue())),
+            (self._name_field, 'CExoLocString', self.name_ctrl.get_loc_value()),
             ('Tag', 'CExoString', self.tag_ctrl.GetValue()),
             ('TemplateResRef', 'ResRef', self.resref_ctrl.GetValue().strip()),
         ]

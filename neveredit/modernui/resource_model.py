@@ -412,6 +412,82 @@ class ResourceLibrary:
         entries.sort(key=lambda item: (item.ext.lower(), item.name.lower()))
         self._entries = entries
 
+    def reload_haks(self, hak_names, extra_dirs=None):
+        """Reload HAK archives on the attached ``ResourceManager`` without reopening the module.
+
+        Returns ``(loaded_names, missing_names)``.
+        """
+        loaded = []
+        missing = []
+        names = [str(h or '').strip() for h in (hak_names or ()) if str(h or '').strip()]
+        if self.manager is None:
+            return loaded, names
+
+        # Remove previously attached HAK keys from ResourceManager maps.
+        old_hak_keys = list(getattr(self.manager, 'hakResourceKeys', {}).keys())
+        key_file_keys = set()
+        for kf in getattr(self.manager, 'keyFiles', ()) or ():
+            try:
+                key_file_keys.update(kf.getKeys())
+            except Exception:
+                pass
+        dir_keys = set(getattr(self.manager, 'dirResourceKeys', {}).keys())
+        for key in old_hak_keys:
+            self.manager.hakResourceKeys.pop(key, None)
+            if key not in key_file_keys and key not in dir_keys:
+                res_type = key[1]
+                bucket = self.manager.resourcesByType.get(res_type)
+                if isinstance(bucket, set):
+                    bucket.discard(key)
+                elif isinstance(bucket, list) and key in bucket:
+                    bucket.remove(key)
+
+        search_dirs = []
+        for d in (extra_dirs or ()):
+            if d and os.path.isdir(d):
+                search_dirs.append(d)
+        if self.archive_path:
+            mod_dir = os.path.dirname(os.path.abspath(self.archive_path))
+            for cand in (mod_dir, os.path.join(os.path.dirname(mod_dir), 'hak')):
+                if os.path.isdir(cand) and cand not in search_dirs:
+                    search_dirs.append(cand)
+        app_dir = self.game_dir or (self.manager.getAppDir() if hasattr(self.manager, 'getAppDir') else None)
+        if app_dir:
+            hak_dir = os.path.join(app_dir, 'hak')
+            if os.path.isdir(hak_dir) and hak_dir not in search_dirs:
+                search_dirs.append(hak_dir)
+
+        def _find_hak_path(hak_name):
+            target = hak_name if hak_name.lower().endswith('.hak') else hak_name + '.hak'
+            target_l = target.lower()
+            for folder in search_dirs:
+                try:
+                    for fname in os.listdir(folder):
+                        if fname.lower() == target_l:
+                            return os.path.join(folder, fname)
+                except OSError:
+                    continue
+            return None
+
+        # Later HAKs have lower priority, so load in reverse order.
+        for hak in reversed(names):
+            path = _find_hak_path(hak)
+            if path is None:
+                missing.append(hak)
+                continue
+            try:
+                self.manager.addHAKFile(path)
+                loaded.append(hak)
+            except Exception:
+                missing.append(hak)
+
+        loaded.reverse()
+        missing.reverse()
+        if hasattr(self, '_tilesets'):
+            self._tilesets.clear()
+        self._rebuild_entries()
+        return loaded, missing
+
     @staticmethod
     def _extension(type_id):
         ext = ResourceManager.extensionFromResType(type_id)

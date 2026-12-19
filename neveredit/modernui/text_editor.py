@@ -90,23 +90,23 @@ class TextEditorPanel(wx.Panel):
         sizer = wx.BoxSizer(wx.VERTICAL)
 
         if self._is_script:
-            toolbar = wx.BoxSizer(wx.HORIZONTAL)
+            toolbar = wx.WrapSizer(wx.HORIZONTAL)
             self.compile_btn = wx.Button(self, -1, 'Compile (F7)', style=wx.BU_EXACTFIT)
             self.compile_btn.Enable(self.editable)
             self.compile_btn.Bind(wx.EVT_BUTTON, self._on_compile_click)
-            toolbar.Add(self.compile_btn, 0, wx.RIGHT, 6)
+            toolbar.Add(self.compile_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
 
             self.ref_toggle_btn = wx.ToggleButton(self, -1, 'Reference', style=wx.BU_EXACTFIT)
             self.ref_toggle_btn.Bind(wx.EVT_TOGGLEBUTTON, self._on_toggle_reference)
-            toolbar.Add(self.ref_toggle_btn, 0, wx.RIGHT, 6)
+            toolbar.Add(self.ref_toggle_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
 
             self.find_toggle_btn = wx.ToggleButton(self, -1, 'Find/Replace', style=wx.BU_EXACTFIT)
             self.find_toggle_btn.Bind(wx.EVT_TOGGLEBUTTON, self._on_toggle_find_bar)
-            toolbar.Add(self.find_toggle_btn, 0, wx.RIGHT, 8)
+            toolbar.Add(self.find_toggle_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
 
             self.compile_status = wx.StaticText(self, -1, '')
-            toolbar.Add(self.compile_status, 1, wx.ALIGN_CENTER_VERTICAL)
-            sizer.Add(toolbar, 0, wx.EXPAND | wx.ALL, 4)
+            toolbar.Add(self.compile_status, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT | wx.BOTTOM, 4)
+            sizer.Add(toolbar, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 4)
 
             self.find_bar = self._build_find_bar()
             self.find_bar.Hide()
@@ -212,20 +212,20 @@ class TextEditorPanel(wx.Panel):
 
     def _build_find_bar(self):
         panel = wx.Panel(self)
-        row = wx.BoxSizer(wx.HORIZONTAL)
-        self.find_ctrl = wx.TextCtrl(panel, -1, '', style=wx.TE_PROCESS_ENTER)
+        row = wx.WrapSizer(wx.HORIZONTAL)
+        self.find_ctrl = wx.TextCtrl(panel, -1, '', size=(150, -1), style=wx.TE_PROCESS_ENTER)
         self.find_ctrl.SetHint('Find...')
         self.find_ctrl.Bind(wx.EVT_TEXT_ENTER, lambda _e: self.find_next())
-        self.replace_ctrl = wx.TextCtrl(panel, -1, '')
+        self.replace_ctrl = wx.TextCtrl(panel, -1, '', size=(150, -1))
         self.replace_ctrl.SetHint('Replace with...')
         find_btn = wx.Button(panel, -1, 'Find Next', style=wx.BU_EXACTFIT)
         rep_all_btn = wx.Button(panel, -1, 'Replace All', style=wx.BU_EXACTFIT)
         find_btn.Bind(wx.EVT_BUTTON, lambda _e: self.find_next())
         rep_all_btn.Bind(wx.EVT_BUTTON, lambda _e: self.replace_all())
-        row.Add(self.find_ctrl, 1, wx.RIGHT, 4)
-        row.Add(self.replace_ctrl, 1, wx.RIGHT, 4)
-        row.Add(find_btn, 0, wx.RIGHT, 4)
-        row.Add(rep_all_btn, 0)
+        row.Add(self.find_ctrl, 0, wx.RIGHT | wx.BOTTOM, 4)
+        row.Add(self.replace_ctrl, 0, wx.RIGHT | wx.BOTTOM, 4)
+        row.Add(find_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
+        row.Add(rep_all_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
         panel.SetSizer(row)
         return panel
 

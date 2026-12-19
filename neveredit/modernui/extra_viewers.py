@@ -130,9 +130,9 @@ class SETViewerPanel(wx.Panel):
 
 
 class MDLViewerPanel(wx.Panel):
-    """Standalone MDL model inspector showing nodes, meshes, and animations."""
+    """Standalone MDL model inspector showing 3D preview, nodes, meshes, and animations."""
 
-    def __init__(self, parent, text_or_bytes):
+    def __init__(self, parent, text_or_bytes, resources=None, resref=None):
         super().__init__(parent)
         if isinstance(text_or_bytes, (bytes, bytearray)):
             raw_text = bytes(text_or_bytes).decode('latin1', errors='replace')
@@ -171,9 +171,20 @@ class MDLViewerPanel(wx.Panel):
             r = self.list_ctrl.InsertItem(self.list_ctrl.GetItemCount(), 'animation')
             self.list_ctrl.SetItem(r, 1, aname)
 
+        self.model_preview = None
+        mdl_resref = str(resref or model_name or '').strip().lower()
+        body = wx.BoxSizer(wx.HORIZONTAL)
+        body.Add(self.list_ctrl, 1, wx.EXPAND)
+        if resources is not None or mdl_resref:
+            from .preview_widgets import create_model_preview
+            self.model_preview = create_model_preview(
+                self, resources=resources, resref=mdl_resref or None, size=(240, 240),
+            )
+            body.Add(self.model_preview, 1, wx.EXPAND | wx.LEFT, 6)
+
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(header, 0, wx.ALL, 8)
-        sizer.Add(self.list_ctrl, 1, wx.EXPAND)
+        sizer.Add(body, 1, wx.EXPAND)
         self.SetSizer(sizer)
 
 

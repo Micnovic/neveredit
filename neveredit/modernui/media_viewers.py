@@ -63,6 +63,73 @@ def audio_player_command(path, ext='wav', platform=None, which=shutil.which):
     return None
 
 
+def prepare_nwn_audio_bytes(raw_bytes, ext='wav'):
+    """Strip BioWare BMU / fake-RIFF MP3 headers and return ``(payload, ext)``."""
+    data = bytes(raw_bytes or b'')
+    out_ext = str(ext or 'wav').lower()
+    if not data:
+        return data, out_ext
+    # BioWare BMU V1.0 is an 8-byte header prepended to an MP3 stream.
+    if data[:8] == b'BMU V1.0':
+        return data[8:], 'mp3'
+    # BioWare MP3-in-WAV: starts with RIFF + 0x00000000 chunk size (58-byte fake header).
+    if len(data) > 58 and data[:4] == b'RIFF' and data[4:8] == b'\x00\x00\x00\x00':
+        return data[58:], 'mp3'
+    # Raw MP3 stream stored under a .wav or .bmu extension.
+    if data[:3] == b'ID3' or (len(data) >= 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0):
+        return data, 'mp3'
+    if out_ext == 'bmu':
+        out_ext = 'mp3'
+    return data, out_ext
+
+
+def play_resource_audio(resources, resref):
+    """Find and play a WAV/BMU/MP3 resource by *resref* without blocking.
+
+    Returns ``(True, message)`` on launch or ``(False, reason)`` if unavailable.
+    """
+    if resources is None or not resref:
+        return False, 'No sound resource specified.'
+    clean = str(resref).strip().lower()
+    if not clean:
+        return False, 'No sound resource specified.'
+    entry = None
+    ext_found = 'wav'
+    for ext in ('WAV', 'BMU', 'MP3'):
+        entry = resources.find_entry(clean, ext)
+        if entry is not None:
+            ext_found = ext.lower()
+            break
+    if entry is None:
+        return False, 'Sound "{}" not found.'.format(clean)
+    try:
+        raw = bytes(resources.read_bytes(entry) or b'')
+    except Exception as exc:
+        return False, 'Could not read sound: {}'.format(exc)
+    if not raw:
+        return False, 'Sound "{}" is empty.'.format(clean)
+    raw, ext_found = prepare_nwn_audio_bytes(raw, ext=ext_found)
+    suffix = '.' + (ext_found if ext_found in ('wav', 'mp3') else 'wav')
+    try:
+        fd, tmp_path = tempfile.mkstemp(prefix='neveredit_sfx_', suffix=suffix)
+        with os.fdopen(fd, 'wb') as fh:
+            fh.write(raw)
+    except Exception as exc:
+        return False, 'Temp file error: {}'.format(exc)
+    cmd = audio_player_command(tmp_path, ext=ext_found)
+    if not cmd:
+        return False, 'No audio player available on this platform.'
+    try:
+        if cmd[0] == '__winsound__':
+            import winsound
+            winsound.PlaySound(tmp_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+        else:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True, 'Playing {}'.format(clean)
+    except Exception as exc:
+        return False, 'Playback failed: {}'.format(exc)
+
+
 def _pil_to_wx_image(pil_image):
     rgb = pil_image.convert('RGB')
     width, height = rgb.size
@@ -133,13 +200,17 @@ class AudioViewer(wx.Panel):
 
     def _on_play(self, _event):
         self._stop_playback()
-        ext = str(getattr(self.entry, 'ext', 'wav')).lower()
-        if ext == 'bmu':
-            ext = 'mp3'
+        raw, ext = prepare_nwn_audio_bytes(
+            self.raw_bytes,
+            ext=str(getattr(self.entry, 'ext', 'wav')).lower(),
+        )
+        if not raw:
+            self.status_label.SetLabel('Audio resource is empty.')
+            return
         fd, path = tempfile.mkstemp(suffix='.' + ext)
         try:
             with os.fdopen(fd, 'wb') as out:
-                out.write(self.raw_bytes)
+                out.write(raw)
             cmd = audio_player_command(path, ext=ext)
             if not cmd:
                 os.unlink(path)

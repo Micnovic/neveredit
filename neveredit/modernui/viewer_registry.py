@@ -177,12 +177,16 @@ def _call_property_factory(parent, entry, parsed, resolver=None, workspace=None)
     return _property_factory(parent, entry, parsed, resolver, workspace=workspace)
 
 
-def _conversation_factory(parent, entry, parsed, resolver=None, workspace=None):
+def _conversation_factory(parent, entry, parsed, resolver=None, workspace=None,
+                          resources=None, on_open_resource=None):
     """Open the dialogue tree first, then its properties and raw GFF."""
     if not isinstance(parsed, GFFFile):
         return None
     return [
-        _make_conversation(parent, entry, parsed, resolver, workspace=workspace),
+        _make_conversation(
+            parent, entry, parsed, resolver, workspace=workspace,
+            resources=resources, on_open_resource=on_open_resource,
+        ),
     ] + _call_property_factory(parent, entry, parsed, resolver, workspace=workspace)
 
 
@@ -421,7 +425,15 @@ class ViewerRegistry:
             elif ext == 'MDL':
                 from .extra_viewers import MDLViewerPanel
                 raw_txt = parsed.text if isinstance(parsed, TextDocument) else parsed
-                pages.append(ViewerPage('Model', MDLViewerPanel(parent, raw_txt), order=20))
+                pages.append(ViewerPage(
+                    'Model',
+                    MDLViewerPanel(
+                        parent, raw_txt,
+                        resources=self.resources,
+                        resref=getattr(entry, 'resref', None),
+                    ),
+                    order=20,
+                ))
             base = _text_factory(parent, entry, parsed, workspace=_ws(), resources=self.resources)
             if base is not None:
                 pages.append(base)
@@ -450,7 +462,7 @@ class ViewerRegistry:
 
         # GFF-backed semantic kinds get a property page plus the raw tree.
         property_hints = (
-            'module', 'gui', 'palette',
+            'module', 'gui',
         )
         for hint in property_hints:
             self.register(
@@ -459,6 +471,12 @@ class ViewerRegistry:
                     parent, entry, parsed, self.strrefs, workspace=_ws(),
                 ),
             )
+
+        def _palette_factory(parent, entry, parsed):
+            from .itp_editor import ITPPaletteEditorPanel
+            return _with_domain_page('Palette', ITPPaletteEditorPanel, parent, entry, parsed)
+
+        self.register('palette', 'Palette', _palette_factory)
 
         def _with_domain_page(title, panel_cls, parent, entry, parsed, pass_resources=False):
             if not isinstance(parsed, GFFFile):
@@ -498,7 +516,7 @@ class ViewerRegistry:
 
         def _merchant_factory(parent, entry, parsed):
             from .merchant_editor import MerchantEditorPanel
-            return _with_domain_page('Merchant', MerchantEditorPanel, parent, entry, parsed)
+            return _with_domain_page('Merchant', MerchantEditorPanel, parent, entry, parsed, pass_resources=True)
 
         def _blueprint_factory(parent, entry, parsed):
             from .blueprint_editor import BlueprintEditorPanel
@@ -529,5 +547,6 @@ class ViewerRegistry:
             'dialog', 'Conversation',
             lambda parent, entry, parsed: _conversation_factory(
                 parent, entry, parsed, self.strrefs, workspace=_ws(),
+                resources=self.resources, on_open_resource=self.on_open_resource,
             ),
         )

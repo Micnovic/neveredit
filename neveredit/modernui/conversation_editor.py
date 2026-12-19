@@ -18,6 +18,9 @@ from neveredit.edit import (
 from neveredit.file.GFFFile import GFFStruct
 
 from .conversation_model import build_conversation_model
+from .dialog_simulator import DialogSimulator
+from .media_viewers import play_resource_audio
+from .script_wizard import ScriptWizardDialog
 
 
 class _AddDialogNodeCommand(Command):
@@ -197,6 +200,104 @@ class _DialogPropsDialog(wx.Dialog):
         self.EndModal(wx.ID_OK)
 
 
+class DialogSimulatorDialog(wx.Dialog):
+    """Interactive in-editor conversation tester powered by :class:`DialogSimulator`."""
+
+    def __init__(self, parent, gff, resolver=None, resources=None):
+        super().__init__(parent, title='Test Conversation', size=(560, 440),
+                         style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
+        self.gff = gff
+        self.resolver = resolver
+        self.resources = resources
+        self._state = None
+        self._sim = None
+
+        self.cond_cb = wx.CheckBox(self, -1, 'Assume condition scripts return TRUE')
+        self.cond_cb.SetValue(True)
+        self.restart_btn = wx.Button(self, -1, 'Restart', style=wx.BU_EXACTFIT)
+        self.play_btn = wx.Button(self, -1, 'Play Sound', style=wx.BU_EXACTFIT)
+        self.restart_btn.Bind(wx.EVT_BUTTON, lambda _e: self.restart())
+        self.play_btn.Bind(wx.EVT_BUTTON, self._on_play)
+
+        top = wx.BoxSizer(wx.HORIZONTAL)
+        top.Add(self.cond_cb, 1, wx.ALIGN_CENTER_VERTICAL)
+        top.Add(self.play_btn, 0, wx.RIGHT, 6)
+        top.Add(self.restart_btn, 0)
+
+        self.transcript = wx.TextCtrl(
+            self, -1, '', style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_WORDWRAP,
+        )
+        self.choices_list = wx.ListBox(self, -1)
+        self.choices_list.Bind(wx.EVT_LISTBOX_DCLICK, lambda _e: self._on_choose())
+        self.choose_btn = wx.Button(self, -1, 'Speak Selected Reply')
+        self.choose_btn.Bind(wx.EVT_BUTTON, lambda _e: self._on_choose())
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(top, 0, wx.EXPAND | wx.ALL, 8)
+        sizer.Add(wx.StaticText(self, -1, 'Transcript:'), 0, wx.LEFT | wx.RIGHT, 8)
+        sizer.Add(self.transcript, 1, wx.EXPAND | wx.ALL, 8)
+        sizer.Add(wx.StaticText(self, -1, 'PC Replies:'), 0, wx.LEFT | wx.RIGHT, 8)
+        sizer.Add(self.choices_list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+        btn_row = wx.BoxSizer(wx.HORIZONTAL)
+        btn_row.Add(self.choose_btn, 0, wx.RIGHT, 8)
+        btn_row.AddStretchSpacer(1)
+        btn_row.Add(self.CreateButtonSizer(wx.CLOSE), 0)
+        sizer.Add(btn_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+        self.SetSizer(sizer)
+        self.restart()
+
+    def restart(self):
+        pass_cond = bool(self.cond_cb.GetValue())
+        self._sim = DialogSimulator(
+            self.gff, resolver=self.resolver,
+            condition_eval=lambda _script: pass_cond,
+        )
+        self.transcript.SetValue('')
+        self._show_state(self._sim.start())
+
+    def _show_state(self, state):
+        self._state = state
+        self.choices_list.Clear()
+        if state.ended:
+            self.transcript.AppendText('\n[Conversation ended]\n')
+            self.choose_btn.Enable(False)
+            self.play_btn.Enable(False)
+            return
+        speaker = state.speaker or 'NPC'
+        line = '{}: {}\n'.format(speaker, state.text)
+        if state.action_script:
+            line += '  [Action: {}]\n'.format(state.action_script)
+        self.transcript.AppendText(line)
+        for idx, ch in enumerate(state.choices, 1):
+            label = '{}. {}'.format(idx, ch.text or '[Continue]')
+            if ch.condition_script:
+                label += '  [if {}]'.format(ch.condition_script)
+            self.choices_list.Append(label)
+        if state.choices:
+            self.choices_list.SetSelection(0)
+            self.choose_btn.Enable(True)
+        else:
+            self.transcript.AppendText('[End of branch]\n')
+            self.choose_btn.Enable(False)
+        self.play_btn.Enable(bool(state.sound and self.resources is not None))
+
+    def _on_choose(self):
+        if self._state is None or self._state.ended:
+            return
+        sel = self.choices_list.GetSelection()
+        if not (0 <= sel < len(self._state.choices)):
+            return
+        choice = self._state.choices[sel]
+        self.transcript.AppendText('PC: {}\n'.format(choice.text or '[Continue]'))
+        if choice.action_script:
+            self.transcript.AppendText('  [Action: {}]\n'.format(choice.action_script))
+        self._show_state(self._sim.choose_reply(choice.reply_index))
+
+    def _on_play(self, _event):
+        if self._state and self._state.sound:
+            play_resource_audio(self.resources, self._state.sound)
+
+
 class ConversationEditorPanel(wx.Panel):
     """DLG conversation tree with node editing, add/delete, and EditWorkspace sync."""
 
@@ -232,8 +333,8 @@ class ConversationEditorPanel(wx.Panel):
         self._populate_tree(model)
 
         outer = wx.BoxSizer(wx.VERTICAL)
+        bar = wx.WrapSizer(wx.HORIZONTAL)
         if self.editable:
-            bar = wx.BoxSizer(wx.HORIZONTAL)
             self.add_btn = wx.Button(self, -1, 'Add Node', style=wx.BU_EXACTFIT)
             self.copy_btn = wx.Button(self, -1, 'Copy Node', style=wx.BU_EXACTFIT)
             self.paste_link_btn = wx.Button(self, -1, 'Paste as Link', style=wx.BU_EXACTFIT)
@@ -256,9 +357,21 @@ class ConversationEditorPanel(wx.Panel):
                 self.move_up_btn, self.move_down_btn, self.del_btn,
                 self.dlg_props_btn, self.token_choice,
             ):
-                bar.Add(btn, 0, wx.RIGHT, 4)
-            bar.AddStretchSpacer(1)
-            outer.Add(bar, 0, wx.EXPAND | wx.ALL, 4)
+                bar.Add(btn, 0, wx.RIGHT | wx.BOTTOM, 4)
+
+        self.goto_orig_btn = wx.Button(self, -1, 'Go to Original', style=wx.BU_EXACTFIT)
+        self.goto_orig_btn.Bind(wx.EVT_BUTTON, lambda _e: self.goto_original(self._selected_node))
+        self.test_dlg_btn = wx.Button(self, -1, 'Test Dialog...', style=wx.BU_EXACTFIT)
+        self.test_dlg_btn.Enable(self.gff is not None)
+        self.test_dlg_btn.Bind(wx.EVT_BUTTON, self._on_test_dialog)
+        self.search_ctrl = wx.SearchCtrl(self, -1, size=(160, -1), style=wx.TE_PROCESS_ENTER)
+        self.search_ctrl.SetDescriptiveText('Find in dialog...')
+        self.search_ctrl.Bind(wx.EVT_SEARCHCTRL_SEARCH_BTN, lambda _e: self.find_next_node(self.search_ctrl.GetValue()))
+        self.search_ctrl.Bind(wx.EVT_TEXT_ENTER, lambda _e: self.find_next_node(self.search_ctrl.GetValue()))
+        bar.Add(self.goto_orig_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
+        bar.Add(self.test_dlg_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
+        bar.Add(self.search_ctrl, 0, wx.RIGHT | wx.BOTTOM, 4)
+        outer.Add(bar, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 4)
 
         outer.Add(self.tree, 1, wx.EXPAND)
 
@@ -310,8 +423,11 @@ class ConversationEditorPanel(wx.Panel):
         self.script_ctrl = wx.TextCtrl(panel, -1, '')
         act_btn = wx.Button(panel, -1, 'Edit/New', style=wx.BU_EXACTFIT)
         act_btn.Bind(wx.EVT_BUTTON, lambda _e: self._open_or_create_script(self.script_ctrl.GetValue(), False))
+        self.act_wizard_btn = wx.Button(panel, -1, 'Wizard...', style=wx.BU_EXACTFIT)
+        self.act_wizard_btn.Bind(wx.EVT_BUTTON, lambda _e: self._run_script_wizard(self.script_ctrl))
         act_row.Add(self.script_ctrl, 1, wx.EXPAND | wx.RIGHT, 4)
-        act_row.Add(act_btn, 0)
+        act_row.Add(act_btn, 0, wx.RIGHT, 4)
+        act_row.Add(self.act_wizard_btn, 0)
         grid.Add(act_row, 1, wx.EXPAND)
 
         grid.Add(wx.StaticText(panel, -1, 'Condition Script:'), 0, wx.ALIGN_CENTER_VERTICAL)
@@ -319,16 +435,22 @@ class ConversationEditorPanel(wx.Panel):
         self.active_ctrl = wx.TextCtrl(panel, -1, '')
         cond_btn = wx.Button(panel, -1, 'Edit/New', style=wx.BU_EXACTFIT)
         cond_btn.Bind(wx.EVT_BUTTON, lambda _e: self._open_or_create_script(self.active_ctrl.GetValue(), True))
+        self.cond_wizard_btn = wx.Button(panel, -1, 'Wizard...', style=wx.BU_EXACTFIT)
+        self.cond_wizard_btn.Bind(wx.EVT_BUTTON, lambda _e: self._run_script_wizard(self.active_ctrl))
         cond_row.Add(self.active_ctrl, 1, wx.EXPAND | wx.RIGHT, 4)
-        cond_row.Add(cond_btn, 0)
+        cond_row.Add(cond_btn, 0, wx.RIGHT, 4)
+        cond_row.Add(self.cond_wizard_btn, 0)
         grid.Add(cond_row, 1, wx.EXPAND)
 
         grid.Add(wx.StaticText(panel, -1, 'Sound / Anim:'), 0, wx.ALIGN_CENTER_VERTICAL)
         media_row = wx.BoxSizer(wx.HORIZONTAL)
         self.sound_ctrl = wx.TextCtrl(panel, -1, '')
         self.sound_ctrl.SetHint('Sound ResRef')
+        self.play_sound_btn = wx.Button(panel, -1, 'Play', style=wx.BU_EXACTFIT)
+        self.play_sound_btn.Bind(wx.EVT_BUTTON, self._on_play_sound)
         self.anim_ctrl = wx.SpinCtrl(panel, -1, min=0, max=255, initial=0)
-        media_row.Add(self.sound_ctrl, 1, wx.EXPAND | wx.RIGHT, 6)
+        media_row.Add(self.sound_ctrl, 1, wx.EXPAND | wx.RIGHT, 4)
+        media_row.Add(self.play_sound_btn, 0, wx.RIGHT, 6)
         media_row.Add(wx.StaticText(panel, -1, 'Anim:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
         media_row.Add(self.anim_ctrl, 0)
         grid.Add(media_row, 1, wx.EXPAND)
@@ -384,7 +506,7 @@ class ConversationEditorPanel(wx.Panel):
         self.tree.Expand(item)
 
     def on_select(self, event):
-        item = event.GetItem()
+        item = event.GetItem() if event is not None else self.tree.GetSelection()
         node = None
         if item is not None and item.IsOk():
             node = self.tree.GetItemData(item)
@@ -392,14 +514,16 @@ class ConversationEditorPanel(wx.Panel):
 
         if self._selected_node is None:
             self._hide_detail()
-            event.Skip()
+            if event is not None:
+                event.Skip()
             return
 
         if self.editable:
             self._load_node_into_editor(self._selected_node)
         else:
             self._load_node_into_readonly(self._selected_node)
-        event.Skip()
+        if event is not None:
+            event.Skip()
 
     def _load_node_into_editor(self, node):
         is_real = node.struct_path is not None and node.role in ('NPC', 'PC')
@@ -584,6 +708,113 @@ class ConversationEditorPanel(wx.Panel):
         dlg = _DialogPropsDialog(self, self.gff, self.entry, self.workspace)
         dlg.ShowModal()
         dlg.Destroy()
+
+    def _on_test_dialog(self, _event=None):
+        if self.gff is None:
+            return
+        dlg = DialogSimulatorDialog(
+            self, self.gff, resolver=self.resolver, resources=self.resources,
+        )
+        try:
+            dlg.ShowModal()
+        finally:
+            dlg.Destroy()
+
+    def _on_play_sound(self, _event=None):
+        if not hasattr(self, 'sound_ctrl'):
+            return False
+        ok, _msg = play_resource_audio(self.resources, self.sound_ctrl.GetValue().strip())
+        return ok
+
+    def _run_script_wizard(self, target_ctrl):
+        if not self.editable:
+            return
+        dlg = ScriptWizardDialog(self)
+        try:
+            if dlg.ShowModal() != wx.ID_OK or dlg.result is None:
+                return
+            resref, source = dlg.result
+        finally:
+            dlg.Destroy()
+        if self.resources is not None:
+            existing = self.resources.find_entry(resref, 'NSS', source='module')
+            if existing is None:
+                self.resources.add_module_resource(resref, 'NSS', source.encode('latin-1', errors='replace'))
+        target_ctrl.SetValue(resref)
+
+    def _iter_tree_items(self):
+        """Yield ``(tree_item, node)`` in pre-order across the dialogue tree."""
+        root = self.tree.GetRootItem()
+        stack = []
+        child = self.tree.GetFirstChild(root)
+        while child.IsOk():
+            stack.append(child)
+            child = self.tree.GetNextSibling(child)
+        stack.reverse()
+        while stack:
+            item = stack.pop()
+            node = self.tree.GetItemData(item)
+            yield item, node
+            children = []
+            c = self.tree.GetFirstChild(item)
+            while c.IsOk():
+                children.append(c)
+                c = self.tree.GetNextSibling(c)
+            for c in reversed(children):
+                stack.append(c)
+
+    def find_next_node(self, query):
+        """Select the next dialogue node whose text/speaker/script/comment matches *query*."""
+        needle = str(query or '').strip().lower()
+        if not needle:
+            return False
+        items = list(self._iter_tree_items())
+        if not items:
+            return False
+        cur = self.tree.GetSelection()
+        start = 0
+        for idx, (item, _node) in enumerate(items):
+            if item == cur:
+                start = (idx + 1) % len(items)
+                break
+        ordered = items[start:] + items[:start]
+        for item, node in ordered:
+            if node is None:
+                continue
+            hay = ' '.join((
+                str(getattr(node, 'text', '') or ''),
+                str(getattr(node, 'speaker', '') or ''),
+                str(getattr(node, 'script', '') or ''),
+                str(getattr(node, 'active_script', '') or ''),
+                str(getattr(node, 'comment', '') or ''),
+            )).lower()
+            if needle in hay:
+                self.tree.Select(item)
+                self._selected_node = node
+                self.on_select(None)
+                return True
+        return False
+
+    def goto_original(self, node):
+        """Jump from a Link node to the original non-link node with the same role & index."""
+        if node is None:
+            return False
+        target_role = getattr(node, 'role', None)
+        target_idx = getattr(node, 'index', None)
+        if target_role not in ('NPC', 'PC') or target_idx is None:
+            return False
+        for item, cand in self._iter_tree_items():
+            if (
+                cand is not None
+                and not getattr(cand, 'is_link', False)
+                and getattr(cand, 'role', None) == target_role
+                and getattr(cand, 'index', None) == target_idx
+            ):
+                self.tree.Select(item)
+                self._selected_node = cand
+                self.on_select(None)
+                return True
+        return False
 
     def _on_insert_token(self, _event):
         sel = self.token_choice.GetSelection()

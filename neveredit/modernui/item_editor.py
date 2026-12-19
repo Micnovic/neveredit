@@ -3,7 +3,15 @@
 import wx
 
 from neveredit.file.GFFFile import GFFStruct
-from .entity_widgets import VarTablePanel, execute_gff_updates, get_loc_text, set_loc_text
+from .entity_widgets import LocStringCtrl, VarTablePanel, execute_gff_updates, get_loc_text, set_loc_text
+from .icon_preview import load_item_icon_image
+from .preview_widgets import (
+    ITEM_PLT_FIELDS,
+    BitmapPreviewBox,
+    PLTColorPickerPanel,
+    create_model_preview,
+    resolve_item_model_resref,
+)
 from .twoda_resolver import TwoDAResolver
 
 
@@ -22,6 +30,7 @@ class ItemEditorPanel(wx.Panel):
         self.entry = entry
         self.workspace = workspace
         self.resources = resources
+        self.resolver = resolver
         self.twoda = TwoDAResolver(resources, resolver)
         self.editable = bool(
             workspace is not None
@@ -70,10 +79,12 @@ class ItemEditorPanel(wx.Panel):
         cur_base = max(0, int(self._val('BaseItem', 0) or 0))
         base_init = self.twoda.label_for('baseitems', cur_base, name_col='Name', label_col='label')
 
-        self.name_ctrl = wx.TextCtrl(panel, -1, get_loc_text(self._root, 'LocalizedName'))
+        self.name_ctrl = LocStringCtrl(panel, self._root, 'LocalizedName', resolver=self.resolver, editable=self.editable)
         self.tag_ctrl = wx.TextCtrl(panel, -1, str(self._val('Tag', '')))
         self.resref_ctrl = wx.TextCtrl(panel, -1, str(self._val('TemplateResRef', '')))
         self.base_item_ctrl = wx.ComboBox(panel, -1, value=base_init, choices=[d for _, d in base_opts])
+        self.base_item_ctrl.Bind(wx.EVT_COMBOBOX, lambda _e: self._refresh_previews())
+        self.base_item_ctrl.Bind(wx.EVT_TEXT, lambda _e: self._refresh_previews())
         self.cost_ctrl = wx.SpinCtrl(panel, -1, min=0, max=9999999, initial=max(0, int(self._val('Cost', 0) or 0)))
         self.add_cost_ctrl = wx.SpinCtrl(panel, -1, min=0, max=9999999, initial=max(0, int(self._val('AddCost', 0) or 0)))
         self.stack_ctrl = wx.SpinCtrl(panel, -1, min=1, max=999, initial=max(1, int(self._val('StackSize', 1) or 1)))
@@ -106,13 +117,19 @@ class ItemEditorPanel(wx.Panel):
             cb.Enable(self.editable)
             flags_row.Add(cb, 0, wx.RIGHT, 10)
 
-        self.desc_ctrl = wx.TextCtrl(
-            panel, -1, get_loc_text(self._root, 'DescIdentified'), style=wx.TE_MULTILINE,
+        self.desc_ctrl = LocStringCtrl(
+            panel, self._root, 'DescIdentified', resolver=self.resolver,
+            editable=self.editable, multiline=True,
         )
-        self.desc_ctrl.Enable(self.editable)
+
+        self.icon_preview = BitmapPreviewBox(panel, size=(96, 128), placeholder='No icon')
+
+        top_row = wx.BoxSizer(wx.HORIZONTAL)
+        top_row.Add(grid, 1, wx.EXPAND | wx.RIGHT, 8)
+        top_row.Add(self.icon_preview, 0, wx.ALIGN_TOP)
 
         sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(grid, 0, wx.EXPAND | wx.ALL, 8)
+        sizer.Add(top_row, 0, wx.EXPAND | wx.ALL, 8)
         sizer.Add(flags_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
         sizer.Add(wx.StaticText(panel, -1, 'Identified Description:'), 0, wx.LEFT | wx.RIGHT, 8)
         sizer.Add(self.desc_ctrl, 1, wx.EXPAND | wx.ALL, 8)
@@ -211,22 +228,47 @@ class ItemEditorPanel(wx.Panel):
             ('ModelPart1', 'Model Part 1:'),
             ('ModelPart2', 'Model Part 2:'),
             ('ModelPart3', 'Model Part 3:'),
-            ('Cloth1Color', 'Cloth 1 Color:'),
-            ('Cloth2Color', 'Cloth 2 Color:'),
-            ('Leather1Color', 'Leather 1 Color:'),
-            ('Leather2Color', 'Leather 2 Color:'),
-            ('Metal1Color', 'Metal 1 Color:'),
-            ('Metal2Color', 'Metal 2 Color:'),
         ):
             grid.Add(wx.StaticText(panel, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
             ctrl = wx.SpinCtrl(panel, -1, min=0, max=255, initial=max(0, min(255, int(self._val(field, 0) or 0))))
             ctrl.Enable(self.editable)
+            if field == 'ModelPart1':
+                ctrl.Bind(wx.EVT_SPINCTRL, lambda _e: self._refresh_previews())
             grid.Add(ctrl, 0)
             self.app_ctrls[field] = ctrl
-        sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(grid, 0, wx.ALL, 10)
-        panel.SetSizer(sizer)
+
+        plt_initial = {fn: int(self._val(fn, 0) or 0) for fn, _, _ in ITEM_PLT_FIELDS}
+        self.plt_picker = PLTColorPickerPanel(
+            panel, ITEM_PLT_FIELDS, initial_values=plt_initial,
+            resources=self.resources, editable=self.editable,
+        )
+        for fn, _, _ in ITEM_PLT_FIELDS:
+            self.app_ctrls[fn] = self.plt_picker.get_ctrl(fn)
+
+        left_col = wx.BoxSizer(wx.VERTICAL)
+        left_col.Add(grid, 0, wx.ALL, 8)
+        left_col.Add(wx.StaticText(panel, -1, 'PLT Colors:'), 0, wx.LEFT | wx.TOP, 8)
+        left_col.Add(self.plt_picker, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+
+        self.model_preview = create_model_preview(panel, resources=self.resources, size=(220, 220))
+
+        body = wx.BoxSizer(wx.HORIZONTAL)
+        body.Add(left_col, 0, wx.EXPAND)
+        body.Add(self.model_preview, 1, wx.EXPAND | wx.ALL, 8)
+        panel.SetSizer(body)
         nb.AddPage(panel, 'Appearance')
+        self._refresh_previews()
+
+    def _refresh_previews(self):
+        base_id = max(0, self._parse_id(self.base_item_ctrl, 0))
+        part1 = int(self.app_ctrls['ModelPart1'].GetValue()) if 'ModelPart1' in self.app_ctrls else int(self._val('ModelPart1', 1) or 1)
+        if hasattr(self, 'icon_preview'):
+            item_cls = self.twoda.cell('baseitems', base_id, 'ItemClass')
+            img = load_item_icon_image(self.resources, item_cls, part1) if (self.resources and item_cls) else None
+            self.icon_preview.set_image(img, fallback_text='No icon')
+        if hasattr(self, 'model_preview'):
+            mdl = resolve_item_model_resref(self.twoda, base_id, part1)
+            self.model_preview.set_model(mdl or None)
 
     def apply_changes(self):
         prop_structs = []
@@ -242,7 +284,7 @@ class ItemEditorPanel(wx.Panel):
             prop_structs.append(s)
 
         updates = [
-            ('LocalizedName', 'CExoLocString', set_loc_text(self._root, 'LocalizedName', self.name_ctrl.GetValue())),
+            ('LocalizedName', 'CExoLocString', self.name_ctrl.get_loc_value()),
             ('Tag', 'CExoString', self.tag_ctrl.GetValue()),
             ('TemplateResRef', 'ResRef', self.resref_ctrl.GetValue().strip()),
             ('BaseItem', 'INT', max(0, self._parse_id(self.base_item_ctrl, 0))),
@@ -254,7 +296,7 @@ class ItemEditorPanel(wx.Panel):
             ('Cursed', 'BYTE', 1 if self.cursed_cb.GetValue() else 0),
             ('Identified', 'BYTE', 1 if self.ident_cb.GetValue() else 0),
             ('Stolen', 'BYTE', 1 if self.stolen_cb.GetValue() else 0),
-            ('DescIdentified', 'CExoLocString', set_loc_text(self._root, 'DescIdentified', self.desc_ctrl.GetValue())),
+            ('DescIdentified', 'CExoLocString', self.desc_ctrl.get_loc_value()),
             ('PropertiesList', 'List', prop_structs),
         ]
         for field, ctrl in self.app_ctrls.items():

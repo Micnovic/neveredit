@@ -6,11 +6,23 @@ import wx
 from neveredit.file.GFFFile import GFFStruct
 from .entity_widgets import (
     InventoryPanel,
+    LocStringCtrl,
     ScriptHooksPanel,
     VarTablePanel,
     execute_gff_updates,
     get_loc_text,
     set_loc_text,
+)
+from .extra_viewers import parse_ssf_bytes
+from .icon_preview import load_portrait_image
+from .media_viewers import play_resource_audio
+from .preview_widgets import (
+    CREATURE_PLT_FIELDS,
+    BitmapPreviewBox,
+    PLTColorPickerPanel,
+    PortraitGalleryDialog,
+    create_model_preview,
+    resolve_creature_model_resref,
 )
 from .twoda_resolver import TwoDAResolver
 
@@ -82,6 +94,7 @@ class CreatureEditorPanel(wx.Panel):
         self.entry = entry
         self.workspace = workspace
         self.resources = resources
+        self.resolver = resolver
         self.twoda = TwoDAResolver(resources, resolver)
         self.editable = bool(
             workspace is not None
@@ -91,6 +104,8 @@ class CreatureEditorPanel(wx.Panel):
         )
         self._root = gff.getRoot()
         self._classes = self._read_classes()
+        self._class_spells = self._read_class_spells()
+        self._spec_abilities = self._read_spec_abilities()
         self._feats = self._read_feats()
         self._skills = self._read_skills()
         self._equip = self._read_equip()
@@ -99,6 +114,8 @@ class CreatureEditorPanel(wx.Panel):
         self._build_basic_tab(nb)
         self._build_stats_tab(nb)
         self._build_classes_tab(nb)
+        self._build_spells_tab(nb)
+        self._build_special_abilities_tab(nb)
         self._build_feats_tab(nb)
         self._build_skills_tab(nb)
         self._build_equipment_tab(nb)
@@ -136,11 +153,20 @@ class CreatureEditorPanel(wx.Panel):
         grid = wx.FlexGridSizer(cols=2, vgap=6, hgap=8)
         grid.AddGrowableCol(1, 1)
 
-        self.first_ctrl = wx.TextCtrl(panel, -1, get_loc_text(self._root, 'FirstName'))
-        self.last_ctrl = wx.TextCtrl(panel, -1, get_loc_text(self._root, 'LastName'))
+        self.first_ctrl = LocStringCtrl(panel, self._root, 'FirstName', resolver=self.resolver, editable=self.editable)
+        self.last_ctrl = LocStringCtrl(panel, self._root, 'LastName', resolver=self.resolver, editable=self.editable)
         self.tag_ctrl = wx.TextCtrl(panel, -1, str(self._val('Tag', '')))
         self.resref_ctrl = wx.TextCtrl(panel, -1, str(self._val('TemplateResRef', '')))
         self.conv_ctrl = wx.TextCtrl(panel, -1, str(self._val('Conversation', '')))
+        self.portrait_ctrl = wx.TextCtrl(panel, -1, self._resolve_initial_portrait())
+        self.portrait_ctrl.Enable(self.editable)
+        self.portrait_ctrl.Bind(wx.EVT_TEXT, lambda _e: self._refresh_portrait_preview())
+        portrait_row = wx.BoxSizer(wx.HORIZONTAL)
+        portrait_row.Add(self.portrait_ctrl, 1, wx.EXPAND | wx.RIGHT, 4)
+        self.portrait_browse_btn = wx.Button(panel, -1, 'Browse...', style=wx.BU_EXACTFIT)
+        self.portrait_browse_btn.Enable(self.editable)
+        self.portrait_browse_btn.Bind(wx.EVT_BUTTON, self._on_browse_portrait)
+        portrait_row.Add(self.portrait_browse_btn, 0)
         self.race_ctrl = _make_id_combo(
             panel, int(self._val('Race', 6) or 0),
             self.twoda.options('racialtypes'), self.editable,
@@ -150,11 +176,19 @@ class CreatureEditorPanel(wx.Panel):
             self.twoda.options('appearance', name_col='STRING_REF', label_col='LABEL'),
             self.editable,
         )
+        self.app_ctrl.Bind(wx.EVT_COMBOBOX, lambda _e: self._refresh_model_preview())
+        self.app_ctrl.Bind(wx.EVT_TEXT, lambda _e: self._refresh_model_preview())
         self.soundset_ctrl = _make_id_combo(
             panel, int(self._val('SoundSetFile', 0) or 0),
             self.twoda.options('soundset', name_col='STRREF', label_col='LABEL'),
             self.editable,
         )
+        self.soundset_play_btn = wx.Button(panel, -1, 'Play', style=wx.BU_EXACTFIT)
+        self.soundset_play_btn.Enable(self.resources is not None)
+        self.soundset_play_btn.Bind(wx.EVT_BUTTON, self._on_play_soundset)
+        soundset_row = wx.BoxSizer(wx.HORIZONTAL)
+        soundset_row.Add(self.soundset_ctrl, 1, wx.EXPAND | wx.RIGHT, 4)
+        soundset_row.Add(self.soundset_play_btn, 0)
         self.faction_ctrl = wx.SpinCtrl(panel, -1, min=0, max=65535, initial=max(0, int(self._val('FactionID', 2) or 0)))
         self.good_evil_ctrl = wx.SpinCtrl(panel, -1, min=0, max=100, initial=max(0, min(100, int(self._val('GoodEvil', 50) or 50))))
         self.law_chaos_ctrl = wx.SpinCtrl(panel, -1, min=0, max=100, initial=max(0, min(100, int(self._val('LawfulChaotic', 50) or 50))))
@@ -165,9 +199,26 @@ class CreatureEditorPanel(wx.Panel):
             ('Tag:', self.tag_ctrl),
             ('TemplateResRef:', self.resref_ctrl),
             ('Conversation:', self.conv_ctrl),
+        ):
+            grid.Add(wx.StaticText(panel, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
+            ctrl.Enable(self.editable)
+            grid.Add(ctrl, 1, wx.EXPAND)
+
+        grid.Add(wx.StaticText(panel, -1, 'Portrait:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(portrait_row, 1, wx.EXPAND)
+
+        for label, ctrl in (
             ('Race:', self.race_ctrl),
             ('Appearance:', self.app_ctrl),
-            ('SoundSet:', self.soundset_ctrl),
+        ):
+            grid.Add(wx.StaticText(panel, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
+            ctrl.Enable(self.editable)
+            grid.Add(ctrl, 1, wx.EXPAND)
+
+        grid.Add(wx.StaticText(panel, -1, 'SoundSet:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(soundset_row, 1, wx.EXPAND)
+
+        for label, ctrl in (
             ('Faction ID:', self.faction_ctrl),
             ('Good/Evil (0-100):', self.good_evil_ctrl),
             ('Law/Chaos (0-100):', self.law_chaos_ctrl),
@@ -187,11 +238,85 @@ class CreatureEditorPanel(wx.Panel):
             cb.Enable(self.editable)
             flags.Add(cb, 0, wx.RIGHT, 10)
 
-        sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(grid, 0, wx.EXPAND | wx.ALL, 8)
-        sizer.Add(flags, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
-        panel.SetSizer(sizer)
+        plt_initial = {fn: int(self._val(fn, 0) or 0) for fn, _, _ in CREATURE_PLT_FIELDS}
+        self.plt_picker = PLTColorPickerPanel(
+            panel, CREATURE_PLT_FIELDS, initial_values=plt_initial,
+            resources=self.resources, editable=self.editable,
+        )
+
+        left_col = wx.BoxSizer(wx.VERTICAL)
+        left_col.Add(grid, 0, wx.EXPAND | wx.ALL, 8)
+        left_col.Add(flags, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+        left_col.Add(wx.StaticText(panel, -1, 'PLT Colors:'), 0, wx.LEFT | wx.TOP, 8)
+        left_col.Add(self.plt_picker, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+
+        right_col = wx.BoxSizer(wx.VERTICAL)
+        self.portrait_preview = BitmapPreviewBox(panel, size=(120, 180), placeholder='No portrait')
+        self.model_preview = create_model_preview(panel, resources=self.resources, size=(200, 200))
+        right_col.Add(self.portrait_preview, 0, wx.ALIGN_CENTER | wx.BOTTOM, 8)
+        right_col.Add(self.model_preview, 1, wx.EXPAND)
+
+        body = wx.BoxSizer(wx.HORIZONTAL)
+        body.Add(left_col, 1, wx.EXPAND)
+        body.Add(right_col, 0, wx.EXPAND | wx.ALL, 8)
+        panel.SetSizer(body)
         nb.AddPage(panel, 'Basic')
+
+        self._refresh_portrait_preview()
+        self._refresh_model_preview()
+
+    def _resolve_initial_portrait(self):
+        p = str(self._val('Portrait', '') or '').strip()
+        if p:
+            return p
+        pid = self._val('PortraitId', None)
+        if pid is not None and self.twoda is not None:
+            base = self.twoda.cell('portraits', int(pid), 'BaseResRef')
+            if base:
+                return base
+        return ''
+
+    def _refresh_portrait_preview(self):
+        resref = self.portrait_ctrl.GetValue().strip()
+        img = load_portrait_image(self.resources, resref) if (self.resources and resref) else None
+        self.portrait_preview.set_image(img, fallback_text='No portrait')
+
+    def _refresh_model_preview(self):
+        app_id = _parse_id_combo(self.app_ctrl, 6)
+        mdl = resolve_creature_model_resref(self.twoda, app_id)
+        self.model_preview.set_model(mdl or None)
+
+    def _on_browse_portrait(self, _event):
+        if not self.editable:
+            return
+        dlg = PortraitGalleryDialog(self, resources=self.resources, current_resref=self.portrait_ctrl.GetValue())
+        try:
+            if dlg.ShowModal() == wx.ID_OK and dlg.selected_resref:
+                self.portrait_ctrl.SetValue(dlg.selected_resref)
+                self._refresh_portrait_preview()
+        finally:
+            dlg.Destroy()
+
+    def _on_play_soundset(self, _event=None):
+        if self.resources is None:
+            return False
+        ss_id = _parse_id_combo(self.soundset_ctrl, 0)
+        ssf_resref = self.twoda.cell('soundset', ss_id, 'RESREF').lower()
+        if not ssf_resref:
+            return False
+        entry = self.resources.find_entry(ssf_resref, 'SSF')
+        if entry is None:
+            return False
+        rows = parse_ssf_bytes(self.resources.read_bytes(entry))
+        preferred_slots = (34, 33, 1, 0)  # Hello, Selected, Battlecry 1, Attack
+        by_slot = {slot: res for slot, res, _sr in rows if res}
+        sound = next((by_slot[s] for s in preferred_slots if s in by_slot), '')
+        if not sound and by_slot:
+            sound = next(iter(by_slot.values()))
+        if not sound:
+            return False
+        ok, _msg = play_resource_audio(self.resources, sound)
+        return ok
 
     def _build_stats_tab(self, nb):
         panel = wx.Panel(nb)
@@ -230,6 +355,181 @@ class CreatureEditorPanel(wx.Panel):
                     int(s.entries.get('ClassLevel', (1,))[0] or 1),
                 ))
         return out
+
+    def _read_class_spells(self):
+        """Read ``KnownList0..9`` and ``MemorizedList0..9`` for each ClassList entry."""
+        out = []
+        for s in (self._root.entries.get('ClassList', ([],))[0] or []):
+            if not isinstance(s, GFFStruct):
+                continue
+            known = {}
+            mem = {}
+            for lvl in range(10):
+                k_items = s.entries.get('KnownList{}'.format(lvl), ([],))[0] or []
+                if k_items:
+                    known[lvl] = [
+                        (int(it.entries.get('Spell', (0,))[0] or 0),
+                         int(it.entries.get('SpellFlags', (1,))[0] or 1),
+                         int(it.entries.get('SpellMetaMagic', (0,))[0] or 0))
+                        for it in k_items if isinstance(it, GFFStruct)
+                    ]
+                m_items = s.entries.get('MemorizedList{}'.format(lvl), ([],))[0] or []
+                if m_items:
+                    mem[lvl] = [
+                        (int(it.entries.get('Spell', (0,))[0] or 0),
+                         int(it.entries.get('SpellFlags', (1,))[0] or 1),
+                         int(it.entries.get('SpellMetaMagic', (0,))[0] or 0))
+                        for it in m_items if isinstance(it, GFFStruct)
+                    ]
+            out.append({'known': known, 'memorized': mem})
+        return out
+
+    def _read_spec_abilities(self):
+        out = []
+        for s in (self._root.entries.get('SpecAbilityList', ([],))[0] or []):
+            if isinstance(s, GFFStruct):
+                out.append((
+                    int(s.entries.get('Spell', (0,))[0] or 0),
+                    int(s.entries.get('SpellCasterLevel', (1,))[0] or 1),
+                    int(s.entries.get('SpellFlags', (1,))[0] or 1),
+                ))
+        return out
+
+    def _build_spells_tab(self, nb):
+        panel = wx.Panel(nb)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+
+        filter_row = wx.BoxSizer(wx.HORIZONTAL)
+        class_choices = [
+            '{}: {}'.format(i, self.twoda.label_for('classes', cid))
+            for i, (cid, _lvl) in enumerate(self._classes)
+        ] or ['0: (No class)']
+        self.spell_class_choice = wx.Choice(panel, -1, choices=class_choices)
+        self.spell_class_choice.SetSelection(0)
+        self.spell_level_choice = wx.Choice(panel, -1, choices=['Level {}'.format(i) for i in range(10)])
+        self.spell_level_choice.SetSelection(0)
+        self.spell_kind_choice = wx.Choice(panel, -1, choices=['Memorized', 'Known'])
+        self.spell_kind_choice.SetSelection(0)
+        for ctrl in (self.spell_class_choice, self.spell_level_choice, self.spell_kind_choice):
+            ctrl.Bind(wx.EVT_CHOICE, lambda _e: self._refresh_spells())
+        filter_row.Add(wx.StaticText(panel, -1, 'Class:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        filter_row.Add(self.spell_class_choice, 1, wx.RIGHT, 8)
+        filter_row.Add(wx.StaticText(panel, -1, 'Circle:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        filter_row.Add(self.spell_level_choice, 0, wx.RIGHT, 8)
+        filter_row.Add(self.spell_kind_choice, 0)
+        sizer.Add(filter_row, 0, wx.EXPAND | wx.ALL, 6)
+
+        self.spell_list = wx.ListCtrl(panel, -1, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
+        self.spell_list.InsertColumn(0, 'Spell', width=260)
+        self.spell_list.InsertColumn(1, 'MetaMagic', width=90)
+        self.spell_list.InsertColumn(2, 'Flags', width=70)
+        sizer.Add(self.spell_list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 6)
+
+        if self.editable:
+            spell_opts = self.twoda.options('spells', name_col='Name', label_col='Label')
+            row = wx.BoxSizer(wx.HORIZONTAL)
+            self.spell_add_ctrl = wx.ComboBox(panel, -1, value='0', choices=[d for _, d in spell_opts[:500]])
+            add_btn = wx.Button(panel, -1, 'Add Spell', style=wx.BU_EXACTFIT)
+            del_btn = wx.Button(panel, -1, 'Remove', style=wx.BU_EXACTFIT)
+            add_btn.Bind(wx.EVT_BUTTON, self._on_add_spell)
+            del_btn.Bind(wx.EVT_BUTTON, self._on_del_spell)
+            row.Add(self.spell_add_ctrl, 1, wx.RIGHT, 6)
+            row.Add(add_btn, 0, wx.RIGHT, 4)
+            row.Add(del_btn, 0)
+            sizer.Add(row, 0, wx.EXPAND | wx.ALL, 6)
+
+        panel.SetSizer(sizer)
+        self._refresh_spells()
+        nb.AddPage(panel, 'Spells')
+
+    def _current_spell_bucket(self):
+        cidx = max(0, self.spell_class_choice.GetSelection())
+        while len(self._class_spells) <= cidx:
+            self._class_spells.append({'known': {}, 'memorized': {}})
+        kind = 'memorized' if self.spell_kind_choice.GetSelection() == 0 else 'known'
+        lvl = max(0, min(9, self.spell_level_choice.GetSelection()))
+        return self._class_spells[cidx][kind].setdefault(lvl, [])
+
+    def _refresh_spells(self):
+        self.spell_list.DeleteAllItems()
+        bucket = self._current_spell_bucket()
+        for sid, flags, meta in bucket:
+            label = self.twoda.label_for('spells', sid, name_col='Name', label_col='Label')
+            r = self.spell_list.InsertItem(self.spell_list.GetItemCount(), label)
+            self.spell_list.SetItem(r, 1, str(meta))
+            self.spell_list.SetItem(r, 2, str(flags))
+
+    def add_spell(self, spell_id, class_index=0, level=0, kind='memorized', flags=1, metamagic=0):
+        while len(self._class_spells) <= class_index:
+            self._class_spells.append({'known': {}, 'memorized': {}})
+        self._class_spells[class_index][kind].setdefault(int(level), []).append(
+            (int(spell_id), int(flags), int(metamagic))
+        )
+        self._refresh_spells()
+
+    def _on_add_spell(self, _event):
+        sid = max(0, _parse_id_combo(self.spell_add_ctrl, 0))
+        bucket = self._current_spell_bucket()
+        bucket.append((sid, 1, 0))
+        self._refresh_spells()
+
+    def _on_del_spell(self, _event):
+        idx = self.spell_list.GetFirstSelected()
+        bucket = self._current_spell_bucket()
+        if 0 <= idx < len(bucket):
+            bucket.pop(idx)
+            self._refresh_spells()
+
+    def _build_special_abilities_tab(self, nb):
+        panel = wx.Panel(nb)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        self.spec_list = wx.ListCtrl(panel, -1, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
+        self.spec_list.InsertColumn(0, 'Special Ability (Spell)', width=260)
+        self.spec_list.InsertColumn(1, 'Caster Level', width=95)
+        self.spec_list.InsertColumn(2, 'Flags', width=70)
+        sizer.Add(self.spec_list, 1, wx.EXPAND | wx.ALL, 6)
+
+        if self.editable:
+            spell_opts = self.twoda.options('spells', name_col='Name', label_col='Label')
+            row = wx.BoxSizer(wx.HORIZONTAL)
+            self.spec_add_ctrl = wx.ComboBox(panel, -1, value='0', choices=[d for _, d in spell_opts[:500]])
+            self.spec_lvl_ctrl = wx.SpinCtrl(panel, -1, min=1, max=40, initial=1, size=(60, -1))
+            add_btn = wx.Button(panel, -1, 'Add Ability', style=wx.BU_EXACTFIT)
+            del_btn = wx.Button(panel, -1, 'Remove', style=wx.BU_EXACTFIT)
+            add_btn.Bind(wx.EVT_BUTTON, self._on_add_spec)
+            del_btn.Bind(wx.EVT_BUTTON, self._on_del_spec)
+            row.Add(self.spec_add_ctrl, 1, wx.RIGHT, 4)
+            row.Add(wx.StaticText(panel, -1, 'CL:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 2)
+            row.Add(self.spec_lvl_ctrl, 0, wx.RIGHT, 6)
+            row.Add(add_btn, 0, wx.RIGHT, 4)
+            row.Add(del_btn, 0)
+            sizer.Add(row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
+
+        panel.SetSizer(sizer)
+        self._refresh_spec_abilities()
+        nb.AddPage(panel, 'Special Abilities')
+
+    def _refresh_spec_abilities(self):
+        self.spec_list.DeleteAllItems()
+        for sid, clvl, flags in self._spec_abilities:
+            label = self.twoda.label_for('spells', sid, name_col='Name', label_col='Label')
+            r = self.spec_list.InsertItem(self.spec_list.GetItemCount(), label)
+            self.spec_list.SetItem(r, 1, str(clvl))
+            self.spec_list.SetItem(r, 2, str(flags))
+
+    def add_special_ability(self, spell_id, caster_level=1, flags=1):
+        self._spec_abilities.append((int(spell_id), int(caster_level), int(flags)))
+        self._refresh_spec_abilities()
+
+    def _on_add_spec(self, _event):
+        sid = max(0, _parse_id_combo(self.spec_add_ctrl, 0))
+        self.add_special_ability(sid, int(self.spec_lvl_ctrl.GetValue()), 1)
+
+    def _on_del_spec(self, _event):
+        idx = self.spec_list.GetFirstSelected()
+        if 0 <= idx < len(self._spec_abilities):
+            self._spec_abilities.pop(idx)
+            self._refresh_spec_abilities()
 
     def _build_classes_tab(self, nb):
         panel = wx.Panel(nb)
@@ -400,11 +700,41 @@ class CreatureEditorPanel(wx.Panel):
 
     def apply_changes(self):
         class_structs = []
-        for cid, lvl in self._classes:
+        for idx, (cid, lvl) in enumerate(self._classes):
             s = GFFStruct(2)
             s.add('Class', int(cid), 'INT')
             s.add('ClassLevel', int(lvl), 'SHORT')
+            if idx < len(self._class_spells):
+                cs = self._class_spells[idx]
+                for slvl, items in sorted(cs['known'].items()):
+                    if items:
+                        lst = []
+                        for sid, flags, meta in items:
+                            st = GFFStruct(3)
+                            st.add('Spell', int(sid), 'WORD')
+                            st.add('SpellFlags', int(flags), 'BYTE')
+                            st.add('SpellMetaMagic', int(meta), 'BYTE')
+                            lst.append(st)
+                        s.add('KnownList{}'.format(slvl), lst, 'List')
+                for slvl, items in sorted(cs['memorized'].items()):
+                    if items:
+                        lst = []
+                        for sid, flags, meta in items:
+                            st = GFFStruct(3)
+                            st.add('Spell', int(sid), 'WORD')
+                            st.add('SpellFlags', int(flags), 'BYTE')
+                            st.add('SpellMetaMagic', int(meta), 'BYTE')
+                            lst.append(st)
+                        s.add('MemorizedList{}'.format(slvl), lst, 'List')
             class_structs.append(s)
+
+        spec_structs = []
+        for sid, clvl, flags in self._spec_abilities:
+            s = GFFStruct(4)
+            s.add('Spell', int(sid), 'WORD')
+            s.add('SpellCasterLevel', max(1, min(255, int(clvl))), 'BYTE')
+            s.add('SpellFlags', max(0, min(255, int(flags))), 'BYTE')
+            spec_structs.append(s)
 
         feat_structs = []
         for fid in self._feats:
@@ -427,8 +757,8 @@ class CreatureEditorPanel(wx.Panel):
                 equip_structs.append(s)
 
         updates = [
-            ('FirstName', 'CExoLocString', set_loc_text(self._root, 'FirstName', self.first_ctrl.GetValue())),
-            ('LastName', 'CExoLocString', set_loc_text(self._root, 'LastName', self.last_ctrl.GetValue())),
+            ('FirstName', 'CExoLocString', self.first_ctrl.get_loc_value()),
+            ('LastName', 'CExoLocString', self.last_ctrl.get_loc_value()),
             ('Tag', 'CExoString', self.tag_ctrl.GetValue()),
             ('TemplateResRef', 'ResRef', self.resref_ctrl.GetValue().strip()),
             ('Conversation', 'ResRef', self.conv_ctrl.GetValue().strip()),
@@ -445,8 +775,16 @@ class CreatureEditorPanel(wx.Panel):
             ('FeatList', 'List', feat_structs),
             ('Equip_ItemList', 'List', equip_structs),
         ]
+        if spec_structs or 'SpecAbilityList' in self._root.entries:
+            updates.append(('SpecAbilityList', 'List', spec_structs))
         if self._skills:
             updates.append(('SkillList', 'List', skill_structs))
+        portrait_val = self.portrait_ctrl.GetValue().strip()
+        if 'Portrait' in self._root.entries or portrait_val:
+            updates.append(('Portrait', 'ResRef', portrait_val))
+        for field, val in self.plt_picker.get_values().items():
+            if field in self._root.entries or val != 0:
+                updates.append((field, 'BYTE', int(val)))
         for field, ctrl in self.stat_ctrls.items():
             gff_type = 'SHORT' if field == 'HitPoints' else 'BYTE'
             updates.append((field, gff_type, int(ctrl.GetValue())))
