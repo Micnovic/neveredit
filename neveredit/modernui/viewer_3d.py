@@ -116,6 +116,7 @@ class Area3DViewer(wx.Panel):
         self._fallback = None
         self._tool_mode = 'select'
         self._gizmo_mode = None  # None | 'move' | 'rotate' | 'scale'
+        self._gizmo_style = 'classic'  # 'classic' | 'visual_transform'
         self._active_gizmo_axis = None
         self._marquee_rect = None
         self._start_preview_point = None
@@ -207,6 +208,13 @@ class Area3DViewer(wx.Panel):
             self.gizmo_button.Bind(wx.EVT_BUTTON, self._on_cycle_gizmo)
             toolbar.Add(self.gizmo_button, 0, wx.ALL, 2)
             self._edit_buttons['gizmo'] = self.gizmo_button
+
+            self.gizmo_style_choice = wx.Choice(
+                self, -1, choices=['Classic Gizmo', 'Visual Transform (EE)'],
+            )
+            self.gizmo_style_choice.SetSelection(0)
+            self.gizmo_style_choice.Bind(wx.EVT_CHOICE, self._on_gizmo_style_changed)
+            toolbar.Add(self.gizmo_style_choice, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 2)
 
             toolbar.AddSpacer(6)
             for key, label, handler in (
@@ -515,6 +523,12 @@ class Area3DViewer(wx.Panel):
         dlg.SetSizerAndFit(sizer)
         dlg.ShowModal()
         dlg.Destroy()
+
+    def _on_gizmo_style_changed(self, _event=None):
+        sel = self.gizmo_style_choice.GetSelection() if hasattr(self, 'gizmo_style_choice') else 0
+        self._gizmo_style = 'visual_transform' if sel == 1 else 'classic'
+        self._active_gizmo_axis = None
+        self.canvas.Refresh()
 
     def _on_cycle_gizmo(self, _event=None):
         order = (None, 'move', 'rotate', 'scale')
@@ -1295,6 +1309,7 @@ class Area3DViewer(wx.Panel):
                 selected_pts = [(x + lmx, y + lmy, z + lmz) for (x, y, z) in selected_pts]
             gizmo = {
                 'mode': self._gizmo_mode,
+                'style': self._gizmo_style,
                 'origin': (cx, cy, cz),
                 'size': max(1.8, min(6.0, self.camera.distance * 0.12)),
                 'active_axis': self._active_gizmo_axis,
@@ -1411,7 +1426,13 @@ class Area3DViewer(wx.Panel):
         p0 = world_to_screen(self.camera, ox, oy, oz, width, height)
         if p0 is None:
             return None
-        if self._gizmo_mode in ('move', 'scale'):
+        if self._gizmo_mode == 'scale' and self._gizmo_style == 'classic':
+            d = size * 0.65
+            p1 = world_to_screen(self.camera, ox + d, oy + d, oz + d, width, height)
+            if p1 is not None and self._point_to_seg_dist2(sx, sy, p0[0], p0[1], p1[0], p1[1]) <= threshold * threshold:
+                return 'uniform'
+            return None
+        if self._gizmo_mode == 'move' or (self._gizmo_mode == 'scale' and self._gizmo_style == 'visual_transform'):
             best_axis = None
             best_d2 = threshold * threshold
             for axis_name, (dx, dy, dz) in (
@@ -1427,6 +1448,25 @@ class Area3DViewer(wx.Panel):
                     best_d2 = d2
                     best_axis = axis_name
             return best_axis
+        if self._gizmo_mode == 'rotate' and self._gizmo_style == 'visual_transform':
+            best_ring = None
+            best_d2 = threshold * threshold
+            for ring_name, pts_fn in (
+                ('rz', lambda a: (ox + size * math.cos(a), oy + size * math.sin(a), oz + 0.15)),
+                ('rx', lambda a: (ox, oy + size * math.cos(a), oz + 0.15 + size * math.sin(a))),
+                ('ry', lambda a: (ox + size * math.cos(a), oy, oz + 0.15 + size * math.sin(a))),
+            ):
+                for i in range(36):
+                    ang = 2.0 * math.pi * i / 36.0
+                    wx_, wy_, wz_ = pts_fn(ang)
+                    pr = world_to_screen(self.camera, wx_, wy_, wz_, width, height)
+                    if pr is None:
+                        continue
+                    d2 = (sx - pr[0]) ** 2 + (sy - pr[1]) ** 2
+                    if d2 <= best_d2:
+                        best_d2 = d2
+                        best_ring = ring_name
+            return best_ring
         if self._gizmo_mode == 'rotate':
             best_d2 = threshold * threshold
             for i in range(36):

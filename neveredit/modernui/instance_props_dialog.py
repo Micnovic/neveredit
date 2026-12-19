@@ -5,6 +5,7 @@ import math
 import wx
 
 from neveredit.edit import Command, FieldStep, GFFPath, ListItemStep, normalize_loc_string, resolve_node
+from neveredit.edit.area_commands import build_visual_transform_struct, read_visual_transform
 from neveredit.file.GFFFile import GFFStruct
 
 
@@ -326,6 +327,25 @@ class InstancePropertiesDialog(wx.Dialog):
         self.var_tab = _VarTableTab(self.notebook, self._struct)
         self.notebook.AddPage(self.var_tab, 'Variables')
 
+        vt_panel = wx.Panel(self.notebook)
+        vt_grid = wx.FlexGridSizer(cols=2, vgap=6, hgap=10)
+        vt_grid.AddGrowableCol(1, 1)
+        vt_data = read_visual_transform(self._struct)
+        self.vt_ctrls = {}
+        for key, label in (
+            ('scale_x', 'Scale X:'), ('scale_y', 'Scale Y:'), ('scale_z', 'Scale Z:'),
+            ('rotate_x', 'Rotate X (deg):'), ('rotate_y', 'Rotate Y (deg):'), ('rotate_z', 'Rotate Z (deg):'),
+            ('translate_x', 'Translate X:'), ('translate_y', 'Translate Y:'), ('translate_z', 'Translate Z:'),
+        ):
+            vt_grid.Add(wx.StaticText(vt_panel, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
+            tc = wx.TextCtrl(vt_panel, -1, '{:.3f}'.format(vt_data[key]))
+            vt_grid.Add(tc, 1, wx.EXPAND)
+            self.vt_ctrls[key] = tc
+        vt_sizer = wx.BoxSizer(wx.VERTICAL)
+        vt_sizer.Add(vt_grid, 0, wx.EXPAND | wx.ALL, 10)
+        vt_panel.SetSizer(vt_sizer)
+        self.notebook.AddPage(vt_panel, 'Visual Transform (EE)')
+
         btns = self.CreateButtonSizer(wx.OK | wx.CANCEL)
         self.Bind(wx.EVT_BUTTON, self._on_ok, id=wx.ID_OK)
 
@@ -383,6 +403,13 @@ class InstancePropertiesDialog(wx.Dialog):
                 updates.append((field, 'ResRef', tc.GetValue().strip()))
 
         updates.append(('VarTable', 'List', build_var_table(self.var_tab.get_rows())))
+        vt_out = {k: float(tc.GetValue()) for k, tc in self.vt_ctrls.items()}
+        if (
+            any(abs(vt_out[k] - 1.0) > 1e-4 for k in ('scale_x', 'scale_y', 'scale_z'))
+            or any(abs(vt_out[k]) > 1e-4 for k in ('rotate_x', 'rotate_y', 'rotate_z', 'translate_x', 'translate_y', 'translate_z'))
+            or 'ObjectVisualTransform' in self._struct.entries
+        ):
+            updates.append(('ObjectVisualTransform', 'Struct', build_visual_transform_struct(vt_out)))
 
         cmd = EditInstancePropertiesCommand(self.git_gff, self.list_name, self.list_index, updates)
         if self.workspace is not None and self.git_key is not None:

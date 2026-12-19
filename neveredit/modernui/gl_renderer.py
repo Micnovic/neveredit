@@ -550,42 +550,66 @@ class GLRenderer:
         origin = gizmo.get('origin')
         if not mode or not origin:
             return
+        style = gizmo.get('style', 'classic')
         ox, oy, oz = (float(origin[0]), float(origin[1]), float(origin[2]))
         size = float(gizmo.get('size', 2.5))
         active = gizmo.get('active_axis')
         glDisable(GL_DEPTH_TEST)
         glLineWidth(2.5)
-        if mode in ('move', 'scale'):
+        if mode == 'move' or (mode == 'scale' and style == 'visual_transform'):
             axes = (
                 ('x', (1.0, 0.25, 0.25), (size, 0.0, 0.0)),
                 ('y', (0.25, 1.0, 0.35), (0.0, size, 0.0)),
                 ('z', (0.30, 0.60, 1.0), (0.0, 0.0, size)),
             )
             for axis_name, col, (dx, dy, dz) in axes:
-                if active == axis_name:
-                    glColor3f(1.0, 1.0, 0.35)
-                else:
-                    glColor3f(*col)
+                glColor3f(1.0, 1.0, 0.35) if active == axis_name else glColor3f(*col)
                 glBegin(GL_LINES)
                 glVertex3f(ox, oy, oz)
                 glVertex3f(ox + dx, oy + dy, oz + dz)
                 glEnd()
-                # Small tip diamond/cross
                 tip = 0.22 * (size / 2.5)
                 tx, ty, tz = ox + dx, oy + dy, oz + dz
                 glBegin(GL_LINES)
-                glVertex3f(tx - tip, ty, tz)
-                glVertex3f(tx + tip, ty, tz)
-                glVertex3f(tx, ty - tip, tz)
-                glVertex3f(tx, ty + tip, tz)
-                glVertex3f(tx, ty, tz - tip)
-                glVertex3f(tx, ty, tz + tip)
+                glVertex3f(tx - tip, ty, tz); glVertex3f(tx + tip, ty, tz)
+                glVertex3f(tx, ty - tip, tz); glVertex3f(tx, ty + tip, tz)
+                glVertex3f(tx, ty, tz - tip); glVertex3f(tx, ty, tz + tip)
                 glEnd()
+        elif mode == 'scale' and style == 'classic':
+            # Classic uniform scale: single diagonal handle + central diamond
+            glColor3f(1.0, 1.0, 0.35) if active == 'uniform' else glColor3f(0.95, 0.78, 0.25)
+            d = size * 0.65
+            glBegin(GL_LINES)
+            glVertex3f(ox, oy, oz)
+            glVertex3f(ox + d, oy + d, oz + d)
+            glEnd()
+            tip = 0.30 * (size / 2.5)
+            for cx, cy, cz in ((ox, oy, oz), (ox + d, oy + d, oz + d)):
+                glBegin(GL_LINES)
+                glVertex3f(cx - tip, cy, cz); glVertex3f(cx + tip, cy, cz)
+                glVertex3f(cx, cy - tip, cz); glVertex3f(cx, cy + tip, cz)
+                glVertex3f(cx, cy, cz - tip); glVertex3f(cx, cy, cz + tip)
+                glEnd()
+        elif mode == 'rotate' and style == 'visual_transform':
+            # 3-axis rotation rings: rx (YZ red), ry (XZ green), rz (XY blue)
+            segs = 36
+            glColor3f(1.0, 1.0, 0.35) if active == 'rz' else glColor3f(0.30, 0.60, 1.0)
+            self._draw_circle_xy(ox, oy, oz + 0.15, size, segments=segs)
+            glColor3f(1.0, 1.0, 0.35) if active == 'rx' else glColor3f(1.0, 0.25, 0.25)
+            glBegin(GL_LINE_LOOP)
+            for i in range(segs):
+                a = 2.0 * math.pi * i / segs
+                glVertex3f(ox, oy + size * math.cos(a), oz + 0.15 + size * math.sin(a))
+            glEnd()
+            glColor3f(1.0, 1.0, 0.35) if active == 'ry' else glColor3f(0.25, 1.0, 0.35)
+            glBegin(GL_LINE_LOOP)
+            for i in range(segs):
+                a = 2.0 * math.pi * i / segs
+                glVertex3f(ox + size * math.cos(a), oy, oz + 0.15 + size * math.sin(a))
+            glEnd()
         elif mode == 'rotate':
-            if active == 'ring':
-                glColor3f(1.0, 1.0, 0.35)
-            else:
-                glColor3f(0.35, 0.80, 1.0)
+            # Classic single Z-axis rotation ring
+            glColor3f(1.0, 1.0, 0.35) if active == 'ring' else glColor3f(0.35, 0.80, 1.0)
             self._draw_circle_xy(ox, oy, oz + 0.15, size, segments=36)
         glLineWidth(1.0)
         glEnable(GL_DEPTH_TEST)

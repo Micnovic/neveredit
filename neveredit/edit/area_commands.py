@@ -6,6 +6,8 @@ Shared by both the 2D AreaMapViewer (Stage 5) and the 3D Area3DViewer (Stage 6).
 import copy
 import math
 
+from neveredit.file.GFFFile import GFFStruct
+
 from .commands import Command
 from .gff_path import FieldStep, GFFPath, ListItemStep, resolve_node
 
@@ -317,6 +319,81 @@ class ScaleAreaObjectCommand(Command):
             struct.entries['Scale'] = (self._old_scale, struct.entries['Scale'][1])
         else:
             struct.entries.pop('Scale', None)
+
+
+def read_visual_transform(struct):
+    """Read NWN:EE ``ObjectVisualTransform`` from a GIT instance struct."""
+    out = {
+        'scale_x': 1.0, 'scale_y': 1.0, 'scale_z': 1.0,
+        'rotate_x': 0.0, 'rotate_y': 0.0, 'rotate_z': 0.0,
+        'translate_x': 0.0, 'translate_y': 0.0, 'translate_z': 0.0,
+    }
+    if struct is None or not hasattr(struct, 'entries'):
+        return out
+    vt = struct.entries.get('ObjectVisualTransform', (None,))[0]
+    if isinstance(vt, GFFStruct):
+        e = vt.entries
+        base_s = float(e.get('Scale', (1.0,))[0] or 1.0)
+        out['scale_x'] = float(e.get('ScaleX', (base_s,))[0] or base_s)
+        out['scale_y'] = float(e.get('ScaleY', (base_s,))[0] or base_s)
+        out['scale_z'] = float(e.get('ScaleZ', (base_s,))[0] or base_s)
+        out['rotate_x'] = float(e.get('RotateX', (0.0,))[0] or 0.0)
+        out['rotate_y'] = float(e.get('RotateY', (0.0,))[0] or 0.0)
+        out['rotate_z'] = float(e.get('RotateZ', (0.0,))[0] or 0.0)
+        out['translate_x'] = float(e.get('TranslateX', (0.0,))[0] or 0.0)
+        out['translate_y'] = float(e.get('TranslateY', (0.0,))[0] or 0.0)
+        out['translate_z'] = float(e.get('TranslateZ', (0.0,))[0] or 0.0)
+    return out
+
+
+def build_visual_transform_struct(vt_dict):
+    """Build an NWN:EE ``ObjectVisualTransform`` GFFStruct from *vt_dict*."""
+    d = vt_dict or {}
+    st = GFFStruct(0)
+    sx = max(0.05, min(20.0, float(d.get('scale_x', 1.0))))
+    sy = max(0.05, min(20.0, float(d.get('scale_y', 1.0))))
+    sz = max(0.05, min(20.0, float(d.get('scale_z', 1.0))))
+    st.add('Scale', (sx + sy + sz) / 3.0, 'FLOAT')
+    st.add('ScaleX', sx, 'FLOAT')
+    st.add('ScaleY', sy, 'FLOAT')
+    st.add('ScaleZ', sz, 'FLOAT')
+    st.add('RotateX', float(d.get('rotate_x', 0.0)) % 360.0, 'FLOAT')
+    st.add('RotateY', float(d.get('rotate_y', 0.0)) % 360.0, 'FLOAT')
+    st.add('RotateZ', float(d.get('rotate_z', 0.0)) % 360.0, 'FLOAT')
+    st.add('TranslateX', float(d.get('translate_x', 0.0)), 'FLOAT')
+    st.add('TranslateY', float(d.get('translate_y', 0.0)), 'FLOAT')
+    st.add('TranslateZ', float(d.get('translate_z', 0.0)), 'FLOAT')
+    return st
+
+
+class EditVisualTransformCommand(Command):
+    """Undoable edit of NWN:EE ``ObjectVisualTransform`` on a placed GIT object."""
+
+    def __init__(self, git_gff, list_name, list_index, vt_dict):
+        self._gff = git_gff
+        self._path = GFFPath((FieldStep(list_name), ListItemStep(int(list_index))))
+        struct = resolve_node(git_gff, self._path).value
+        self._had_field = 'ObjectVisualTransform' in struct.entries
+        self._old_val = copy.deepcopy(struct.entries['ObjectVisualTransform']) if self._had_field else None
+        self._new_struct = build_visual_transform_struct(vt_dict)
+        self.affected_path = self._path
+        self.label = 'Visual Transform {}[{}]'.format(list_name, list_index)
+
+    def execute(self):
+        struct = resolve_node(self._gff, self._path).value
+        if 'ObjectVisualTransform' in struct.entries:
+            struct.entries['ObjectVisualTransform'] = (
+                copy.deepcopy(self._new_struct), struct.entries['ObjectVisualTransform'][1],
+            )
+        else:
+            struct.add('ObjectVisualTransform', copy.deepcopy(self._new_struct), 'Struct')
+
+    def undo(self):
+        struct = resolve_node(self._gff, self._path).value
+        if self._had_field:
+            struct.entries['ObjectVisualTransform'] = copy.deepcopy(self._old_val)
+        else:
+            struct.entries.pop('ObjectVisualTransform', None)
 
 
 class SetStartingLocationCommand(Command):
