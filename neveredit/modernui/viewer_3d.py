@@ -379,10 +379,6 @@ class Area3DViewer(wx.Panel):
                 self.palette_panel.inspector.set_object(self.area_model.objects[active_objs[0]])
             else:
                 self.palette_panel.inspector.set_object(None, multi_count=len(active_objs))
-        if 'set_start' in self._edit_buttons:
-            self._edit_buttons['set_start'].Enable(
-                self.resources is not None and (is_obj or is_tile)
-            )
         if 'area_props' in self._edit_buttons:
             self._edit_buttons['area_props'].Enable(self.can_edit_are)
 

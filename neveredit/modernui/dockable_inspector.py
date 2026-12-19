@@ -40,6 +40,10 @@ _KIND_TO_EXT = {
 }
 
 
+def _obj_resref(obj):
+    return str(getattr(obj, 'template', None) or getattr(obj, 'resref', None) or '')
+
+
 class ObjectInspectorPanel(wx.Panel):
     """Side-pane inspector for quick non-modal editing of selected GIT objects."""
 
@@ -122,16 +126,17 @@ class ObjectInspectorPanel(wx.Panel):
                 self.open_bp_btn.Enable(False)
                 return
 
-            self.header.SetLabel('{} ({})'.format(obj.kind.title(), obj.resref or obj.tag or '?'))
+            resref = _obj_resref(obj)
+            self.header.SetLabel('{} ({})'.format(obj.kind.title(), resref or obj.tag or '?'))
             for c in (self.tag_ctrl, self.x_ctrl, self.y_ctrl,
                       self.z_ctrl, self.bearing_ctrl, self.scale_ctrl):
                 c.Enable(True)
             self.resref_ctrl.Enable(True)
             self.apply_btn.Enable(self.workspace is not None and self.git_gff is not None)
-            self.open_bp_btn.Enable(bool(obj.resref and _KIND_TO_EXT.get(str(obj.kind).lower())))
+            self.open_bp_btn.Enable(bool(resref and _KIND_TO_EXT.get(str(obj.kind).lower())))
 
             self.tag_ctrl.SetValue(str(obj.tag or ''))
-            self.resref_ctrl.SetValue(str(obj.resref or ''))
+            self.resref_ctrl.SetValue(resref)
             self.x_ctrl.SetValue('{:.3f}'.format(float(obj.x)))
             self.y_ctrl.SetValue('{:.3f}'.format(float(obj.y)))
             self.z_ctrl.SetValue('{:.3f}'.format(float(obj.z)))
@@ -200,7 +205,8 @@ class ObjectInspectorPanel(wx.Panel):
             self.workspace.execute_command(self.git_key, cmd, source=self)
 
     def _on_open_blueprint(self, _event=None):
-        if self._obj is None or not self._obj.resref:
+        resref = _obj_resref(self._obj) if self._obj is not None else ''
+        if not resref:
             return
         ext = _KIND_TO_EXT.get(str(self._obj.kind).lower())
         if not ext:
@@ -208,7 +214,7 @@ class ObjectInspectorPanel(wx.Panel):
         top = wx.GetTopLevelParent(self)
         if top is None or not hasattr(top, 'library') or not hasattr(top, '_open_resource_entry'):
             return
-        entry = top.library.find_entry(self._obj.resref, ext)
+        entry = top.library.find_entry(resref, ext)
         if entry is not None:
             top._open_resource_entry(entry)
 
