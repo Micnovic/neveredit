@@ -4,12 +4,122 @@ import wx
 
 from neveredit.edit.blueprint_sync import update_blueprint_instances
 from neveredit.file.GFFFile import GFFStruct
+from .media_viewers import play_resource_audio
 from .preview_widgets import (
     create_model_preview,
     resolve_door_model_resref,
     resolve_placeable_model_resref,
 )
 from .twoda_resolver import TwoDAResolver
+
+
+_DEFAULT_FACTIONS = [
+    (0, 'Hostile'),
+    (1, 'Commoner'),
+    (2, 'Merchant'),
+    (3, 'Defender'),
+]
+
+
+def _parse_id_choice(text, default=0):
+    raw = str(text or '').strip()
+    if not raw:
+        return int(default)
+    head = raw.split(':', 1)[0].strip()
+    try:
+        return int(head)
+    except ValueError:
+        return int(default)
+
+
+def collect_module_tags(resources, extensions=None, include_git=True):
+    """Collect sorted unique object tags from module blueprints and placed instances."""
+    if resources is None:
+        return []
+    exts = {str(e).upper() for e in (extensions or ())}
+    tags = set()
+    try:
+        entries = resources.list_entries()
+    except Exception:
+        entries = []
+    for entry in entries:
+        if getattr(entry, 'origin', None) != 'module':
+            continue
+        ext = str(getattr(entry, 'ext', '')).upper()
+        if exts and ext not in exts and not (include_git and ext == 'GIT'):
+            continue
+        try:
+            gff = resources.parse_resource(entry)
+            if gff is None or not hasattr(gff, 'getRoot'):
+                continue
+            root = gff.getRoot()
+        except Exception:
+            continue
+        if ext == 'GIT':
+            if not include_git:
+                continue
+            list_map = {
+                'UTD': 'Door List',
+                'UTW': 'WaypointList',
+                'UTP': 'Placeable List',
+                'UTT': 'TriggerList',
+                'UTC': 'Creature List',
+                'UTI': 'List',
+            }
+            target_lists = (
+                [list_map[e] for e in exts if e in list_map]
+                if exts else list(list_map.values())
+            )
+            for lname in target_lists:
+                for st in (root.entries.get(lname, ([],))[0] or []):
+                    if isinstance(st, GFFStruct):
+                        t = str(st.entries.get('Tag', ('',))[0] or '').strip()
+                        if t:
+                            tags.add(t)
+        else:
+            t = str(root.entries.get('Tag', ('',))[0] or '').strip()
+            if t:
+                tags.add(t)
+    return sorted(tags)
+
+
+def collect_faction_choices(resources):
+    """Return ``['0: Hostile', ...]`` from ``repute.fac`` or standard NWN defaults."""
+    factions = []
+    if resources is not None:
+        try:
+            entry = resources.find_entry('repute', 'FAC')
+            if entry is not None:
+                gff = resources.parse_resource(entry)
+                if gff is not None and hasattr(gff, 'getRoot'):
+                    flist = gff.getRoot().entries.get('FactionList', ([],))[0] or []
+                    for idx, st in enumerate(flist):
+                        if isinstance(st, GFFStruct):
+                            name = str(st.entries.get('FactionName', ('',))[0] or '').strip()
+                            factions.append((idx, name or 'Faction {}'.format(idx)))
+        except Exception:
+            factions = []
+    if not factions:
+        factions = list(_DEFAULT_FACTIONS)
+    return ['{}: {}'.format(fid, name) for fid, name in factions]
+
+
+def collect_trap_choices(twoda):
+    """Return ``['0: Minor Spike', ...]`` from ``traps.2da``."""
+    out = []
+    if twoda is not None:
+        try:
+            rows = twoda.get_table('traps')
+            if rows:
+                for idx, row in enumerate(rows):
+                    label = ''
+                    if isinstance(row, dict):
+                        label = str(row.get('Label') or row.get('Name') or '').strip()
+                    if label and label != '****':
+                        out.append('{}: {}'.format(idx, label))
+        except Exception:
+            out = []
+    return out
 from .entity_widgets import (
     InventoryPanel,
     LocStringCtrl,
@@ -164,6 +274,8 @@ class BlueprintEditorPanel(wx.Panel):
             if self.ext == 'UTD':
                 specs.insert(0, ('GenericType', 'Door Type ID:', 'BYTE', 0, 255, 0))
             flag_specs = [('Plot', 'Plot', 0), ('Static', 'Static', 0), ('Useable', 'Useable', 1)]
+            if self.ext == 'UTP':
+                flag_specs.append(('HasInventory', 'Has Inventory', 0))
         elif self.ext == 'UTE':
             specs = [
                 ('MaxCreatures', 'Max Creatures:', 'INT', 1, 64, 4),
@@ -190,6 +302,32 @@ class BlueprintEditorPanel(wx.Panel):
             ctrl.Enable(self.editable)
             grid.Add(ctrl, 0)
             self.extra_ctrls[field] = (gff_type, ctrl)
+
+        self.faction_ctrl = None
+        if self.ext in ('UTP', 'UTD', 'UTT', 'UTE'):
+            fac_choices = collect_faction_choices(self.resources)
+            cur_fac = int(self._val('Faction', 1) or 0)
+            cur_text = next((c for c in fac_choices if c.startswith('{}:'.format(cur_fac))), str(cur_fac))
+            grid.Add(wx.StaticText(panel, -1, 'Faction:'), 0, wx.ALIGN_CENTER_VERTICAL)
+            self.faction_ctrl = wx.ComboBox(panel, -1, value=cur_text, choices=fac_choices)
+            self.faction_ctrl.Enable(self.editable)
+            grid.Add(self.faction_ctrl, 1, wx.EXPAND)
+
+        self.linked_to_ctrl = None
+        self.linked_flags_ctrl = None
+        if self.ext in ('UTD', 'UTT'):
+            target_tags = collect_module_tags(self.resources, extensions=('UTD', 'UTW'))
+            grid.Add(wx.StaticText(panel, -1, 'Transition Target:'), 0, wx.ALIGN_CENTER_VERTICAL)
+            self.linked_to_ctrl = wx.ComboBox(panel, -1, value=str(self._val('LinkedTo', '')), choices=target_tags)
+            self.linked_to_ctrl.Enable(self.editable)
+            grid.Add(self.linked_to_ctrl, 1, wx.EXPAND)
+
+            grid.Add(wx.StaticText(panel, -1, 'Transition Type:'), 0, wx.ALIGN_CENTER_VERTICAL)
+            self.linked_flags_ctrl = wx.Choice(panel, -1, choices=['0: None', '1: Door', '2: Waypoint'])
+            lflag = max(0, min(2, int(self._val('LinkedToFlags', 0) or 0)))
+            self.linked_flags_ctrl.SetSelection(lflag)
+            self.linked_flags_ctrl.Enable(self.editable)
+            grid.Add(self.linked_flags_ctrl, 0)
 
         self.model_preview = None
         left_sizer = wx.BoxSizer(wx.VERTICAL)
@@ -252,7 +390,8 @@ class BlueprintEditorPanel(wx.Panel):
                 self.lock_trap_cbs[field] = cb
 
             grid.Add(wx.StaticText(panel, -1, 'Key Tag:'), 0, wx.ALIGN_CENTER_VERTICAL)
-            self.key_name_ctrl = wx.TextCtrl(panel, -1, str(self._val('KeyName', '')))
+            key_tags = collect_module_tags(self.resources, extensions=('UTI',))
+            self.key_name_ctrl = wx.ComboBox(panel, -1, value=str(self._val('KeyName', '')), choices=key_tags)
             self.key_name_ctrl.Enable(self.editable)
             grid.Add(self.key_name_ctrl, 1, wx.EXPAND)
 
@@ -276,8 +415,16 @@ class BlueprintEditorPanel(wx.Panel):
             grid.Add(cb, 0)
             self.lock_trap_cbs[field] = cb
 
+        trap_choices = collect_trap_choices(self.twoda)
+        cur_trap = max(0, min(255, int(self._val('TrapType', 0) or 0)))
+        cur_trap_text = next((c for c in trap_choices if c.startswith('{}:'.format(cur_trap))), str(cur_trap))
+        grid.Add(wx.StaticText(panel, -1, 'Trap Type:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.trap_type_ctrl = wx.ComboBox(panel, -1, value=cur_trap_text, choices=trap_choices)
+        self.trap_type_ctrl.Enable(self.editable)
+        grid.Add(self.trap_type_ctrl, 1, wx.EXPAND)
+
         for field, label in (
-            ('TrapType', 'Trap Type ID:'), ('TrapDetectDC', 'Trap Detect DC:'),
+            ('TrapDetectDC', 'Trap Detect DC:'),
             ('DisarmDC', 'Trap Disarm DC:'),
         ):
             grid.Add(wx.StaticText(panel, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
@@ -360,7 +507,17 @@ class BlueprintEditorPanel(wx.Panel):
             if isinstance(s, GFFStruct):
                 self._sound_resrefs.append(str(s.entries.get('Sound', ('',))[0] or ''))
         self.snd_list = wx.ListBox(panel, -1, choices=self._sound_resrefs)
+        self.snd_list.Bind(wx.EVT_LISTBOX_DCLICK, self._on_play_sound)
+
+        play_row = wx.BoxSizer(wx.HORIZONTAL)
+        self.snd_play_btn = wx.Button(panel, -1, 'Play', style=wx.BU_EXACTFIT)
+        self.snd_play_btn.Bind(wx.EVT_BUTTON, self._on_play_sound)
+        self.snd_status_lbl = wx.StaticText(panel, -1, '')
+        play_row.Add(self.snd_play_btn, 0, wx.RIGHT, 8)
+        play_row.Add(self.snd_status_lbl, 1, wx.ALIGN_CENTER_VERTICAL)
+
         sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(play_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 6)
         sizer.Add(self.snd_list, 1, wx.EXPAND | wx.ALL, 6)
         if self.editable:
             row = wx.BoxSizer(wx.HORIZONTAL)
@@ -376,6 +533,19 @@ class BlueprintEditorPanel(wx.Panel):
             sizer.Add(row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
         panel.SetSizer(sizer)
         nb.AddPage(panel, 'Sounds')
+
+    def play_selected_sound(self):
+        sel = self.snd_list.GetSelection()
+        if not (0 <= sel < len(self._sound_resrefs)):
+            msg = 'Select a sound ResRef to play.'
+            self.snd_status_lbl.SetLabel(msg)
+            return False, msg
+        ok, msg = play_resource_audio(self.resources, self._sound_resrefs[sel])
+        self.snd_status_lbl.SetLabel(msg)
+        return ok, msg
+
+    def _on_play_sound(self, _event):
+        self.play_selected_sound()
 
     def _on_add_sound(self, _event):
         res = self.snd_res.GetValue().strip().lower()
@@ -399,11 +569,19 @@ class BlueprintEditorPanel(wx.Panel):
             updates.append((field, gff_type, int(ctrl.GetValue())))
         for field, cb in self.flag_cbs.items():
             updates.append((field, 'BYTE', 1 if cb.GetValue() else 0))
+        if self.faction_ctrl is not None:
+            updates.append(('Faction', 'DWORD', max(0, _parse_id_choice(self.faction_ctrl.GetValue(), 1))))
+        if self.linked_to_ctrl is not None:
+            updates.append(('LinkedTo', 'CExoString', self.linked_to_ctrl.GetValue().strip()))
+        if self.linked_flags_ctrl is not None:
+            updates.append(('LinkedToFlags', 'BYTE', max(0, int(self.linked_flags_ctrl.GetSelection()))))
         if hasattr(self, 'lock_trap_cbs'):
             for field, cb in self.lock_trap_cbs.items():
                 updates.append((field, 'BYTE', 1 if cb.GetValue() else 0))
             for field, (gff_type, ctrl) in self.lock_trap_nums.items():
                 updates.append((field, gff_type, int(ctrl.GetValue())))
+            if hasattr(self, 'trap_type_ctrl') and self.trap_type_ctrl is not None:
+                updates.append(('TrapType', 'BYTE', max(0, min(255, _parse_id_choice(self.trap_type_ctrl.GetValue(), 0)))))
             if self.key_name_ctrl is not None:
                 updates.append(('KeyName', 'CExoString', self.key_name_ctrl.GetValue().strip()))
         if self.ext == 'UTE':

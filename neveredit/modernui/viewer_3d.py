@@ -94,6 +94,8 @@ class Area3DViewer(wx.Panel):
         self._atmosphere_enabled = False
         self._lighting_mode = None  # None | 'day' | 'night'
         self._grid_enabled = False
+        self._hidden_categories = set()
+        self._tilefade_enabled = False
         self._walkmesh_tris = None
         self._selection = None
         self._selected_objects = set()
@@ -155,6 +157,8 @@ class Area3DViewer(wx.Panel):
         self.atmo_button = wx.Button(self, -1, 'Light: Off', style=wx.BU_EXACTFIT)
         self.grid_button = wx.ToggleButton(self, -1, 'Grid')
         self.grid_button.SetValue(False)
+        self.layers_button = wx.Button(self, -1, 'Layers', style=wx.BU_EXACTFIT)
+        self.layers_button.Bind(wx.EVT_BUTTON, self._on_layers_menu)
         self.minimap_button = wx.Button(self, -1, 'Minimap', style=wx.BU_EXACTFIT)
         self.hint = wx.StaticText(
             self, -1, 'LMB: orbit  MMB/RMB: pan  wheel: zoom  WASD: move',
@@ -171,6 +175,7 @@ class Area3DViewer(wx.Panel):
         toolbar.Add(self.snap_button, 0, wx.ALL, 2)
         toolbar.Add(self.atmo_button, 0, wx.ALL, 2)
         toolbar.Add(self.grid_button, 0, wx.ALL, 2)
+        toolbar.Add(self.layers_button, 0, wx.ALL, 2)
         toolbar.Add(self.minimap_button, 0, wx.ALL, 2)
 
         self._edit_buttons = {}
@@ -1015,6 +1020,8 @@ class Area3DViewer(wx.Panel):
                 walkmesh=self._walkmesh_tris if self._walkmesh_enabled else None,
                 overlays=self._build_overlays(),
                 atmosphere=self._build_atmosphere() if self._atmosphere_enabled else None,
+                hidden_categories=self._hidden_categories,
+                tilefade=self._tilefade_enabled,
             )
             self.canvas.SwapBuffers()
         event.Skip()
@@ -1860,12 +1867,18 @@ class Area3DViewer(wx.Panel):
 
     def on_pan_end(self, event):
         drag = self._drag
+        show_ctx = False
+        ctx_pos = (event.GetX(), event.GetY())
         if drag is not None and drag['kind'] == 'rmb_pan' and not drag['moved']:
             if self._tool_mode == 'paint_tile' and self.palette_panel is not None:
                 self.palette_panel.tile_palette.rotate_cw()
             elif self._tool_mode == 'set_start':
                 self.set_select_mode()
+            else:
+                show_ctx = True
         self._finish_drag()
+        if show_ctx:
+            self._show_context_menu(ctx_pos[0], ctx_pos[1])
         event.Skip()
 
     def _finish_drag(self):
@@ -1887,6 +1900,8 @@ class Area3DViewer(wx.Panel):
         hit = self.renderer.pick(
             self.scene, self.camera, x, y, width, height,
             models=self._models_enabled,
+            hidden_categories=self._hidden_categories,
+            tilefade=self._tilefade_enabled,
         )
         if self._tool_mode in ('tile_raise', 'tile_lower'):
             if hit is not None and hit[0] == 'tile':
@@ -1929,6 +1944,19 @@ class Area3DViewer(wx.Panel):
                 if world_pt is not None:
                     self.place_object_at(cat_key, resref, world_pt[0], world_pt[1], world_pt[2])
                 return
+        # Check for overlapping or closely packed objects under cursor.
+        candidates = self.find_pick_candidates(x, y, width=width, height=height)
+        if hit is not None and hit[0] == 'object':
+            hit_idx = hit[1]
+            if not any(idx == hit_idx for _d, idx, _o in candidates):
+                if 0 <= hit_idx < len(self.scene.objects):
+                    candidates.insert(0, (0.0, hit_idx, self.scene.objects[hit_idx]))
+        if len(candidates) > 1:
+            self._show_overlap_pick_menu(x, y, candidates, shift=shift)
+            return
+        if len(candidates) == 1 and (hit is None or hit[0] != 'object'):
+            hit = ('object', candidates[0][1])
+
         if hit is None:
             if not shift:
                 self._selection = None
@@ -1937,22 +1965,8 @@ class Area3DViewer(wx.Panel):
                 self._update_edit_buttons()
             return
         kind, index = hit
-        if kind == 'object' and shift:
-            if index in self._selected_objects:
-                self._selected_objects.remove(index)
-            else:
-                self._selected_objects.add(index)
-            if self._selected_objects:
-                first = min(self._selected_objects)
-                self._selection = ('object', first)
-                if len(self._selected_objects) == 1:
-                    self._show_detail(object_detail(self.scene.objects[first]))
-                else:
-                    self._show_detail('{} objects selected'.format(len(self._selected_objects)))
-            else:
-                self._selection = None
-                self._hide_detail()
-            self._update_edit_buttons()
+        if kind == 'object':
+            self._select_object_index(index, shift=shift)
             return
         self._selection = (kind, index)
         if kind == 'tile':
@@ -1993,6 +2007,361 @@ class Area3DViewer(wx.Panel):
             self._detail_item.Show(False)
             self._viewport_panel.Layout()
             self.Layout()
+
+    # -- Visibility layers & Tilefade -----------------------------------------
+
+    _LAYER_CATEGORIES = (
+        ('creature', 'Creatures'),
+        ('placeable', 'Placeables'),
+        ('door', 'Doors'),
+        ('trigger', 'Triggers'),
+        ('waypoint', 'Waypoints'),
+        ('sound', 'Sounds'),
+        ('encounter', 'Encounters'),
+        ('item', 'Items'),
+        ('store', 'Stores'),
+    )
+
+    def set_category_visible(self, category, visible):
+        if visible:
+            self._hidden_categories.discard(category)
+        else:
+            self._hidden_categories.add(category)
+        self.canvas.Refresh()
+
+    def set_tilefade(self, enabled):
+        self._tilefade_enabled = bool(enabled)
+        self.canvas.Refresh()
+
+    def _on_layers_menu(self, _event):
+        menu = wx.Menu()
+        tf_item = menu.AppendCheckItem(wx.ID_ANY, 'Tilefade (Hide Roofs)')
+        tf_item.Check(self._tilefade_enabled)
+        menu.Bind(
+            wx.EVT_MENU,
+            lambda _e: self.set_tilefade(not self._tilefade_enabled),
+            tf_item,
+        )
+        menu.AppendSeparator()
+        for cat, label in self._LAYER_CATEGORIES:
+            item = menu.AppendCheckItem(wx.ID_ANY, label)
+            item.Check(cat not in self._hidden_categories)
+            menu.Bind(
+                wx.EVT_MENU,
+                lambda _e, c=cat: self.set_category_visible(c, c in self._hidden_categories),
+                item,
+            )
+        self.PopupMenu(menu)
+        menu.Destroy()
+
+    # -- Overlapping / nearby object LMB picker -------------------------------
+
+    @staticmethod
+    def _point_in_polygon_2d(px, py, poly):
+        inside = False
+        n = len(poly)
+        if n < 3:
+            return False
+        j = n - 1
+        for i in range(n):
+            xi, yi = poly[i]
+            xj, yj = poly[j]
+            if ((yi > py) != (yj > py)) and (px < (xj - xi) * (py - yi) / ((yj - yi) or 1e-9) + xi):
+                inside = not inside
+            j = i
+        return inside
+
+    def find_pick_candidates(self, x, y, width=None, height=None, radius_px=20.0):
+        """Return sorted ``[(dist_px, obj_index, obj), ...]`` for visible objects under ``(x, y)``."""
+        if self.scene is None or not getattr(self.scene, 'objects', None):
+            return []
+        if width is None or height is None:
+            width, height = self.canvas.GetClientSize()
+        if width <= 0 or height <= 0:
+            return []
+        candidates = []
+        for idx, obj in enumerate(self.scene.objects):
+            obj_kind = getattr(obj, 'kind', getattr(obj, 'category', None))
+            if obj_kind in self._hidden_categories:
+                continue
+            pt = world_to_screen(self.camera, obj.x, obj.y, obj.z, width, height)
+            matched = False
+            dist = 9999.0
+            if pt is not None:
+                dist = math.hypot(pt[0] - x, pt[1] - y)
+                if dist <= radius_px:
+                    matched = True
+            if not matched:
+                footprint = getattr(obj, 'footprint', None) or ()
+                if len(footprint) >= 3:
+                    poly_2d = []
+                    for fpt in footprint:
+                        fx, fy = fpt[0], fpt[1]
+                        fz = fpt[2] if len(fpt) > 2 else obj.z
+                        sp = world_to_screen(self.camera, fx, fy, fz, width, height)
+                        if sp is not None:
+                            poly_2d.append((sp[0], sp[1]))
+                    if len(poly_2d) >= 3 and self._point_in_polygon_2d(x, y, poly_2d):
+                        matched = True
+                        dist = min(dist, radius_px + 5.0)
+            if matched:
+                candidates.append((dist, idx, obj))
+        candidates.sort(key=lambda item: (item[0], item[1]))
+        return candidates
+
+    def _select_object_index(self, index, shift=False):
+        if not (0 <= index < len(self.scene.objects)):
+            return
+        if shift:
+            if index in self._selected_objects:
+                self._selected_objects.remove(index)
+            else:
+                self._selected_objects.add(index)
+            if self._selected_objects:
+                first = min(self._selected_objects)
+                self._selection = ('object', first)
+                if len(self._selected_objects) == 1:
+                    self._show_detail(object_detail(self.scene.objects[first]))
+                else:
+                    self._show_detail('{} objects selected'.format(len(self._selected_objects)))
+            else:
+                self._selection = None
+                self._hide_detail()
+        else:
+            self._selection = ('object', index)
+            self._selected_objects = {index}
+            self._show_detail(object_detail(self.scene.objects[index]))
+        self._update_edit_buttons()
+        self.canvas.Refresh()
+
+    def _show_overlap_pick_menu(self, x, y, candidates, shift=False):
+        menu = wx.Menu()
+        for _dist, idx, obj in candidates:
+            cat = str(getattr(obj, 'kind', getattr(obj, 'category', 'object')) or 'object').capitalize()
+            name = str(getattr(obj, 'label', '') or getattr(obj, 'template', getattr(obj, 'resref', '')) or '#{}'.format(idx))
+            tag = str(getattr(obj, 'tag', '') or '')
+            text = '{}: {}'.format(cat, name)
+            if tag and tag != name:
+                text += ' ({})'.format(tag)
+            item = menu.Append(wx.ID_ANY, text)
+            menu.Bind(
+                wx.EVT_MENU,
+                lambda _e, i=idx: self._select_object_index(i, shift=shift),
+                item,
+            )
+        self.canvas.PopupMenu(menu, (int(x), int(y)))
+        menu.Destroy()
+
+    # -- RMB Context Menu, Transitions, Spawn Points, GIC Comments ------------
+
+    def _get_selected_git_struct(self, obj=None):
+        if obj is None:
+            if self._selection is None or self._selection[0] != 'object':
+                return None, None
+            idx = self._selection[1]
+            if not (0 <= idx < len(self.scene.objects)):
+                return None, None
+            obj = self.scene.objects[idx]
+        if self.git_gff is None:
+            return obj, None
+        root = self.git_gff.getRoot()
+        lst = root.entries.get(obj.list_name, ([],))[0] or []
+        if 0 <= obj.list_index < len(lst):
+            return obj, lst[obj.list_index]
+        return obj, None
+
+    def _show_context_menu(self, x, y):
+        # If nothing is selected yet, try selecting under cursor.
+        if self._selection is None or self._selection[0] != 'object':
+            cands = self.find_pick_candidates(x, y)
+            if cands:
+                self._select_object_index(cands[0][1], shift=False)
+
+        obj, st = self._get_selected_git_struct()
+        menu = wx.Menu()
+        if obj is not None:
+            mi_props = menu.Append(wx.ID_ANY, 'Edit Properties...')
+            menu.Bind(wx.EVT_MENU, self._on_edit_selected_object_props, mi_props)
+            if not self.can_edit_git:
+                mi_props.Enable(False)
+
+            mi_bp = menu.Append(wx.ID_ANY, 'Open Blueprint')
+            menu.Bind(wx.EVT_MENU, lambda _e: self._open_selected_blueprint(), mi_bp)
+
+            if st is not None and str(st.entries.get('Conversation', ('',))[0] or '').strip():
+                mi_dlg = menu.Append(wx.ID_ANY, 'Open Conversation')
+                menu.Bind(wx.EVT_MENU, lambda _e: self._open_selected_conversation(), mi_dlg)
+
+            if st is not None and str(st.entries.get('LinkedTo', ('',))[0] or '').strip():
+                mi_tr = menu.Append(wx.ID_ANY, 'Jump to Transition')
+                menu.Bind(wx.EVT_MENU, lambda _e: self.jump_to_transition(obj), mi_tr)
+
+            mi_gic = menu.Append(wx.ID_ANY, 'Edit GIC Comment...')
+            menu.Bind(wx.EVT_MENU, lambda _e: self._on_edit_gic_comment(obj), mi_gic)
+
+            if getattr(obj, 'kind', getattr(obj, 'category', None)) == 'encounter' and self.can_edit_git:
+                mi_sp = menu.Append(wx.ID_ANY, 'Add Spawn Point Here')
+                menu.Bind(wx.EVT_MENU, lambda _e: self._on_add_spawn_point_at(obj, x, y), mi_sp)
+
+            menu.AppendSeparator()
+            mi_copy = menu.Append(wx.ID_ANY, 'Copy')
+            menu.Bind(wx.EVT_MENU, self._on_copy_selected_object, mi_copy)
+            mi_del = menu.Append(wx.ID_ANY, 'Delete')
+            menu.Bind(wx.EVT_MENU, self._on_delete_selected_object, mi_del)
+            if not self.can_edit_git:
+                mi_del.Enable(False)
+        else:
+            mi_paste = menu.Append(wx.ID_ANY, 'Paste Object')
+            menu.Bind(wx.EVT_MENU, self._on_paste_object, mi_paste)
+            if not (self.can_edit_git and (self._clipboard_object or self._clipboard_objects)):
+                mi_paste.Enable(False)
+
+        self.canvas.PopupMenu(menu, (int(x), int(y)))
+        menu.Destroy()
+
+    def _open_resource_by_name(self, resref, ext):
+        if self.resources is None or not resref:
+            return False
+        entry = self.resources.find_entry(str(resref).strip().lower(), str(ext).upper())
+        if entry is None:
+            return False
+        top = self.GetTopLevelParent()
+        if top is not None and hasattr(top, 'open_resource'):
+            top.open_resource(entry)
+            return True
+        return False
+
+    def _open_selected_blueprint(self):
+        obj, st = self._get_selected_git_struct()
+        if obj is None:
+            return False
+        resref = str(getattr(obj, 'template', getattr(obj, 'resref', '')) or '')
+        if not resref and st is not None:
+            resref = str(st.entries.get('TemplateResRef', ('',))[0] or '')
+        ext_map = {
+            'creature': 'UTC', 'placeable': 'UTP', 'door': 'UTD',
+            'trigger': 'UTT', 'waypoint': 'UTW', 'sound': 'UTS',
+            'encounter': 'UTE', 'item': 'UTI', 'store': 'UTM',
+        }
+        ext = ext_map.get(getattr(obj, 'kind', getattr(obj, 'category', '')), '')
+        return self._open_resource_by_name(resref, ext)
+
+    def _open_selected_conversation(self):
+        _obj, st = self._get_selected_git_struct()
+        if st is None:
+            return False
+        dlg = str(st.entries.get('Conversation', ('',))[0] or '').strip()
+        return self._open_resource_by_name(dlg, 'DLG')
+
+    def jump_to_transition(self, obj=None):
+        """Find the target door/waypoint for ``LinkedTo`` and focus/open its area."""
+        obj, st = self._get_selected_git_struct(obj)
+        if st is None:
+            return False
+        target_tag = str(st.entries.get('LinkedTo', ('',))[0] or '').strip()
+        if not target_tag:
+            return False
+        # First check current area objects
+        for idx, cand in enumerate(self.scene.objects):
+            if getattr(cand, 'tag', '') == target_tag and getattr(cand, 'kind', getattr(cand, 'category', '')) in ('door', 'waypoint'):
+                self.camera.target_x = cand.x
+                self.camera.target_y = cand.y
+                self.camera.target_z = cand.z
+                self._select_object_index(idx, shift=False)
+                return True
+        # Otherwise search other module GIT files
+        if self.resources is not None:
+            for entry in self.resources.list_entries(extension='GIT'):
+                if getattr(entry, 'origin', None) != 'module':
+                    continue
+                try:
+                    gff = self.resources.parse_resource(entry)
+                    root = gff.getRoot()
+                except Exception:
+                    continue
+                for lname in ('Door List', 'WaypointList'):
+                    for item in (root.entries.get(lname, ([],))[0] or []):
+                        if str(item.entries.get('Tag', ('',))[0] or '').strip() == target_tag:
+                            return self._open_resource_by_name(entry.resref, 'ARE')
+        return False
+
+    def add_encounter_spawn_point(self, obj, x, y, z, orientation=0.0):
+        """Append a spawn point struct to an encounter's ``SpawnPointList``."""
+        obj, st = self._get_selected_git_struct(obj)
+        if st is None:
+            return False
+        from neveredit.file.GFFFile import GFFStruct
+        sp = GFFStruct(2)
+        sp.add('X', float(x), 'FLOAT')
+        sp.add('Y', float(y), 'FLOAT')
+        sp.add('Z', float(z), 'FLOAT')
+        sp.add('Orientation', float(orientation), 'FLOAT')
+        if 'SpawnPointList' in st.entries:
+            lst = list(st.entries['SpawnPointList'][0] or [])
+            lst.append(sp)
+            st.entries['SpawnPointList'] = (lst, 'List')
+        else:
+            st.add('SpawnPointList', [sp], 'List')
+        self.canvas.Refresh()
+        return True
+
+    def _on_add_spawn_point_at(self, obj, x, y):
+        width, height = self.canvas.GetClientSize()
+        pt = screen_to_world_on_plane(self.camera, x, y, width, height, plane_z=obj.z)
+        if pt is not None:
+            self.add_encounter_spawn_point(obj, pt[0], pt[1], pt[2])
+
+    def _find_gic_entry(self):
+        if self.resources is None or self.area_model is None:
+            return None
+        resref = str(getattr(self.area_model, 'resref', '') or '').strip().lower()
+        if not resref:
+            return None
+        return self.resources.find_entry(resref, 'GIC')
+
+    def get_gic_comment(self, obj):
+        """Read the editor comment for *obj* from the area's ``.gic`` resource."""
+        entry = self._find_gic_entry()
+        if entry is None:
+            return ''
+        try:
+            gff = self.resources.parse_resource(entry)
+            root = gff.getRoot()
+            lst = root.entries.get(obj.list_name, ([],))[0] or []
+            if 0 <= obj.list_index < len(lst):
+                return str(lst[obj.list_index].entries.get('Comment', ('',))[0] or '')
+        except Exception:
+            pass
+        return ''
+
+    def set_gic_comment(self, obj, comment):
+        """Update the editor comment for *obj* in the area's ``.gic`` resource."""
+        entry = self._find_gic_entry()
+        if entry is None:
+            return False
+        try:
+            gff = self.resources.parse_resource(entry)
+            root = gff.getRoot()
+            lst = list(root.entries.get(obj.list_name, ([],))[0] or [])
+            from neveredit.file.GFFFile import GFFStruct
+            while len(lst) <= obj.list_index:
+                s = GFFStruct(0)
+                s.add('Comment', '', 'CExoString')
+                lst.append(s)
+            lst[obj.list_index].entries['Comment'] = (str(comment), 'CExoString')
+            root.entries[obj.list_name] = (lst, 'List')
+            return True
+        except Exception:
+            return False
+
+    def _on_edit_gic_comment(self, obj):
+        current = self.get_gic_comment(obj)
+        dlg = wx.TextEntryDialog(self, 'Editor comment (GIC):', 'GIC Comment', value=current)
+        try:
+            if dlg.ShowModal() == wx.ID_OK:
+                self.set_gic_comment(obj, dlg.GetValue())
+        finally:
+            dlg.Destroy()
 
 
 def create_area_3d_viewer(parent, model, resources=None, **kwargs):

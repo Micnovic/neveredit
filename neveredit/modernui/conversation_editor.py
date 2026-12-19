@@ -359,6 +359,10 @@ class ConversationEditorPanel(wx.Panel):
             ):
                 bar.Add(btn, 0, wx.RIGHT | wx.BOTTOM, 4)
 
+        self.expand_all_btn = wx.Button(self, -1, 'Expand All', style=wx.BU_EXACTFIT)
+        self.expand_all_btn.Bind(wx.EVT_BUTTON, lambda _e: self.expand_all())
+        self.collapse_all_btn = wx.Button(self, -1, 'Collapse All', style=wx.BU_EXACTFIT)
+        self.collapse_all_btn.Bind(wx.EVT_BUTTON, lambda _e: self.collapse_all())
         self.goto_orig_btn = wx.Button(self, -1, 'Go to Original', style=wx.BU_EXACTFIT)
         self.goto_orig_btn.Bind(wx.EVT_BUTTON, lambda _e: self.goto_original(self._selected_node))
         self.test_dlg_btn = wx.Button(self, -1, 'Test Dialog...', style=wx.BU_EXACTFIT)
@@ -368,6 +372,8 @@ class ConversationEditorPanel(wx.Panel):
         self.search_ctrl.SetDescriptiveText('Find in dialog...')
         self.search_ctrl.Bind(wx.EVT_SEARCHCTRL_SEARCH_BTN, lambda _e: self.find_next_node(self.search_ctrl.GetValue()))
         self.search_ctrl.Bind(wx.EVT_TEXT_ENTER, lambda _e: self.find_next_node(self.search_ctrl.GetValue()))
+        bar.Add(self.expand_all_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
+        bar.Add(self.collapse_all_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
         bar.Add(self.goto_orig_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
         bar.Add(self.test_dlg_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
         bar.Add(self.search_ctrl, 0, wx.RIGHT | wx.BOTTOM, 4)
@@ -494,8 +500,34 @@ class ConversationEditorPanel(wx.Panel):
             self._add_node(root, node)
         self.tree.Expand(root)
 
+    @staticmethod
+    def aurora_node_colour(node):
+        """Return Aurora-style RGB colour tuple for a conversation node."""
+        if getattr(node, 'is_link', False):
+            return (120, 120, 130)
+        if getattr(node, 'role', '') == 'PC':
+            return (35, 95, 190)
+        return (190, 45, 45)
+
+    def _iter_all_tree_items(self):
+        item = self.tree.GetFirstItem()
+        while item is not None and item.IsOk():
+            yield item
+            item = self.tree.GetNextItem(item)
+
+    def expand_all(self):
+        for item in self._iter_all_tree_items():
+            self.tree.Expand(item)
+
+    def collapse_all(self):
+        root = self.tree.GetFirstItem()
+        for item in self._iter_all_tree_items():
+            if item != root:
+                self.tree.Collapse(item)
+
     def _add_node(self, parent, node):
-        item = self.tree.AppendItem(parent, node.label)
+        prefix = '↳ ' if getattr(node, 'is_link', False) else ('🔵 ' if getattr(node, 'role', '') == 'PC' else '🔴 ')
+        item = self.tree.AppendItem(parent, prefix + str(node.label))
         self.tree.SetItemData(item, node)
         self.tree.SetItemText(item, 1, node.text)
         self.tree.SetItemText(item, 2, node.speaker)

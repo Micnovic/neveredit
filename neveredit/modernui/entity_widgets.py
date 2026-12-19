@@ -467,11 +467,14 @@ class InventoryPanel(wx.Panel):
             self.resref_ctrl = wx.ComboBox(self, -1, value='', choices=utis)
             self.drop_cb = wx.CheckBox(self, -1, 'Dropable')
             self.drop_cb.SetValue(True)
+            browse_btn = wx.Button(self, -1, 'Palette...', style=wx.BU_EXACTFIT)
             add_btn = wx.Button(self, -1, 'Add Item', style=wx.BU_EXACTFIT)
             del_btn = wx.Button(self, -1, 'Remove', style=wx.BU_EXACTFIT)
+            browse_btn.Bind(wx.EVT_BUTTON, self._on_browse_palette)
             add_btn.Bind(wx.EVT_BUTTON, self._on_add)
             del_btn.Bind(wx.EVT_BUTTON, self._on_del)
-            row.Add(self.resref_ctrl, 1, wx.RIGHT, 6)
+            row.Add(self.resref_ctrl, 1, wx.RIGHT, 4)
+            row.Add(browse_btn, 0, wx.RIGHT, 6)
             row.Add(self.drop_cb, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
             row.Add(add_btn, 0, wx.RIGHT, 4)
             row.Add(del_btn, 0)
@@ -519,17 +522,46 @@ class InventoryPanel(wx.Panel):
             entry=self.entry, workspace=self.workspace, source=self, label='Edit Inventory',
         )
 
-    def _on_add(self, _event):
-        res = self.resref_ctrl.GetValue().strip().lower()
-        if not res:
-            return
-        self._items.append((res, bool(self.drop_cb.GetValue()), False))
+    def add_item(self, resref, dropable=True, pickpocketable=False):
+        clean = str(resref or '').strip().lower()
+        if not clean:
+            return False
+        self._items.append((clean, bool(dropable), bool(pickpocketable)))
         self._refresh()
         self._commit()
+        return True
 
-    def _on_del(self, _event):
-        idx = self.item_list.GetFirstSelected()
+    def remove_item(self, idx):
         if 0 <= idx < len(self._items):
             self._items.pop(idx)
             self._refresh()
             self._commit()
+            return True
+        return False
+
+    def _on_browse_palette(self, _event):
+        utis = sorted({
+            e.resref for e in (self.resources.list_entries(extension='UTI') if self.resources else [])
+        })
+        if not utis:
+            wx.MessageBox('No UTI item blueprints available.', 'Item Palette', wx.OK | wx.ICON_INFORMATION, self)
+            return
+        dlg = wx.SingleChoiceDialog(self, 'Select an item blueprint to add:', 'Item Palette', utis)
+        try:
+            if dlg.ShowModal() == wx.ID_OK:
+                chosen = dlg.GetStringSelection()
+                if chosen:
+                    self.resref_ctrl.SetValue(chosen)
+                    self.add_item(chosen, dropable=bool(self.drop_cb.GetValue()))
+        finally:
+            dlg.Destroy()
+
+    def _on_add(self, _event):
+        res = self.resref_ctrl.GetValue().strip().lower()
+        if not res:
+            return
+        self.add_item(res, dropable=bool(self.drop_cb.GetValue()))
+
+    def _on_del(self, _event):
+        idx = self.item_list.GetFirstSelected()
+        self.remove_item(idx)

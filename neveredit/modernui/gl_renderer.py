@@ -153,8 +153,10 @@ class GLRenderer:
         glViewport(0, 0, max(1, int(width)), max(1, int(height)))
 
     def render(self, scene, camera, width, height, textures=True, models=False,
-               draft_polygon=None, walkmesh=None, overlays=None, atmosphere=None):
+               draft_polygon=None, walkmesh=None, overlays=None, atmosphere=None,
+               hidden_categories=None, tilefade=False):
         """Draw *scene* from *camera* into the current GL context."""
+        hidden_cats = set(hidden_categories or ())
         if atmosphere and atmosphere.get('clear_rgb'):
             r, g, b = atmosphere['clear_rgb']
             glClearColor(float(r), float(g), float(b), 1.0)
@@ -176,6 +178,7 @@ class GLRenderer:
         if models:
             model_backed_objects = self._draw_models(
                 scene, textures=textures, camera=camera, width=width, height=height,
+                hidden_categories=hidden_cats, tilefade=tilefade,
             )
         else:
             self._draw_tiles(scene, textures=textures)
@@ -187,6 +190,7 @@ class GLRenderer:
         aspect = max(1, width) / max(1, height)
         self._draw_objects(
             scene, skip=model_backed_objects, camera=camera, aspect=aspect,
+            hidden_categories=hidden_cats,
         )
         if overlays:
             self._draw_overlays(overlays)
@@ -466,8 +470,10 @@ class GLRenderer:
             glVertex3f(float(px), float(py), float(pz) + 0.2)
         glEnd()
 
-    def pick(self, scene, camera, x, y, width, height, models=False):
+    def pick(self, scene, camera, x, y, width, height, models=False,
+             hidden_categories=None, tilefade=False):
         """Return ``('tile'|'object', index)`` under a top-left pixel."""
+        hidden_cats = set(hidden_categories or ())
         if scene is None or scene.is_empty or width <= 0 or height <= 0:
             return None
         viewport = np.array([0, 0, width, height], dtype=np.int32)
@@ -498,11 +504,13 @@ class GLRenderer:
             model_backed_objects = self._draw_models(
                 scene, textures=False, picking=True, camera=camera,
                 width=width, height=height,
+                hidden_categories=hidden_cats, tilefade=tilefade,
             )
         aspect = max(1, width) / max(1, height)
         self._draw_objects(
             scene, picking=True, skip=model_backed_objects,
             camera=camera, aspect=aspect,
+            hidden_categories=hidden_cats,
         )
 
         glMatrixMode(GL_PROJECTION)
@@ -1045,7 +1053,7 @@ class GLRenderer:
         return covered
 
     def _draw_models(self, scene, textures=True, camera=None, width=0, height=0,
-                     picking=False):
+                     picking=False, hidden_categories=None, tilefade=False):
         """Draw MDL instances; return object indices backed by a loaded model.
 
         Culled objects are still returned. Otherwise ``render()`` would treat
@@ -1053,12 +1061,23 @@ class GLRenderer:
         not frustum-culled and pops into view at the screen edge. Objects whose
         MDL failed to load are absent, so their marker fallback remains.
         """
+        hidden_cats = set(hidden_categories or ())
         instances = []
+        scene_objects = getattr(scene, 'objects', ()) or ()
         for instance in getattr(scene, 'models', ()) or ():
             object_index = getattr(instance, 'object_index', None)
+            if object_index is not None and hidden_cats:
+                if 0 <= object_index < len(scene_objects):
+                    obj_kind = getattr(scene_objects[object_index], 'kind', getattr(scene_objects[object_index], 'category', None))
+                    if obj_kind in hidden_cats:
+                        continue
             # Tile picking still uses the flat quads; only objects need names.
             if picking and object_index is None:
                 continue
+            if tilefade and object_index is None:
+                res_l = str(getattr(instance, 'resref', '') or '').lower()
+                if 'roof' in res_l or 'canopy' in res_l:
+                    continue
             instances.append(instance)
 
         records = []
@@ -1271,14 +1290,18 @@ class GLRenderer:
             glEnd()
 
     def _draw_objects(self, scene, picking=False, skip=None,
-                      camera=None, aspect=1.0):
+                      camera=None, aspect=1.0, hidden_categories=None):
         size = TILE_SIZE * 0.18
         height = TILE_SIZE * 0.35
         radius = math.hypot(size * 1.6, height * 0.5)
         skip = skip or set()
+        hidden_cats = set(hidden_categories or ())
         glDisable(GL_TEXTURE_2D)
         for index, obj in enumerate(scene.objects):
             if index in skip:
+                continue
+            obj_kind = getattr(obj, 'kind', getattr(obj, 'category', None))
+            if hidden_cats and obj_kind in hidden_cats:
                 continue
             bounds = getattr(obj, 'volume_bounds', None)
             if bounds is not None:

@@ -42,18 +42,29 @@ def parse_ssf_bytes(data):
 
 
 class SSFViewerPanel(wx.Panel):
-    """Table viewer for BioWare SSF soundsets."""
+    """Table viewer for BioWare SSF soundsets with direct audio playback."""
 
-    def __init__(self, parent, data, resolver=None):
+    def __init__(self, parent, data, resolver=None, resources=None):
         super().__init__(parent)
+        self.resources = resources
+        self._rows = parse_ssf_bytes(data)
+
+        toolbar = wx.BoxSizer(wx.HORIZONTAL)
+        self.play_btn = wx.Button(self, -1, 'Play Selected', style=wx.BU_EXACTFIT)
+        self.play_btn.Bind(wx.EVT_BUTTON, self._on_play_selected)
+        self.status_lbl = wx.StaticText(self, -1, '')
+        toolbar.Add(self.play_btn, 0, wx.RIGHT, 8)
+        toolbar.Add(self.status_lbl, 1, wx.ALIGN_CENTER_VERTICAL)
+
         self.list_ctrl = wx.ListCtrl(self, -1, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
         self.list_ctrl.InsertColumn(0, 'Slot', width=50)
         self.list_ctrl.InsertColumn(1, 'Action', width=140)
         self.list_ctrl.InsertColumn(2, 'Sound ResRef', width=150)
         self.list_ctrl.InsertColumn(3, 'StrRef', width=75)
         self.list_ctrl.InsertColumn(4, 'Text', width=260)
+        self.list_ctrl.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self._on_play_selected)
 
-        for slot, resref, strref in parse_ssf_bytes(data):
+        for slot, resref, strref in self._rows:
             r = self.list_ctrl.InsertItem(self.list_ctrl.GetItemCount(), str(slot))
             label = SSF_SLOT_NAMES[slot] if slot < len(SSF_SLOT_NAMES) else 'Slot {}'.format(slot)
             self.list_ctrl.SetItem(r, 1, label)
@@ -65,8 +76,26 @@ class SSFViewerPanel(wx.Panel):
             self.list_ctrl.SetItem(r, 4, txt)
 
         sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(toolbar, 0, wx.EXPAND | wx.ALL, 6)
         sizer.Add(self.list_ctrl, 1, wx.EXPAND)
         self.SetSizer(sizer)
+
+    def play_slot(self, index):
+        if not (0 <= index < len(self._rows)):
+            return False, 'No sound slot selected.'
+        _slot, resref, _strref = self._rows[index]
+        if not resref:
+            msg = 'Selected slot has no sound ResRef.'
+            self.status_lbl.SetLabel(msg)
+            return False, msg
+        from .media_viewers import play_resource_audio
+        ok, msg = play_resource_audio(self.resources, resref)
+        self.status_lbl.SetLabel(msg)
+        return ok, msg
+
+    def _on_play_selected(self, _event):
+        idx = self.list_ctrl.GetFirstSelected()
+        self.play_slot(idx)
 
 
 class SETViewerPanel(wx.Panel):

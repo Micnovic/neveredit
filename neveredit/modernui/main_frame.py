@@ -1162,6 +1162,16 @@ class MainFrame(wx.Frame):
         if not entries:
             wx.MessageBox('Select one or more resources to export.', 'Export ERF', wx.OK, self)
             return
+        from .module_maintenance_dialogs import SmartExportERFDialog
+        dep_dlg = SmartExportERFDialog(self, self.library, entries)
+        try:
+            if dep_dlg.ShowModal() != wx.ID_OK:
+                return
+            entries = dep_dlg.get_selected_entries()
+        finally:
+            dep_dlg.Destroy()
+        if not entries:
+            return
         dialog = wx.FileDialog(
             self, 'Export to ERF Archive',
             defaultFile='export.erf',
@@ -1412,27 +1422,17 @@ class MainFrame(wx.Frame):
         if comp_mode not in ('builtin', 'external'):
             comp_mode = 'external' if comp_path else 'builtin'
         nwn_dir = self.library.game_dir or self.prefs.values.get('NWNAppDir')
-        should_compile = (comp_mode == 'builtin') or bool(comp_path)
-        report = build_module_report(
-            self.library,
-            compile_scripts=should_compile,
+        from .module_maintenance_dialogs import BuildModuleDialog
+        dlg = BuildModuleDialog(
+            self, self.library,
             compiler_path=comp_path,
             nwn_dir=nwn_dir,
             compiler_mode=comp_mode,
         )
-        lines = [
-            'Build finished: {} script(s) compiled, {} failed, {} issue(s).'.format(
-                report.compiled_ok, report.compiled_failed, len(report.issues),
-            )
-        ]
-        for issue in report.issues[:20]:
-            lines.append('[{}] {}: {}'.format(issue.severity.upper(), issue.resource, issue.message))
-        wx.MessageBox(
-            '\n'.join(lines),
-            'Build Module',
-            wx.OK | (wx.ICON_INFORMATION if report.ok else wx.ICON_WARNING),
-            self,
-        )
+        try:
+            dlg.ShowModal()
+        finally:
+            dlg.Destroy()
 
     def on_test_module(self, event):
         if self.library.erf is None or not self.library.archive_path:

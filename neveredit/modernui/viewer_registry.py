@@ -410,7 +410,11 @@ class ViewerRegistry:
             if ext == 'SSF' and isinstance(parsed, (bytes, bytearray)):
                 from .extra_viewers import SSFViewerPanel
                 return [
-                    ViewerPage('SoundSet', SSFViewerPanel(parent, parsed, resolver=self.strrefs), order=20),
+                    ViewerPage(
+                    'SoundSet',
+                    SSFViewerPanel(parent, parsed, resolver=self.strrefs, resources=self.resources),
+                    order=20,
+                ),
                     _make_hex(parent, parsed),
                 ]
             return _audio_factory(parent, entry, parsed, workspace=_ws())
