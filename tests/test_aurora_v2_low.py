@@ -36,3 +36,20 @@ def test_visual_transform_command_execute_and_undo():
     cmd.undo()
     assert 'ObjectVisualTransform' not in inst.entries
     assert build_visual_transform_struct(vt).entries['ScaleY'][0] == 2.0
+
+
+def test_inventory_grid_model_packing_and_move():
+    from neveredit.modernui.inventory_grid import InventoryGridModel
+
+    grid = InventoryGridModel(cols=10, rows=6, pages=6)
+    i0 = grid.add_item('nw_wswls001', w=1, h=3)
+    i1 = grid.add_item('nw_aarcl001', w=2, h=3)
+    assert i0 == 0 and i1 == 1
+    assert (grid.items[0].x, grid.items[0].y) == (0, 0)
+    assert (grid.items[1].x, grid.items[1].y) == (1, 0)
+    # Cannot overlap item 0
+    assert grid.move_item(1, 0, 0, 0) is False
+    # Can move to free area
+    assert grid.move_item(1, 0, 5, 2) is True
+    assert grid.item_at(0, 5, 2) == 1
+    assert grid.item_at(0, 6, 4) == 1

@@ -468,13 +468,16 @@ class InventoryPanel(wx.Panel):
             self.drop_cb = wx.CheckBox(self, -1, 'Dropable')
             self.drop_cb.SetValue(True)
             browse_btn = wx.Button(self, -1, 'Palette...', style=wx.BU_EXACTFIT)
+            grid_btn = wx.Button(self, -1, 'Grid (10x6)...', style=wx.BU_EXACTFIT)
             add_btn = wx.Button(self, -1, 'Add Item', style=wx.BU_EXACTFIT)
             del_btn = wx.Button(self, -1, 'Remove', style=wx.BU_EXACTFIT)
             browse_btn.Bind(wx.EVT_BUTTON, self._on_browse_palette)
+            grid_btn.Bind(wx.EVT_BUTTON, self._on_open_grid)
             add_btn.Bind(wx.EVT_BUTTON, self._on_add)
             del_btn.Bind(wx.EVT_BUTTON, self._on_del)
             row.Add(self.resref_ctrl, 1, wx.RIGHT, 4)
-            row.Add(browse_btn, 0, wx.RIGHT, 6)
+            row.Add(browse_btn, 0, wx.RIGHT, 4)
+            row.Add(grid_btn, 0, wx.RIGHT, 6)
             row.Add(self.drop_cb, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
             row.Add(add_btn, 0, wx.RIGHT, 4)
             row.Add(del_btn, 0)
@@ -482,6 +485,28 @@ class InventoryPanel(wx.Panel):
 
         self.SetSizer(sizer)
         self._refresh()
+
+    def _on_open_grid(self, _event=None):
+        from .inventory_grid import InventoryGridCanvas, InventoryGridModel, resolve_item_grid_size
+        if InventoryGridCanvas is None:
+            return
+        model = InventoryGridModel(cols=10, rows=6, pages=6)
+        root = self.gff.getRoot()
+        structs = [s for s in (root.entries.get(self.list_field, ([],))[0] or []) if isinstance(s, GFFStruct)]
+        for st in structs:
+            res = str(st.entries.get('InventoryRes', ('',))[0] or '')
+            px = int(st.entries.get('Repos_PosX', (0,))[0] or 0)
+            py = int(st.entries.get('Repos_PosY', (0,))[0] or 0)
+            w, h = resolve_item_grid_size(res, resources=self.resources)
+            model.add_item(res, w=w, h=h, page=0, x=px, y=py)
+        dlg = wx.Dialog(self, -1, '2D Inventory Grid (10x6)', size=(380, 310))
+        canvas = InventoryGridCanvas(dlg, model, editable=self.editable)
+        s = wx.BoxSizer(wx.VERTICAL)
+        s.Add(canvas, 1, wx.EXPAND | wx.ALL, 6)
+        s.Add(dlg.CreateButtonSizer(wx.CLOSE), 0, wx.ALIGN_RIGHT | wx.ALL, 6)
+        dlg.SetSizer(s)
+        dlg.ShowModal()
+        dlg.Destroy()
 
     def _read_items(self):
         root = self.gff.getRoot()
