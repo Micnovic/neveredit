@@ -444,6 +444,36 @@ def compile_script(
     )
 
 
+def compute_script_fingerprint(library, resref, source_text, _visited=None):
+    """Compute a SHA-256 fingerprint of *source_text* and its recursive ``#include``s."""
+    import hashlib
+    visited = set() if _visited is None else _visited
+    key = str(resref or '').strip().lower()
+    if key in visited:
+        return ''
+    visited.add(key)
+    h = hashlib.sha256()
+    h.update(str(source_text or '').encode('utf-8', errors='replace'))
+    if library is not None:
+        for line in str(source_text or '').splitlines():
+            m = re.match(r'^\s*#include\s+"([^"]+)"', line)
+            if not m:
+                continue
+            inc_resref = m.group(1).strip().rsplit('.', 1)[0].lower()
+            if inc_resref in visited:
+                continue
+            ent = library.find_entry(inc_resref, 'NSS')
+            if ent is None:
+                continue
+            try:
+                inc_text = library.read_bytes(ent).decode('latin1', errors='replace')
+            except Exception:
+                continue
+            h.update(b'\0' + inc_resref.encode('ascii', errors='ignore') + b'\0')
+            h.update(compute_script_fingerprint(library, inc_resref, inc_text, visited).encode('ascii'))
+    return h.hexdigest()
+
+
 def compile_all_scripts(
     library,
     compiler_path=None,
@@ -451,10 +481,21 @@ def compile_all_scripts(
     generate_ndb=False,
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
     compiler_mode='auto',
+    incremental=False,
 ):
-    """Compile all compilable ``.nss`` scripts in the open module."""
+    """Compile all compilable ``.nss`` scripts in the open module.
+
+    When *incremental* is True, scripts whose ``.ncs`` already exists and whose
+    source + ``#include`` SHA-256 fingerprint matches ``library._compiled_script_hashes``
+    are skipped.
+    """
     if library is None:
         return []
+    hashes = getattr(library, '_compiled_script_hashes', None)
+    if hashes is None:
+        hashes = {}
+        setattr(library, '_compiled_script_hashes', hashes)
+
     nss_entries = library.list_entries(extension='NSS', source='module')
     compilable = []
     for entry in nss_entries:
@@ -468,6 +509,10 @@ def compile_all_scripts(
     for idx, (entry, text) in enumerate(compilable):
         if progress_cb is not None:
             progress_cb(idx, total, entry.name)
+        fp = compute_script_fingerprint(library, entry.resref, text)
+        resref_l = entry.resref.lower()
+        if incremental and hashes.get(resref_l) == fp and library.find_entry(resref_l, 'NCS') is not None:
+            continue
         res = compile_script(
             text,
             entry.resref,
@@ -477,6 +522,8 @@ def compile_all_scripts(
             generate_ndb=generate_ndb,
             compiler_mode=compiler_mode,
         )
+        if res.ok:
+            hashes[resref_l] = fp
         results.append(res)
     if progress_cb is not None:
         progress_cb(total, total, 'Done')

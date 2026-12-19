@@ -21,6 +21,7 @@ class BuildIssue:
 class BuildReport:
     compiled_ok: int = 0
     compiled_failed: int = 0
+    compiled_skipped: int = 0
     issues: List[BuildIssue] = field(default_factory=list)
 
     @property
@@ -55,6 +56,7 @@ def build_module_report(
     compiler_path=None,
     nwn_dir=None,
     compiler_mode='auto',
+    incremental=False,
 ):
     """Compile module scripts (optional) and validate module references."""
     report = BuildReport()
@@ -63,12 +65,19 @@ def build_module_report(
         return report
 
     if compile_scripts:
+        from neveredit.edit.script_compiler import is_compilable_script
+        total_compilable = sum(
+            1 for e in library.list_entries(extension='NSS', source='module')
+            if is_compilable_script(library.read_bytes(e).decode('latin1', errors='replace'))
+        )
         results = compile_all_scripts(
             library,
             compiler_path=compiler_path,
             nwn_dir=nwn_dir,
             compiler_mode=compiler_mode,
+            incremental=incremental,
         )
+        report.compiled_skipped = max(0, total_compilable - len(results))
         for res in results:
             if res.ok and res.ncs_bytes is not None:
                 library.add_module_resource(res.resref, 'NCS', res.ncs_bytes)

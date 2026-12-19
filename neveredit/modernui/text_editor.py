@@ -45,12 +45,14 @@ class TextEditorPanel(wx.Panel):
         workspace=None,
         resources=None,
         on_compile_cb=None,
+        on_navigate_resource=None,
     ):
         super().__init__(parent)
         self.entry = entry
         self.workspace = workspace
         self.resources = resources
         self._on_compile_cb = on_compile_cb
+        self._on_navigate_resource = on_navigate_resource
         self.model = parsed if isinstance(parsed, TextDocument) else None
         initial_text = parsed.text if isinstance(parsed, TextDocument) else str(parsed or '')
 
@@ -158,6 +160,8 @@ class TextEditorPanel(wx.Panel):
             ctrl.AutoCompSetIgnoreCase(True)
             ctrl.Bind(stc.EVT_STC_CHARADDED, self._on_char_added)
             ctrl.Bind(wx.EVT_KEY_DOWN, self._on_key_down)
+            ctrl.UsePopUp(False)
+            ctrl.Bind(wx.EVT_CONTEXT_MENU, self._on_editor_context_menu)
 
         self._updating = True
         try:
@@ -169,6 +173,8 @@ class TextEditorPanel(wx.Panel):
         ctrl.SetReadOnly(not self.editable)
         ctrl.Bind(stc.EVT_STC_CHANGE, self._on_text_changed)
         ctrl.Bind(wx.EVT_KILL_FOCUS, self._on_kill_focus)
+        if self._is_script:
+            ctrl.Bind(wx.EVT_CONTEXT_MENU, self._on_editor_context_menu)
         return ctrl
 
     def _configure_nwscript_lexer(self, ctrl):
@@ -200,6 +206,8 @@ class TextEditorPanel(wx.Panel):
             self._updating = False
         ctrl.Bind(wx.EVT_TEXT, self._on_text_changed)
         ctrl.Bind(wx.EVT_KILL_FOCUS, self._on_kill_focus)
+        if self._is_script:
+            ctrl.Bind(wx.EVT_CONTEXT_MENU, self._on_editor_context_menu)
         return ctrl
 
     # ------------------------------------------------------------------
@@ -424,10 +432,176 @@ class TextEditorPanel(wx.Panel):
         if keycode == wx.WXK_F7 and self._is_script and self.editable:
             self.compile_current_script()
             return
+        if keycode == wx.WXK_F1 and self._is_script:
+            self.show_token_info()
+            return
+        if keycode == wx.WXK_F12 and self._is_script:
+            self.goto_definition()
+            return
         if keycode == wx.WXK_SPACE and event.ControlDown() and self._is_script:
             self._show_autocomplete(min_len=1)
             return
         event.Skip()
+
+    # ------------------------------------------------------------------
+    # Token Info (RMB Show info), #include & Go to Definition
+    # ------------------------------------------------------------------
+    def _token_at_pos(self, pos=None):
+        """Return the NWScript identifier at *pos* (or current caret position)."""
+        text = self.get_text()
+        if not text:
+            return ''
+        if pos is None:
+            if stc is not None and isinstance(self.editor, stc.StyledTextCtrl):
+                pos = self.editor.GetCurrentPos()
+            else:
+                pos = self.editor.GetInsertionPoint()
+        pos = max(0, min(len(text), int(pos)))
+        is_id = lambda ch: ch.isalnum() or ch == '_'
+        if pos == len(text) or not is_id(text[pos]):
+            if pos > 0 and is_id(text[pos - 1]):
+                pos -= 1
+            else:
+                return ''
+        start = pos
+        while start > 0 and is_id(text[start - 1]):
+            start -= 1
+        end = pos + 1
+        while end < len(text) and is_id(text[end]):
+            end += 1
+        return text[start:end]
+
+    @staticmethod
+    def _include_at_line(line_text):
+        import re
+        m = re.match(r'^\s*#include\s+"([^"]+)"', str(line_text or ''))
+        return m.group(1).strip() if m else None
+
+    def _current_line_text(self, pos=None):
+        text = self.get_text()
+        if not text:
+            return ''
+        if pos is None:
+            if stc is not None and isinstance(self.editor, stc.StyledTextCtrl):
+                pos = self.editor.GetCurrentPos()
+            else:
+                pos = self.editor.GetInsertionPoint()
+        pos = max(0, min(len(text), int(pos)))
+        line_start = text.rfind('\n', 0, pos) + 1
+        line_end = text.find('\n', pos)
+        if line_end < 0:
+            line_end = len(text)
+        return text[line_start:line_end]
+
+    def show_token_info(self, token=None):
+        """Open the Reference side panel and search for *token* (or token at cursor)."""
+        if self.ref_panel is None:
+            return False
+        tok = str(token).strip() if token is not None else self._token_at_pos()
+        if self.ref_toggle_btn is not None:
+            self.ref_toggle_btn.SetValue(True)
+        self.ref_panel.Show(True)
+        if self._ref_sizer_item is not None:
+            self._ref_sizer_item.Show(True)
+        if self.ref_search is not None:
+            self.ref_search.ChangeValue(tok)
+        if self.ref_kind_choice is not None:
+            self.ref_kind_choice.SetSelection(0)
+        self._refresh_reference_list()
+        if tok and self._ref_symbols:
+            low = tok.lower()
+            match_idx = 0
+            for idx, sym in enumerate(self._ref_symbols):
+                if sym.name.lower() == low:
+                    match_idx = idx
+                    break
+            self.ref_list.SetSelection(match_idx)
+            self._on_ref_select(None)
+        self.Layout()
+        return True
+
+    def open_include_at_cursor(self, include_name=None):
+        """Open the ``#include "<name>"`` script via ``on_navigate_resource``."""
+        inc = include_name or self._include_at_line(self._current_line_text())
+        if not inc:
+            return False
+        resref = inc.rsplit('.', 1)[0].lower()
+        if self._on_navigate_resource is not None:
+            self._on_navigate_resource(resref, 'NSS')
+            return True
+        return False
+
+    def goto_definition(self, token=None):
+        """Jump to definition of *token* in current script, included scripts, or Reference."""
+        import re
+        tok = str(token).strip() if token is not None else self._token_at_pos()
+        if not tok:
+            return False
+        pattern = re.compile(
+            r'^\s*(?:const\s+)?(?:void|int|float|string|object|vector|location|effect|event|itemproperty|talent|struct\s+\w+)\s+'
+            + re.escape(tok) + r'\b'
+        )
+        lines = self.get_text().splitlines()
+        for line_no, line in enumerate(lines, start=1):
+            if pattern.match(line):
+                self.goto_line(line_no)
+                return True
+        if self.resources is not None:
+            for line in lines:
+                inc = self._include_at_line(line)
+                if not inc:
+                    continue
+                resref = inc.rsplit('.', 1)[0].lower()
+                ent = self.resources.find_entry(resref, 'NSS')
+                if ent is None:
+                    continue
+                try:
+                    inc_text = self.resources.read_bytes(ent).decode('latin1', errors='replace')
+                except Exception:
+                    continue
+                for line_no, inc_line in enumerate(inc_text.splitlines(), start=1):
+                    if pattern.match(inc_line):
+                        if self._on_navigate_resource is not None:
+                            self._on_navigate_resource(resref, 'NSS')
+                        return True
+        return self.show_token_info(tok)
+
+    def _on_editor_context_menu(self, event):
+        pos = None
+        if stc is not None and isinstance(self.editor, stc.StyledTextCtrl):
+            screen_pt = event.GetPosition()
+            if screen_pt != wx.DefaultPosition:
+                client_pt = self.editor.ScreenToClient(screen_pt)
+                pos = self.editor.PositionFromPointClose(client_pt.x, client_pt.y)
+                if pos is None or pos < 0:
+                    pos = self.editor.GetCurrentPos()
+            else:
+                pos = self.editor.GetCurrentPos()
+        tok = self._token_at_pos(pos)
+        inc = self._include_at_line(self._current_line_text(pos))
+
+        menu = wx.Menu()
+        if tok:
+            info_item = menu.Append(wx.ID_ANY, "Show info '{}'".format(tok))
+            menu.Bind(wx.EVT_MENU, lambda _e, t=tok: self.show_token_info(t), info_item)
+            def_item = menu.Append(wx.ID_ANY, "Go to Definition '{}'".format(tok))
+            menu.Bind(wx.EVT_MENU, lambda _e, t=tok: self.goto_definition(t), def_item)
+        else:
+            info_item = menu.Append(wx.ID_ANY, 'Show info')
+            menu.Bind(wx.EVT_MENU, lambda _e: self.show_token_info(''), info_item)
+        if inc:
+            inc_item = menu.Append(wx.ID_ANY, 'Open #include "{}"'.format(inc))
+            menu.Bind(wx.EVT_MENU, lambda _e, name=inc: self.open_include_at_cursor(name), inc_item)
+        menu.AppendSeparator()
+        for label, fn_name in (('Cut', 'Cut'), ('Copy', 'Copy'), ('Paste', 'Paste'), ('Select All', 'SelectAll')):
+            m_item = menu.Append(wx.ID_ANY, label)
+            if label in ('Cut', 'Paste') and not self.editable:
+                m_item.Enable(False)
+            fn = getattr(self.editor, fn_name, None)
+            if fn is not None:
+                menu.Bind(wx.EVT_MENU, lambda _e, f=fn: f(), m_item)
+        self.editor.PopupMenu(menu)
+        menu.Destroy()
 
     # ------------------------------------------------------------------
     # Compilation

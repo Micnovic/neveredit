@@ -18,6 +18,10 @@ class PreferencesDialog(wx.Dialog):
         compiler_mode = values.get('ScriptCompilerMode')
         if compiler_mode not in ('builtin', 'external'):
             compiler_mode = 'external' if compiler_path else 'builtin'
+        backup_before_save = bool(values.get('BackupBeforeSave', True))
+        max_backups = max(1, min(50, int(values.get('MaxBackups', 5) or 5)))
+        autosave_enabled = bool(values.get('AutosaveEnabled', False))
+        autosave_interval = max(1, min(60, int(values.get('AutosaveIntervalMin', 5) or 5)))
 
         grid = wx.FlexGridSizer(cols=3, vgap=10, hgap=10)
         grid.AddGrowableCol(1, 1)
@@ -65,6 +69,28 @@ class PreferencesDialog(wx.Dialog):
         grid.Add((0, 0))
         self.compiler_info = wx.StaticText(self, -1, '')
         grid.Add(self.compiler_info, 1, wx.EXPAND)
+        grid.Add((0, 0))
+
+        grid.Add(wx.StaticText(self, -1, 'Module backups:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        bak_row = wx.BoxSizer(wx.HORIZONTAL)
+        self.backup_cb = wx.CheckBox(self, -1, 'Backup before save/build')
+        self.backup_cb.SetValue(backup_before_save)
+        self.max_backups_spin = wx.SpinCtrl(self, -1, min=1, max=50, initial=max_backups, size=(65, -1))
+        bak_row.Add(self.backup_cb, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 8)
+        bak_row.Add(wx.StaticText(self, -1, 'Keep:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        bak_row.Add(self.max_backups_spin, 0)
+        grid.Add(bak_row, 1, wx.EXPAND)
+        grid.Add((0, 0))
+
+        grid.Add(wx.StaticText(self, -1, 'Autosave:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        auto_row = wx.BoxSizer(wx.HORIZONTAL)
+        self.autosave_cb = wx.CheckBox(self, -1, 'Enable autosave every')
+        self.autosave_cb.SetValue(autosave_enabled)
+        self.autosave_spin = wx.SpinCtrl(self, -1, min=1, max=60, initial=autosave_interval, size=(65, -1))
+        auto_row.Add(self.autosave_cb, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+        auto_row.Add(self.autosave_spin, 0, wx.RIGHT, 4)
+        auto_row.Add(wx.StaticText(self, -1, 'min'), 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(auto_row, 1, wx.EXPAND)
         grid.Add((0, 0))
 
         buttons = wx.BoxSizer(wx.HORIZONTAL)
@@ -134,5 +160,9 @@ class PreferencesDialog(wx.Dialog):
         self.prefs['ExtractDir'] = self.extract_picker.GetPath() or ''
         self.prefs['ScriptCompilerMode'] = 'external' if self._is_external_mode() else 'builtin'
         self.prefs['ScriptCompilerPath'] = self.compiler_picker.GetPath() or ''
+        self.prefs['BackupBeforeSave'] = bool(self.backup_cb.GetValue())
+        self.prefs['MaxBackups'] = int(self.max_backups_spin.GetValue())
+        self.prefs['AutosaveEnabled'] = bool(self.autosave_cb.GetValue())
+        self.prefs['AutosaveIntervalMin'] = int(self.autosave_spin.GetValue())
         self.prefs.save()
         self.EndModal(wx.ID_OK)

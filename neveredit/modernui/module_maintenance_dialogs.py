@@ -282,6 +282,8 @@ class BuildModuleDialog(wx.Dialog):
 
         self.cb_compile = wx.CheckBox(self, -1, 'Compile NWScript (.nss -> .ncs)')
         self.cb_compile.SetValue(True)
+        self.cb_incremental = wx.CheckBox(self, -1, 'Incremental compile (only changed scripts)')
+        self.cb_incremental.SetValue(True)
         self.cb_refs = wx.CheckBox(self, -1, 'Check broken references & missing resources')
         self.cb_refs.SetValue(True)
         self.cb_orphans = wx.CheckBox(self, -1, 'Check unused (orphan) resources')
@@ -295,7 +297,7 @@ class BuildModuleDialog(wx.Dialog):
         )
 
         sizer = wx.BoxSizer(wx.VERTICAL)
-        for cb in (self.cb_compile, self.cb_refs, self.cb_orphans):
+        for cb in (self.cb_compile, self.cb_incremental, self.cb_refs, self.cb_orphans):
             sizer.Add(cb, 0, wx.LEFT | wx.RIGHT | wx.TOP, 8)
         row = wx.BoxSizer(wx.HORIZONTAL)
         row.Add(self.run_btn, 0, wx.RIGHT, 10)
@@ -306,18 +308,19 @@ class BuildModuleDialog(wx.Dialog):
         self.SetSizer(sizer)
 
     def run_build(self):
-        from neveredit.edit.module_build import build_module_report
+        from neveredit.edit.module_builder import build_module_report
         report = build_module_report(
             self.library,
             compile_scripts=bool(self.cb_compile.GetValue()),
             compiler_path=self.compiler_path,
             nwn_dir=self.nwn_dir,
             compiler_mode=self.compiler_mode,
+            incremental=bool(self.cb_incremental.GetValue()),
         )
         self.last_report = report
         lines = [
-            'Build finished: {} script(s) compiled, {} failed, {} issue(s).'.format(
-                report.compiled_ok, report.compiled_failed, len(report.issues),
+            'Build finished: {} compiled, {} skipped, {} failed, {} issue(s).'.format(
+                report.compiled_ok, report.compiled_skipped, report.compiled_failed, len(report.issues),
             )
         ]
         if self.cb_refs.GetValue():

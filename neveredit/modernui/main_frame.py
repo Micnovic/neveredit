@@ -634,7 +634,34 @@ class MainFrame(wx.Frame):
             nwn_dir = self.prefs.values.get('NWNAppDir')
             if find_nwn_key(nwn_dir):
                 self._attach_game(nwn_dir)
+            self._configure_autosave_timer()
         dialog.Destroy()
+
+    def _configure_autosave_timer(self):
+        if not hasattr(self, '_autosave_timer'):
+            self._autosave_timer = wx.Timer(self)
+            self.Bind(wx.EVT_TIMER, self._on_autosave_timer, self._autosave_timer)
+        self._autosave_timer.Stop()
+        if bool(self.prefs.values.get('AutosaveEnabled', False)):
+            mins = max(1, int(self.prefs.values.get('AutosaveIntervalMin', 5) or 5))
+            self._autosave_timer.Start(mins * 60 * 1000)
+
+    def _on_autosave_timer(self, _event):
+        if self.library.erf is not None and self.library.workspace.has_dirty():
+            self._submit_save(target_path=None)
+
+    def _maybe_backup_module(self):
+        if not bool(self.prefs.values.get('BackupBeforeSave', True)):
+            return None
+        path = getattr(self.library, 'archive_path', None)
+        if not path:
+            return None
+        from neveredit.edit.module_backup import create_module_backup
+        max_bak = max(1, int(self.prefs.values.get('MaxBackups', 5) or 5))
+        try:
+            return create_module_backup(path, max_backups=max_bak)
+        except Exception:
+            return None
 
     def on_toggle_log(self, event):
         self.log_panel.Show(self.log_menu_item.IsChecked())
@@ -911,6 +938,8 @@ class MainFrame(wx.Frame):
             target_path is None
             or os.path.abspath(target_path) == os.path.abspath(self.library.archive_path)
         )
+        if in_place:
+            self._maybe_backup_module()
         runner = self.runner
         self.progress.SetValue(0)
         self._set_status('Saving archive...')
@@ -1426,6 +1455,7 @@ class MainFrame(wx.Frame):
     def on_build_module(self, event):
         if self.library.erf is None:
             return
+        self._maybe_backup_module()
         comp_path = self.prefs.values.get('ScriptCompilerPath') or None
         comp_mode = self.prefs.values.get('ScriptCompilerMode')
         if comp_mode not in ('builtin', 'external'):
