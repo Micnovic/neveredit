@@ -1004,6 +1004,12 @@ class Area3DViewer(wx.Panel):
                 draft = list(self._polygon_points)
                 if self._polygon_hover_point is not None:
                     draft.append(self._polygon_hover_point)
+            elif (
+                self._drag is not None
+                and self._drag.get('kind') == 'poly_vertex'
+                and self._drag.get('live_pts')
+            ):
+                draft = list(self._drag['live_pts'])
             self.renderer.render(
                 self.scene, self.camera, width, height,
                 textures=self._textures_enabled,
@@ -1242,13 +1248,23 @@ class Area3DViewer(wx.Panel):
             }
 
         poly_verts = None
-        verts_info = self._selected_polygon_vertices()
-        if verts_info is not None:
-            _obj, verts = verts_info
+        if (
+            self._drag is not None
+            and self._drag.get('kind') == 'poly_vertex'
+            and self._drag.get('live_pts')
+        ):
             poly_verts = [
                 (pt, i == self._active_poly_vertex)
-                for i, pt in enumerate(verts)
+                for i, pt in enumerate(self._drag['live_pts'])
             ]
+        else:
+            verts_info = self._selected_polygon_vertices()
+            if verts_info is not None:
+                _obj, verts = verts_info
+                poly_verts = [
+                    (pt, i == self._active_poly_vertex)
+                    for i, pt in enumerate(verts)
+                ]
 
         marquee = None
         if self._marquee_rect is not None:
@@ -1631,6 +1647,17 @@ class Area3DViewer(wx.Panel):
             event.Skip()
             return
         drag = self._drag
+        # Guard against stuck drag state if mouse-up was lost (e.g. during Layout/focus changes)
+        if drag['kind'] in ('orbit', 'pan', 'marquee', 'gizmo', 'poly_vertex'):
+            if not event.LeftIsDown() and not event.MiddleIsDown():
+                self._finish_drag()
+                event.Skip()
+                return
+        elif drag['kind'] == 'rmb_pan':
+            if not event.RightIsDown():
+                self._finish_drag()
+                event.Skip()
+                return
         last_x, last_y = drag['last']
         dx = x - last_x
         dy = y - last_y
@@ -1640,7 +1667,16 @@ class Area3DViewer(wx.Panel):
         if drag['kind'] == 'marquee':
             x0, y0 = drag['start']
             self._marquee_rect = (x0, y0, x, y)
-        elif drag['kind'] in ('gizmo', 'poly_vertex'):
+        elif drag['kind'] == 'poly_vertex':
+            width, height = self.canvas.GetClientSize()
+            pt = screen_to_world_on_plane(
+                self.camera, x, y, width, height, plane_z=drag['plane_z'],
+            )
+            if pt is not None:
+                live = list(drag['orig_pts'])
+                live[drag['vertex_index']] = pt
+                drag['live_pts'] = live
+        elif drag['kind'] == 'gizmo':
             pass
         elif drag['kind'] == 'orbit':
             self.camera.orbit(-dx * 0.4, dy * 0.4)
@@ -1719,6 +1755,8 @@ class Area3DViewer(wx.Panel):
     def on_left_up(self, event):
         drag = self._drag
         x, y = event.GetX(), event.GetY()
+        # Finish drag and release mouse capture BEFORE picking/layout changes
+        self._finish_drag()
         if drag is not None:
             if drag['kind'] == 'marquee':
                 self._marquee_rect = None
@@ -1737,7 +1775,6 @@ class Area3DViewer(wx.Panel):
                     self._commit_poly_vertex_drag(drag, x, y)
             elif drag['kind'] in ('orbit', 'pan') and not drag['moved']:
                 self._pick_at(drag['start'][0], drag['start'][1], shift=drag.get('shift', False))
-        self._finish_drag()
         self.canvas.Refresh()
         event.Skip()
 

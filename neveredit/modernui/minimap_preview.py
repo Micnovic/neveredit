@@ -22,9 +22,13 @@ def build_area_minimap_image(area_model, resources=None, tile_px=32, draw_object
     img = Image.new('RGB', (width * tile_px, height * tile_px), (20, 22, 28))
     draw = ImageDraw.Draw(img)
 
-    for tile in getattr(area_model, 'tiles', ()) or ():
-        gx = int(tile.x)
-        gy = int(tile.y)
+    for idx, tile in enumerate(getattr(area_model, 'tiles', ()) or ()):
+        if hasattr(tile, 'x') and hasattr(tile, 'y'):
+            gx, gy = int(tile.x), int(tile.y)
+        else:
+            t_idx = getattr(tile, 'tile_index', -1)
+            pos_idx = t_idx if t_idx >= 0 else idx
+            gx, gy = pos_idx % width, pos_idx // width
         if not (0 <= gx < width and 0 <= gy < height):
             continue
         px = gx * tile_px
@@ -32,20 +36,25 @@ def build_area_minimap_image(area_model, resources=None, tile_px=32, draw_object
 
         tile_img = None
         if resources is not None:
-            model_name = getattr(tile, 'model', None) or ''
+            img_name = getattr(tile, 'image_resref', None) or ''
+            model_name = getattr(tile, 'model_resref', None) or getattr(tile, 'model', None) or ''
+            candidates = []
+            if img_name:
+                candidates.append(img_name)
             if model_name:
-                for cand in ('mi_' + model_name, model_name):
-                    entry = resources.find_entry(cand, 'TGA') or resources.find_entry(cand, 'DDS')
-                    if entry is not None:
-                        try:
-                            parsed = resources.parse_entry(entry)
-                            if isinstance(parsed, Image.Image):
-                                tile_img = parsed.convert('RGB').resize(
-                                    (tile_px, tile_px), Image.BILINEAR,
-                                )
-                                break
-                        except Exception:
-                            pass
+                candidates.extend(('mi_' + model_name, model_name))
+            for cand in candidates:
+                entry = resources.find_entry(cand, 'TGA') or resources.find_entry(cand, 'DDS')
+                if entry is not None:
+                    try:
+                        parsed = resources.parse_entry(entry)
+                        if isinstance(parsed, Image.Image):
+                            tile_img = parsed.convert('RGB').resize(
+                                (tile_px, tile_px), Image.BILINEAR,
+                            )
+                            break
+                    except Exception:
+                        pass
 
         if tile_img is not None:
             ori = int(getattr(tile, 'orientation', 0) or 0) % 4

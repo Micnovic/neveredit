@@ -68,12 +68,13 @@ def test_world_to_screen_returns_none_behind_camera():
 
 
 def test_build_area_minimap_image_fallback_and_objects():
+    from neveredit.modernui.area_map_model import TileCell
     area = SimpleNamespace(
         width=2,
         height=3,
         tiles=[
-            SimpleNamespace(x=0, y=0, tile_id=1, orientation=0, model=''),
-            SimpleNamespace(x=1, y=2, tile_id=5, orientation=1, model=''),
+            TileCell(tile_id=1, orientation=0, height=0, tile_index=0),
+            TileCell(tile_id=5, orientation=1, height=0, tile_index=5),
         ],
         objects=[
             SimpleNamespace(x=5.0, y=5.0, kind='creature'),

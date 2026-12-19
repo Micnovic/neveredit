@@ -450,7 +450,7 @@ class ViewerRegistry:
 
         # GFF-backed semantic kinds get a property page plus the raw tree.
         property_hints = (
-            'module', 'waypoint', 'gui', 'palette',
+            'module', 'gui', 'palette',
         )
         for hint in property_hints:
             self.register(

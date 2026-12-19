@@ -26,6 +26,20 @@ _COMMON_SCRIPTS = (
 )
 
 
+_KIND_TO_EXT = {
+    'creature': 'UTC',
+    'item': 'UTI',
+    'placeable': 'UTP',
+    'door': 'UTD',
+    'waypoint': 'UTW',
+    'trigger': 'UTT',
+    'encounter': 'UTE',
+    'merchant': 'UTM',
+    'store': 'UTM',
+    'sound': 'UTS',
+}
+
+
 class ObjectInspectorPanel(wx.Panel):
     """Side-pane inspector for quick non-modal editing of selected GIT objects."""
 
@@ -65,6 +79,8 @@ class ObjectInspectorPanel(wx.Panel):
 
         self.apply_btn = wx.Button(self, -1, 'Apply Transform / Tag')
         self.apply_btn.Bind(wx.EVT_BUTTON, self._on_apply)
+        self.open_bp_btn = wx.Button(self, -1, 'Open Blueprint Editor')
+        self.open_bp_btn.Bind(wx.EVT_BUTTON, self._on_open_blueprint)
 
         self.scripts_label = wx.StaticText(self, -1, 'Scripts:')
         self.scripts_label.SetFont(self.scripts_label.GetFont().Bold())
@@ -76,7 +92,8 @@ class ObjectInspectorPanel(wx.Panel):
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(self.header, 0, wx.EXPAND | wx.ALL, 6)
         sizer.Add(grid, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 6)
-        sizer.Add(self.apply_btn, 0, wx.EXPAND | wx.ALL, 6)
+        sizer.Add(self.apply_btn, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 6)
+        sizer.Add(self.open_bp_btn, 0, wx.EXPAND | wx.ALL, 6)
         sizer.Add(self.scripts_label, 0, wx.LEFT | wx.RIGHT | wx.TOP, 6)
         sizer.Add(self.scripts_list, 1, wx.EXPAND | wx.ALL, 6)
         self.SetSizer(sizer)
@@ -102,6 +119,7 @@ class ObjectInspectorPanel(wx.Panel):
                     c.SetValue('')
                     c.Enable(False)
                 self.apply_btn.Enable(False)
+                self.open_bp_btn.Enable(False)
                 return
 
             self.header.SetLabel('{} ({})'.format(obj.kind.title(), obj.resref or obj.tag or '?'))
@@ -110,6 +128,7 @@ class ObjectInspectorPanel(wx.Panel):
                 c.Enable(True)
             self.resref_ctrl.Enable(True)
             self.apply_btn.Enable(self.workspace is not None and self.git_gff is not None)
+            self.open_bp_btn.Enable(bool(obj.resref and _KIND_TO_EXT.get(str(obj.kind).lower())))
 
             self.tag_ctrl.SetValue(str(obj.tag or ''))
             self.resref_ctrl.SetValue(str(obj.resref or ''))
@@ -179,6 +198,19 @@ class ObjectInspectorPanel(wx.Panel):
         if cmds:
             cmd = cmds[0] if len(cmds) == 1 else CompoundCommand(cmds, label='Inspector edit')
             self.workspace.execute_command(self.git_key, cmd, source=self)
+
+    def _on_open_blueprint(self, _event=None):
+        if self._obj is None or not self._obj.resref:
+            return
+        ext = _KIND_TO_EXT.get(str(self._obj.kind).lower())
+        if not ext:
+            return
+        top = wx.GetTopLevelParent(self)
+        if top is None or not hasattr(top, 'library') or not hasattr(top, '_open_resource_entry'):
+            return
+        entry = top.library.find_entry(self._obj.resref, ext)
+        if entry is not None:
+            top._open_resource_entry(entry)
 
     def _on_edit_script(self, event):
         if self._obj is None or self.workspace is None or self.git_gff is None:
