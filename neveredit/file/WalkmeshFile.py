@@ -186,3 +186,70 @@ def walkmesh_height_at(triangles, x, y):
             if best_z is None or z > best_z:
                 best_z = z
     return best_z
+
+
+def build_object_walkmeshes(area_model, resources):
+    """Build world-space ``.dwk`` (door) and ``.pwk`` (placeable) walkmesh triangles."""
+    if area_model is None or resources is None:
+        return []
+    out: List[WalkmeshTriangle] = []
+    cache: Dict[Tuple[str, str], WalkmeshData] = {}
+    for obj in getattr(area_model, 'objects', ()) or ():
+        lname = getattr(obj, 'list_name', '')
+        ext = 'DWK' if lname == 'Door List' else ('PWK' if lname == 'Placeable List' else None)
+        if ext is None:
+            continue
+        resref = str(getattr(obj, 'resref', '') or '').strip().lower()
+        if not resref:
+            continue
+        key = (resref, ext)
+        if key not in cache:
+            ent = resources.find_entry(resref, ext)
+            if ent is not None:
+                try:
+                    raw = resources.read_bytes(ent).decode('latin1', errors='replace')
+                    cache[key] = parse_walkmesh_text(raw, name=resref)
+                except Exception:
+                    cache[key] = WalkmeshData(name=resref)
+            else:
+                cache[key] = WalkmeshData(name=resref)
+        wm = cache[key]
+        if not wm.triangles:
+            continue
+        bearing = float(getattr(obj, 'bearing', 0.0) or 0.0)
+        ca, sa = math.cos(bearing), math.sin(bearing)
+        ox, oy, oz = float(obj.x), float(obj.y), float(obj.z)
+        for tri in wm.triangles:
+            def _xf(v):
+                return (ox + v[0] * ca - v[1] * sa, oy + v[0] * sa + v[1] * ca, oz + v[2])
+            out.append(WalkmeshTriangle(
+                v0=_xf(tri.v0), v1=_xf(tri.v1), v2=_xf(tri.v2),
+                material_id=tri.material_id, walkable=tri.walkable,
+            ))
+    return out
+
+
+def _seg_intersects_tri_2d(p0, p1, v0, v1, v2):
+    """Return True if 2D segment p0->p1 intersects triangle (v0, v1, v2)."""
+    def _cross(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    def _seg_seg(a, b, c, d):
+        d1, d2 = _cross(c, d, a), _cross(c, d, b)
+        d3, d4 = _cross(a, b, c), _cross(a, b, d)
+        return ((d1 > 0 and d2 < 0) or (d1 < 0 and d2 > 0)) and ((d3 > 0 and d4 < 0) or (d3 < 0 and d4 > 0))
+
+    for a, b in ((v0, v1), (v1, v2), (v2, v0)):
+        if _seg_seg(p0, p1, a, b):
+            return True
+    return False
+
+
+def check_line_of_sight(triangles, p0, p1) -> bool:
+    """Return ``True`` if the 2D segment ``p0 -> p1`` is unobstructed by non-walkable triangles."""
+    for tri in triangles or ():
+        if tri.walkable:
+            continue
+        if _seg_intersects_tri_2d(p0, p1, tri.v0, tri.v1, tri.v2):
+            return False
+    return True

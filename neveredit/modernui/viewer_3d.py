@@ -26,7 +26,11 @@ from neveredit.edit import (
     SetStartingLocationCommand,
     resolve_node,
 )
-from neveredit.file.WalkmeshFile import build_area_walkmesh, walkmesh_height_at
+from neveredit.file.WalkmeshFile import (
+    build_area_walkmesh,
+    build_object_walkmeshes,
+    walkmesh_height_at,
+)
 from .area_props_dialog import AreaPropertiesDialog
 from .instance_props_dialog import InstancePropertiesDialog
 from .tile_lights_dialog import PolygonVerticesDialog, TileLightsDialog
@@ -1209,7 +1213,10 @@ class Area3DViewer(wx.Panel):
             x = round(x / grid_step) * grid_step
             y = round(y / grid_step) * grid_step
             if self._walkmesh_tris is None and self.resources is not None:
-                self._walkmesh_tris = build_area_walkmesh(self.area_model, self.resources)
+                self._walkmesh_tris = (
+                    build_area_walkmesh(self.area_model, self.resources)
+                    + build_object_walkmeshes(self.area_model, self.resources)
+                )
             if self._walkmesh_tris:
                 wz = walkmesh_height_at(self._walkmesh_tris, x, y)
                 if wz is not None:
@@ -2720,7 +2727,10 @@ class Area3DViewer(wx.Panel):
             obj = self.area_model.objects[idx]
             target_z = 0.0
             if self._walkmesh_tris is None and self.resources is not None:
-                self._walkmesh_tris = build_area_walkmesh(self.area_model, self.resources)
+                self._walkmesh_tris = (
+                    build_area_walkmesh(self.area_model, self.resources)
+                    + build_object_walkmeshes(self.area_model, self.resources)
+                )
             if self._walkmesh_tris:
                 wz = walkmesh_height_at(self._walkmesh_tris, obj.x, obj.y)
                 if wz is not None:

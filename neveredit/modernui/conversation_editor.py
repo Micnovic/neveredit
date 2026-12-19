@@ -384,6 +384,9 @@ class ConversationEditorPanel(wx.Panel):
         self.import_txt_btn = wx.Button(self, -1, 'Import Text...', style=wx.BU_EXACTFIT)
         self.import_txt_btn.Enable(self.editable)
         self.import_txt_btn.Bind(wx.EVT_BUTTON, self._on_import_text)
+        self.speaker_3d_btn = wx.ToggleButton(self, -1, 'Speaker 3D', style=wx.BU_EXACTFIT)
+        self.speaker_3d_btn.Bind(wx.EVT_TOGGLEBUTTON, self._on_toggle_speaker_3d)
+        self._speaker_preview = None
         self.search_ctrl = wx.SearchCtrl(self, -1, size=(160, -1), style=wx.TE_PROCESS_ENTER)
         self.search_ctrl.SetDescriptiveText('Find in dialog...')
         self.search_ctrl.Bind(wx.EVT_SEARCHCTRL_SEARCH_BTN, lambda _e: self.find_next_node(self.search_ctrl.GetValue()))
@@ -394,6 +397,7 @@ class ConversationEditorPanel(wx.Panel):
         bar.Add(self.test_dlg_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
         bar.Add(self.export_txt_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
         bar.Add(self.import_txt_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
+        bar.Add(self.speaker_3d_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
         bar.Add(self.search_ctrl, 0, wx.RIGHT | wx.BOTTOM, 4)
         outer.Add(bar, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 4)
 
@@ -898,6 +902,35 @@ class ConversationEditorPanel(wx.Panel):
                 self.reload_tree()
             return ok
         return False
+
+    def _on_toggle_speaker_3d(self, _event=None):
+        if self.speaker_3d_btn.GetValue():
+            from .preview_widgets import create_model_preview
+            if self._speaker_preview is None:
+                self._speaker_preview = create_model_preview(self, self.resources, size=(200, 180))
+                if self._speaker_preview is not None:
+                    self.GetSizer().Add(self._speaker_preview, 0, wx.EXPAND | wx.ALL, 4)
+            if self._speaker_preview is not None:
+                self._speaker_preview.Show()
+                self._refresh_speaker_preview(self._selected_node)
+        elif self._speaker_preview is not None:
+            self._speaker_preview.Hide()
+        self.Layout()
+
+    def _refresh_speaker_preview(self, node):
+        if self._speaker_preview is None or not self._speaker_preview.IsShown() or node is None:
+            return
+        speaker = str(getattr(node, 'speaker', '') or '').strip().lower()
+        if not speaker or speaker == 'player' or self.resources is None:
+            return
+        from .preview_widgets import resolve_creature_model_resref
+        ent = self.resources.find_entry(speaker, 'UTC')
+        if ent is not None:
+            gff = self.resources.parse_entry(ent)
+            if gff is not None:
+                mdl = resolve_creature_model_resref(gff, self.resources)
+                if mdl:
+                    self._speaker_preview.set_model(mdl)
 
     def _on_export_text(self, _event=None):
         if self.gff is None:

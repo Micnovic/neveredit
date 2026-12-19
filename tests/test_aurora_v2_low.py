@@ -53,3 +53,31 @@ def test_inventory_grid_model_packing_and_move():
     assert grid.move_item(1, 0, 5, 2) is True
     assert grid.item_at(0, 5, 2) == 1
     assert grid.item_at(0, 6, 4) == 1
+
+
+def test_dwk_pwk_object_walkmeshes_and_line_of_sight():
+    from types import SimpleNamespace
+    from neveredit.file.WalkmeshFile import build_object_walkmeshes, check_line_of_sight
+
+    dwk_text = (
+        'verts 3\n'
+        '0.0 -1.0 0.0\n'
+        '0.0 1.0 0.0\n'
+        '0.5 0.0 0.0\n'
+        'faces 1\n'
+        '0 1 2 7\n'  # material 7 = NonWalk (blocking)
+    )
+    fake_res = SimpleNamespace(
+        find_entry=lambda r, e: SimpleNamespace(resref=r, ext=e) if (r, e) == ('door01', 'DWK') else None,
+        read_bytes=lambda ent: dwk_text.encode('latin1'),
+    )
+    fake_area = SimpleNamespace(objects=[
+        SimpleNamespace(list_name='Door List', resref='door01', x=5.0, y=5.0, z=0.0, bearing=0.0),
+    ])
+    tris = build_object_walkmeshes(fake_area, fake_res)
+    assert len(tris) == 1
+    assert tris[0].walkable is False
+    # Segment crossing x=5.0 at y=5.0 is blocked
+    assert check_line_of_sight(tris, (4.0, 5.0), (6.0, 5.0)) is False
+    # Segment far away is clear
+    assert check_line_of_sight(tris, (0.0, 0.0), (2.0, 0.0)) is True
