@@ -417,6 +417,17 @@ class GLRenderer:
                 glVertex3f(float(px), float(py), float(pz) + 0.25)
             glEnd()
 
+        # Tile light source markers (glowing diamond + radius ring)
+        for lx, ly, lz, lr, lg, lb, radius in (overlays.get('tile_lights') or ()):
+            glColor3f(float(lr), float(lg), float(lb))
+            s = 0.45
+            glBegin(GL_LINES)
+            glVertex3f(lx - s, ly, lz); glVertex3f(lx + s, ly, lz)
+            glVertex3f(lx, ly - s, lz); glVertex3f(lx, ly + s, lz)
+            glVertex3f(lx, ly, lz - s); glVertex3f(lx, ly, lz + s)
+            glEnd()
+            self._draw_circle_xy(lx, ly, max(0.15, lz - 3.0), float(radius or 4.5), segments=24)
+
         # Starting location beacon
         start_loc = overlays.get('start_location')
         if start_loc is not None:
@@ -693,9 +704,13 @@ class GLRenderer:
         extent = max(max_x - min_x, max_y - min_y, TILE_SIZE)
         near = max(0.1, getattr(camera, 'min_distance', TILE_SIZE) * 0.01)
         far = getattr(camera, 'max_distance', 1000.0) + extent * 2.0
-        gluPerspective(
-            DEFAULT_FOV, float(width) / max(1, height), near, far,
-        )
+        aspect = float(width) / max(1, height)
+        if getattr(camera, 'orthographic', False):
+            half_h = float(getattr(camera, 'distance', 100.0)) * math.tan(math.radians(DEFAULT_FOV * 0.5))
+            half_w = half_h * aspect
+            glOrtho(-half_w, half_w, -half_h, half_h, -far, far)
+        else:
+            gluPerspective(DEFAULT_FOV, aspect, near, far)
 
     @staticmethod
     def _look_at(camera):

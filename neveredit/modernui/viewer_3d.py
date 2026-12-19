@@ -2071,6 +2071,39 @@ class Area3DViewer(wx.Panel):
         amb_item = menu.Append(wx.ID_ANY, 'Play Area Ambient Audio')
         menu.Bind(wx.EVT_MENU, self._on_play_ambient_audio, amb_item)
         menu.AppendSeparator()
+
+        # Camera presets & Orthographic Top View
+        cam_menu = wx.Menu()
+        for preset_key, preset_lbl in (
+            ('isometric', 'Isometric (Perspective)'),
+            ('ortho_top', 'Orthographic Top-Down'),
+            ('top', 'Perspective Top-Down'),
+            ('north', 'North Elevation'),
+            ('east', 'East Elevation'),
+        ):
+            p_item = cam_menu.Append(wx.ID_ANY, preset_lbl)
+            menu.Bind(wx.EVT_MENU, lambda _e, k=preset_key: self.set_camera_preset(k), p_item)
+        menu.AppendSubMenu(cam_menu, 'Camera Presets')
+
+        # Advanced Area Tools
+        tools_menu = wx.Menu()
+        eye_item = tools_menu.Append(wx.ID_ANY, 'Tile Eyedropper (I)')
+        menu.Bind(wx.EVT_MENU, lambda _e: self._activate_eyedropper(), eye_item)
+        stamp_item = tools_menu.AppendCheckItem(wx.ID_ANY, 'Object Stamp / Paint Mode')
+        stamp_item.Check(bool(getattr(self, '_stamp_mode', False)))
+        menu.Bind(
+            wx.EVT_MENU,
+            lambda _e: self.set_stamp_mode(not getattr(self, '_stamp_mode', False)),
+            stamp_item,
+        )
+        drop_item = tools_menu.Append(wx.ID_ANY, 'Drop Selected to Ground')
+        menu.Bind(wx.EVT_MENU, lambda _e: self.drop_selected_to_ground(), drop_item)
+        for ax in ('x', 'y', 'z'):
+            al_item = tools_menu.Append(wx.ID_ANY, 'Align Selected ({})'.format(ax.upper()))
+            menu.Bind(wx.EVT_MENU, lambda _e, a=ax: self.align_selected_objects(a), al_item)
+        menu.AppendSubMenu(tools_menu, 'Tools')
+
+        menu.AppendSeparator()
         for cat, label in self._LAYER_CATEGORIES:
             item = menu.AppendCheckItem(wx.ID_ANY, label)
             item.Check(cat not in self._hidden_categories)
@@ -2433,6 +2466,162 @@ class Area3DViewer(wx.Panel):
         ok, msg = self.play_area_ambient_audio()
         if not ok:
             wx.MessageBox(msg, 'Area Ambient Audio', wx.OK | wx.ICON_INFORMATION, self)
+
+    # -- Phase 5A: Advanced Area / 3D Tools -----------------------------------
+
+    def set_camera_preset(self, name):
+        """Switch camera to a named preset ('isometric', 'top', 'ortho_top', 'north', 'east')."""
+        self.camera.set_preset(name)
+        self.canvas.Refresh()
+        return self.camera.orthographic
+
+    def _activate_eyedropper(self):
+        self._tool_mode = 'eyedropper'
+
+    def pick_tile_eyedropper(self, tile_index):
+        """Capture tile_id, orientation, and height from *tile_index* into the active tile brush."""
+        if self.are_gff is None or self.are_gff.getRoot() is None:
+            return None
+        tile_list = self.are_gff.getRoot().entries.get('Tile_List')
+        if not tile_list or not (0 <= tile_index < len(tile_list[0])):
+            return None
+        st = tile_list[0][tile_index]
+        tid = int(st.entries.get('Tile_ID', (0,))[0] or 0)
+        ori = int(st.entries.get('Tile_Orientation', (0,))[0] or 0)
+        h = int(st.entries.get('Tile_Height', (0,))[0] or 0)
+        self._active_tile_brush = ('tile', tid, ori, h)
+        self._tool_mode = 'paint_tile'
+        return {'tile_id': tid, 'orientation': ori, 'height': h}
+
+    def copy_tile_fragment(self, gx0, gy0, gx1, gy1):
+        """Copy a rectangular region of tiles into ``self._tile_clipboard``."""
+        if self.are_gff is None or self.are_gff.getRoot() is None:
+            return None
+        tile_list = self.are_gff.getRoot().entries.get('Tile_List')
+        if not tile_list or not tile_list[0]:
+            return None
+        w = max(1, int(self.area_model.width or 1))
+        h = max(1, int(self.area_model.height or 1))
+        x0, x1 = max(0, min(gx0, gx1)), min(w - 1, max(gx0, gx1))
+        y0, y1 = max(0, min(gy0, gy1)), min(h - 1, max(gy0, gy1))
+        cells = []
+        for gy in range(y0, y1 + 1):
+            for gx in range(x0, x1 + 1):
+                idx = gy * w + gx
+                if 0 <= idx < len(tile_list[0]):
+                    st = tile_list[0][idx]
+                    cells.append((
+                        gx - x0, gy - y0,
+                        int(st.entries.get('Tile_ID', (0,))[0] or 0),
+                        int(st.entries.get('Tile_Orientation', (0,))[0] or 0),
+                        int(st.entries.get('Tile_Height', (0,))[0] or 0),
+                    ))
+        self._tile_clipboard = {
+            'width': x1 - x0 + 1,
+            'height': y1 - y0 + 1,
+            'cells': cells,
+        }
+        return self._tile_clipboard
+
+    def paste_tile_fragment(self, dest_gx, dest_gy):
+        """Paste ``self._tile_clipboard`` at ``(dest_gx, dest_gy)`` as a single undoable batch."""
+        clip = getattr(self, '_tile_clipboard', None)
+        if not clip or not self.can_edit_are:
+            return 0
+        from neveredit.edit.area_commands import BatchEditAreaTilesCommand
+        w = max(1, int(self.area_model.width or 1))
+        h = max(1, int(self.area_model.height or 1))
+        edits = []
+        for dx, dy, tid, ori, th in clip['cells']:
+            gx, gy = int(dest_gx) + dx, int(dest_gy) + dy
+            if 0 <= gx < w and 0 <= gy < h:
+                edits.append((gy * w + gx, tid, ori, th))
+        if not edits:
+            return 0
+        cmd = BatchEditAreaTilesCommand(self.are_gff, edits, label='Paste Tile Fragment')
+        self.workspace.execute_command(self.are_key, cmd, source=self)
+        return len(edits)
+
+    def set_stamp_mode(self, enabled, random_rot=None, random_scale=None, min_spacing=None):
+        """Configure continuous object stamp / paint mode."""
+        self._stamp_mode = bool(enabled)
+        if random_rot is not None:
+            self._stamp_random_rot = bool(random_rot)
+        elif not hasattr(self, '_stamp_random_rot'):
+            self._stamp_random_rot = True
+        if random_scale is not None:
+            self._stamp_random_scale = bool(random_scale)
+        elif not hasattr(self, '_stamp_random_scale'):
+            self._stamp_random_scale = False
+        if min_spacing is not None:
+            self._stamp_min_spacing = max(0.0, float(min_spacing))
+        elif not hasattr(self, '_stamp_min_spacing'):
+            self._stamp_min_spacing = 2.5
+        self._last_stamp_pos = None
+        return self._stamp_mode
+
+    def stamp_object_at(self, category_key, resref, world_x, world_y, world_z=0.0):
+        """Place an object with stamp spacing and optional random rotation/scale."""
+        import random
+        spacing = float(getattr(self, '_stamp_min_spacing', 2.5))
+        last = getattr(self, '_last_stamp_pos', None)
+        if last is not None and spacing > 0.0:
+            dist = math.hypot(float(world_x) - last[0], float(world_y) - last[1])
+            if dist < spacing:
+                return False
+        bearing = random.uniform(0.0, 360.0) if getattr(self, '_stamp_random_rot', True) else 0.0
+        ok = self.place_object_at(category_key, resref, world_x, world_y, world_z, bearing_deg=bearing)
+        if ok:
+            self._last_stamp_pos = (float(world_x), float(world_y))
+            if getattr(self, '_stamp_random_scale', False) and self.can_edit_git:
+                scale = random.uniform(0.85, 1.15)
+                if self.selected_object_index is not None:
+                    self.scale_selected_objects(scale)
+        return ok
+
+    def drop_selected_to_ground(self):
+        """Snap selected object(s) Z coordinate to walkmesh or tile height."""
+        indices = self._active_object_indices()
+        if not indices or not self.can_edit_git:
+            return 0
+        count = 0
+        for idx in indices:
+            if not (0 <= idx < len(self.area_model.objects)):
+                continue
+            obj = self.area_model.objects[idx]
+            target_z = 0.0
+            if self._walkmesh_tris is None and self.resources is not None:
+                self._walkmesh_tris = build_area_walkmesh(self.area_model, self.resources)
+            if self._walkmesh_tris:
+                wz = walkmesh_height_at(self._walkmesh_tris, obj.x, obj.y)
+                if wz is not None:
+                    target_z = float(wz)
+            else:
+                tile = self.scene.tile_at(obj.x, obj.y)
+                if tile is not None:
+                    target_z = float(tile.z)
+            self.move_object(idx, obj.x, obj.y, target_z)
+            count += 1
+        return count
+
+    def align_selected_objects(self, axis='x'):
+        """Align all selected objects along *axis* ('x', 'y', or 'z') to the first selected object."""
+        indices = self._active_object_indices()
+        if len(indices) < 2 or not self.can_edit_git:
+            return 0
+        ax = str(axis or 'x').lower()
+        ref = self.area_model.objects[indices[0]]
+        count = 0
+        for idx in indices[1:]:
+            if not (0 <= idx < len(self.area_model.objects)):
+                continue
+            obj = self.area_model.objects[idx]
+            nx = ref.x if ax == 'x' else obj.x
+            ny = ref.y if ax == 'y' else obj.y
+            nz = ref.z if ax == 'z' else obj.z
+            self.move_object(idx, nx, ny, nz)
+            count += 1
+        return count
 
 
 def create_area_3d_viewer(parent, model, resources=None, **kwargs):

@@ -427,6 +427,31 @@ class SceneCamera:
     min_distance: float = 10.0
     max_distance: float = 4000.0
     bounds: Tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    orthographic: bool = False
+
+    def set_preset(self, name):
+        """Apply a named camera preset ('isometric', 'top', 'ortho_top', 'north', 'east')."""
+        key = str(name or '').strip().lower()
+        if key == 'ortho_top':
+            self.orthographic = True
+            self.yaw = -90.0
+            self.pitch = MAX_PITCH
+        elif key == 'top':
+            self.orthographic = False
+            self.yaw = -90.0
+            self.pitch = MAX_PITCH
+        elif key == 'north':
+            self.orthographic = False
+            self.yaw = -90.0
+            self.pitch = 35.0
+        elif key == 'east':
+            self.orthographic = False
+            self.yaw = 0.0
+            self.pitch = 35.0
+        else:  # isometric
+            self.orthographic = False
+            self.yaw = -45.0
+            self.pitch = 55.0
 
     @classmethod
     def for_model(cls, model, fov=DEFAULT_FOV, yaw=-45.0, pitch=55.0):
@@ -540,6 +565,24 @@ def screen_to_world_on_plane(camera, x, y, width, height, plane_z=0.0, fov=DEFAU
     tan_half = math.tan(math.radians(float(fov) * 0.5))
     aspect = float(width) / float(height)
 
+    if getattr(camera, 'orthographic', False):
+        half_h = float(camera.distance) * tan_half
+        half_w = half_h * aspect
+        origin = (
+            eye[0] + ndc_x * half_w * right[0] + ndc_y * half_h * up[0],
+            eye[1] + ndc_x * half_w * right[1] + ndc_y * half_h * up[1],
+            eye[2] + ndc_x * half_w * right[2] + ndc_y * half_h * up[2],
+        )
+        ray_dir = forward
+        if abs(ray_dir[2]) <= 1e-9:
+            return None
+        t = (float(plane_z) - origin[2]) / ray_dir[2]
+        return (
+            origin[0] + ray_dir[0] * t,
+            origin[1] + ray_dir[1] * t,
+            float(plane_z),
+        )
+
     ray_dir = _norm3((
         forward[0] + ndc_x * aspect * tan_half * right[0] + ndc_y * tan_half * up[0],
         forward[1] + ndc_x * aspect * tan_half * right[1] + ndc_y * tan_half * up[1],
@@ -584,8 +627,14 @@ def world_to_screen(camera, wx, wy, wz, width, height, fov=DEFAULT_FOV):
 
     tan_half = math.tan(math.radians(float(fov) * 0.5))
     aspect = float(width) / float(height)
-    ndc_x = _dot3(rel, right) / (depth * tan_half * aspect)
-    ndc_y = _dot3(rel, up) / (depth * tan_half)
+    if getattr(camera, 'orthographic', False):
+        half_h = max(1e-6, float(camera.distance) * tan_half)
+        half_w = half_h * aspect
+        ndc_x = _dot3(rel, right) / half_w
+        ndc_y = _dot3(rel, up) / half_h
+    else:
+        ndc_x = _dot3(rel, right) / (depth * tan_half * aspect)
+        ndc_y = _dot3(rel, up) / (depth * tan_half)
     sx = (ndc_x + 1.0) * 0.5 * float(width)
     sy = (1.0 - ndc_y) * 0.5 * float(height)
     return (sx, sy)
