@@ -581,3 +581,28 @@ def world_to_screen(camera, wx, wy, wz, width, height, fov=DEFAULT_FOV):
     sx = (ndc_x + 1.0) * 0.5 * float(width)
     sy = (1.0 - ndc_y) * 0.5 * float(height)
     return (sx, sy)
+
+
+def project_gizmo_axis_delta(camera, origin, axis_vec, dx, dy, width, height, fov=DEFAULT_FOV):
+    """Project screen-space mouse delta ``(dx, dy)`` onto a 3D world axis.
+
+    Returns the signed world-space distance to move along ``axis_vec`` so the
+    dragged handle tracks the mouse cursor under any camera yaw/pitch.
+    """
+    p0 = world_to_screen(camera, origin[0], origin[1], origin[2], width, height, fov=fov)
+    p1 = world_to_screen(
+        camera,
+        origin[0] + axis_vec[0],
+        origin[1] + axis_vec[1],
+        origin[2] + axis_vec[2],
+        width, height, fov=fov,
+    )
+    if p0 is None or p1 is None:
+        return 0.0
+    ax = p1[0] - p0[0]
+    ay = p1[1] - p0[1]
+    len2 = ax * ax + ay * ay
+    if len2 <= 1e-6:
+        return 0.0
+    axis_len = math.sqrt(axis_vec[0] ** 2 + axis_vec[1] ** 2 + axis_vec[2] ** 2)
+    return ((float(dx) * ax + float(dy) * ay) / len2) * axis_len

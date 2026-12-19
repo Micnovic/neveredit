@@ -7,6 +7,7 @@ from PIL import Image
 from neveredit.edit import Command, CompoundCommand
 from neveredit.modernui.area_scene_model import (
     SceneCamera,
+    project_gizmo_axis_delta,
     screen_to_world_on_plane,
     world_to_screen,
 )
@@ -85,3 +86,15 @@ def test_build_area_minimap_image_fallback_and_objects():
     assert isinstance(img, Image.Image)
     assert img.size == (32, 48)
     assert img.mode == 'RGB'
+
+
+def test_project_gizmo_axis_delta_matches_screen_direction():
+    for yaw in (0.0, 45.0, 135.0, -120.0):
+        cam = SceneCamera(target_x=10.0, target_y=10.0, target_z=0.0, distance=25.0, yaw=yaw, pitch=45.0)
+        origin = (10.0, 10.0, 0.0)
+        p0 = world_to_screen(cam, *origin, 800, 600)
+        p1 = world_to_screen(cam, origin[0] + 1.0, origin[1], origin[2], 800, 600)
+        assert p0 is not None and p1 is not None
+        dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+        dist = project_gizmo_axis_delta(cam, origin, (1.0, 0.0, 0.0), dx, dy, 800, 600)
+        assert abs(dist - 1.0) < 1e-4
