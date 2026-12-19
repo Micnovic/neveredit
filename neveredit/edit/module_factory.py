@@ -201,3 +201,48 @@ def create_template_resource(resref, ext):
         return _serialize_gff(gff)
 
     raise ValueError('Unsupported template resource extension: {!r}'.format(ext))
+
+
+def create_new_hak_file(path, initial_files=None):
+    """Create a valid empty (or pre-populated) ``.hak`` (HAK V1.0) ERF archive."""
+    dest = os.path.abspath(os.fspath(path))
+    parent = os.path.dirname(dest)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    erf = ERFFile('HAK')
+    for item in (initial_files or ()):
+        if isinstance(item, (tuple, list)) and len(item) == 3:
+            resref, ext, raw = item
+            clean_res = validate_resref(resref)
+            clean_ext = str(ext or '').strip().upper().lstrip('.')
+            erf.addRawResourceByName('{}.{}'.format(clean_res, clean_ext), raw)
+        else:
+            fpath = os.fspath(item)
+            base = os.path.basename(fpath)
+            stem, dot_ext = os.path.splitext(base)
+            clean_res = validate_resref(stem[:16])
+            clean_ext = dot_ext.lstrip('.').upper()
+            with open(fpath, 'rb') as fh:
+                erf.addRawResourceByName('{}.{}'.format(clean_res, clean_ext), fh.read())
+    erf.toFile(dest)
+    return dest
+
+
+def add_files_to_archive(library, file_paths, source=None):
+    """Import raw files from disk into the currently open archive (MOD/HAK/ERF)."""
+    if library is None or library.erf is None:
+        raise IOError('No archive is currently open')
+    added = []
+    for fpath in (file_paths or ()):
+        full = os.fspath(fpath)
+        base = os.path.basename(full)
+        stem, dot_ext = os.path.splitext(base)
+        clean_res = validate_resref(stem.lower()[:16])
+        clean_ext = dot_ext.lstrip('.').upper()
+        if not clean_ext:
+            continue
+        with open(full, 'rb') as fh:
+            raw = fh.read()
+        entry = library.add_module_resource(clean_res, clean_ext, raw, source=source)
+        added.append(entry)
+    return added

@@ -48,6 +48,7 @@ SOURCE_FILTERS = (
 MODULE_WILDCARD = (
     'NWN archives (*.mod;*.erf;*.hak;*.sav)|*.mod;*.erf;*.hak;*.sav|All files|*.*'
 )
+HAK_WILDCARD = 'NWN HAK archives (*.hak)|*.hak|All files|*.*'
 
 
 def _format_size(size):
@@ -236,8 +237,16 @@ class MainFrame(wx.Frame):
         file_menu = wx.Menu()
         self.Bind(wx.EVT_MENU, self.on_new_module, id=wx.ID_NEW)
         file_menu.Append(wx.ID_NEW, 'New Module...\tCtrl+N')
+        self.new_hak_menu_id = wx.NewIdRef()
+        self.Bind(wx.EVT_MENU, self.on_new_hak, id=self.new_hak_menu_id)
+        file_menu.Append(self.new_hak_menu_id, 'New HAK...')
         self.Bind(wx.EVT_MENU, self.on_open, id=wx.ID_OPEN)
-        file_menu.Append(wx.ID_OPEN, 'Open Module...\tCtrl+O')
+        file_menu.Append(wx.ID_OPEN, 'Open Module / Archive...\tCtrl+O')
+        self.open_hak_menu_id = wx.NewIdRef()
+        self.Bind(wx.EVT_MENU, self.on_open_hak, id=self.open_hak_menu_id)
+        file_menu.Append(self.open_hak_menu_id, 'Open HAK...')
+        self.switch_archive_menu = wx.Menu()
+        file_menu.AppendSubMenu(self.switch_archive_menu, 'Switch Archive (MOD / HAK)')
         self.recent_menu = wx.Menu()
         file_menu.AppendSubMenu(self.recent_menu, 'Open Recent')
         file_menu.AppendSeparator()
@@ -253,6 +262,9 @@ class MainFrame(wx.Frame):
 
         self.import_erf_menu_id = wx.NewIdRef()
         self.export_erf_menu_id = wx.NewIdRef()
+        self.add_files_menu_id = wx.NewIdRef()
+        self.Bind(wx.EVT_MENU, self.on_add_files_to_archive, id=self.add_files_menu_id)
+        self.add_files_menu_item = file_menu.Append(self.add_files_menu_id, 'Add Files to Archive...')
         self.Bind(wx.EVT_MENU, self.on_import_erf, id=self.import_erf_menu_id)
         self.import_erf_menu_item = file_menu.Append(self.import_erf_menu_id, 'Import ERF...')
         self.Bind(wx.EVT_MENU, self.on_export_erf, id=self.export_erf_menu_id)
@@ -815,8 +827,11 @@ class MainFrame(wx.Frame):
     def _update_title(self, path=None):
         path = path or (self.library.archive_path or '')
         name = os.path.basename(path) if path else 'No module'
+        kind = self.library.active_archive_kind
+        badge = ' [{}]'.format(kind) if kind == 'HAK' else ''
         suffix = ' *' if self.library.workspace.has_dirty() else ''
-        self.SetTitle('NeverEdit — ' + name + suffix)
+        self.SetTitle('NeverEdit — ' + name + badge + suffix)
+        self._rebuild_switch_archive_menu()
 
     # ------------------------------------------------------------------
     # Editing, Undo/Redo, and Save handlers
@@ -1030,6 +1045,12 @@ class MainFrame(wx.Frame):
             if getattr(entry, 'source', None) == 'module':
                 menu.Append(self.rename_resource_menu_id, 'Rename Resource...')
                 menu.Append(self.del_resource_menu_id, 'Delete Resource')
+            elif getattr(entry, 'source', None) == 'hak' and self.library.loaded_hak_paths:
+                hak_sub = wx.Menu()
+                for hname, hpath in sorted(self.library.loaded_hak_paths.items()):
+                    item = hak_sub.Append(wx.ID_ANY, 'Edit {}.hak'.format(hname))
+                    menu.Bind(wx.EVT_MENU, lambda _e, p=hpath: self.switch_to_archive(p), item)
+                menu.AppendSubMenu(hak_sub, 'Switch to HAK Archive')
             menu.AppendSeparator()
             menu.Append(self.export_erf_menu_id, 'Export Selected to ERF...')
             menu.Append(self.extract_selected_menu_id, 'Extract Selected...')
@@ -1062,6 +1083,140 @@ class MainFrame(wx.Frame):
             )
             return
         self.open_module(path)
+
+    def switch_to_archive(self, path):
+        """Switch the active editable archive (e.g. between .mod and .hak), remembering both."""
+        if not path:
+            return False
+        target = os.path.abspath(os.fspath(path))
+        cur = getattr(self.library, 'archive_path', None)
+        if cur:
+            cur_abs = os.path.abspath(cur)
+            if cur_abs.lower().endswith('.hak'):
+                known = getattr(self, '_known_hak_paths', [])
+                if cur_abs not in known:
+                    known.append(cur_abs)
+                self._known_hak_paths = known
+            else:
+                self._last_module_path = cur_abs
+        if target.lower().endswith('.hak'):
+            known = getattr(self, '_known_hak_paths', [])
+            if target not in known:
+                known.append(target)
+            self._known_hak_paths = known
+        else:
+            self._last_module_path = target
+        if not self._confirm_discard_dirty():
+            return False
+        self.open_module(target)
+        self._rebuild_switch_archive_menu()
+        return True
+
+    def _rebuild_switch_archive_menu(self):
+        menu = getattr(self, 'switch_archive_menu', None)
+        if menu is None:
+            return
+        for item in list(menu.GetMenuItems()):
+            menu.Delete(item)
+        cur = os.path.abspath(self.library.archive_path) if self.library.archive_path else None
+        mod_path = getattr(self, '_last_module_path', None)
+        if mod_path and os.path.isfile(mod_path):
+            lbl = 'Module: {}'.format(os.path.basename(mod_path))
+            if cur == mod_path:
+                lbl += ' (active)'
+            item = menu.Append(wx.ID_ANY, lbl)
+            self.Bind(wx.EVT_MENU, lambda _e, p=mod_path: self.switch_to_archive(p), item)
+            menu.AppendSeparator()
+        hak_paths = []
+        for p in getattr(self, '_known_hak_paths', []):
+            if p and os.path.isfile(p) and p not in hak_paths:
+                hak_paths.append(p)
+        for p in self.library.loaded_hak_paths.values():
+            ap = os.path.abspath(p)
+            if os.path.isfile(ap) and ap not in hak_paths:
+                hak_paths.append(ap)
+        for hp in hak_paths:
+            lbl = 'HAK: {}'.format(os.path.basename(hp))
+            if cur == hp:
+                lbl += ' (active)'
+            item = menu.Append(wx.ID_ANY, lbl)
+            self.Bind(wx.EVT_MENU, lambda _e, p=hp: self.switch_to_archive(p), item)
+        if hak_paths:
+            menu.AppendSeparator()
+        new_item = menu.Append(wx.ID_ANY, 'New HAK...')
+        self.Bind(wx.EVT_MENU, self.on_new_hak, new_item)
+        open_item = menu.Append(wx.ID_ANY, 'Open HAK...')
+        self.Bind(wx.EVT_MENU, self.on_open_hak, open_item)
+
+    def on_new_hak(self, _event):
+        if not self._confirm_discard_dirty():
+            return
+        default_dir = self.prefs.values.get('LastModuleDir') or os.getcwd()
+        dialog = wx.FileDialog(
+            self, 'Create New HAK Archive',
+            defaultDir=default_dir,
+            defaultFile='custom.hak',
+            wildcard=HAK_WILDCARD,
+            style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
+        )
+        if dialog.ShowModal() != wx.ID_OK:
+            dialog.Destroy()
+            return
+        path = dialog.GetPath()
+        dialog.Destroy()
+        if not path.lower().endswith('.hak'):
+            path += '.hak'
+        from neveredit.edit.module_factory import create_new_hak_file
+        try:
+            create_new_hak_file(path)
+        except Exception as exc:
+            wx.MessageBox(
+                'Failed to create HAK archive:\n{}'.format(exc),
+                'New HAK Error', wx.OK | wx.ICON_ERROR, self,
+            )
+            return
+        self.switch_to_archive(path)
+
+    def on_open_hak(self, _event):
+        default_dir = self.prefs.values.get('LastModuleDir') or os.getcwd()
+        dialog = wx.FileDialog(
+            self, 'Open HAK Archive',
+            defaultDir=default_dir,
+            wildcard=HAK_WILDCARD,
+            style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
+        )
+        if dialog.ShowModal() == wx.ID_OK:
+            path = dialog.GetPath()
+            dialog.Destroy()
+            self.switch_to_archive(path)
+        else:
+            dialog.Destroy()
+
+    def on_add_files_to_archive(self, _event):
+        if self.library.erf is None:
+            return
+        dialog = wx.FileDialog(
+            self, 'Add Files to Archive',
+            wildcard='All files|*.*',
+            style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST | wx.FD_MULTIPLE,
+        )
+        if dialog.ShowModal() != wx.ID_OK:
+            dialog.Destroy()
+            return
+        paths = dialog.GetPaths()
+        dialog.Destroy()
+        from neveredit.edit.module_factory import add_files_to_archive
+        try:
+            added = add_files_to_archive(self.library, paths, source=self)
+        except Exception as exc:
+            wx.MessageBox(
+                'Failed to add files:\n{}'.format(exc),
+                'Add Files Error', wx.OK | wx.ICON_ERROR, self,
+            )
+            return
+        self._set_status('Added {} file(s) to archive.'.format(len(added)))
+        self._request_filter(select_first=False)
+        self._rebuild_module_tree()
 
     def on_new_resource(self, event):
         if self.library.erf is None:

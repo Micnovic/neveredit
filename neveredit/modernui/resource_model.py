@@ -88,6 +88,23 @@ class ResourceLibrary:
         self.models = ModelLoader(self)
         self.workspace = EditWorkspace()
         self._entries = []
+        self.loaded_hak_paths = {}
+
+    @property
+    def active_archive_kind(self):
+        """Return 'HAK', 'MOD', 'ERF', 'SAV', or None for the open archive."""
+        if self.archive_path:
+            ext = os.path.splitext(self.archive_path)[1].lstrip('.').upper()
+            if ext in ('HAK', 'MOD', 'ERF', 'SAV'):
+                return ext
+        if self.erf is not None:
+            raw_type = getattr(self.erf, 'type', '') or ''
+            if isinstance(raw_type, bytes):
+                raw_type = raw_type.decode('latin1', errors='replace')
+            ftype = str(raw_type).strip().upper()
+            if ftype in ('HAK', 'MOD', 'ERF', 'SAV'):
+                return ftype
+        return None
 
     @property
     def entries(self):
@@ -470,6 +487,7 @@ class ResourceLibrary:
             return None
 
         # Later HAKs have lower priority, so load in reverse order.
+        self.loaded_hak_paths.clear()
         for hak in reversed(names):
             path = _find_hak_path(hak)
             if path is None:
@@ -477,6 +495,7 @@ class ResourceLibrary:
                 continue
             try:
                 self.manager.addHAKFile(path)
+                self.loaded_hak_paths[hak.lower()] = path
                 loaded.append(hak)
             except Exception:
                 missing.append(hak)
