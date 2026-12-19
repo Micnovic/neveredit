@@ -219,14 +219,21 @@ class BuiltinPythonCompilerAdapter(ScriptCompilerAdapter):
         generate_ndb=False,
         timeout=30,
     ):
-        from .nwscript_builtin import compile_nwscript_builtin
+        from .nwscript_builtin import compile_nwscript_builtin_ex
 
         clean_resref = str(resref or '').strip().lower()
-        ncs_bytes, diags = compile_nwscript_builtin(source_text, clean_resref, library=library)
+        ncs_bytes, ndb_bytes, diags = compile_nwscript_builtin_ex(
+            source_text,
+            clean_resref,
+            library=library,
+            include_dirs=include_dirs,
+            generate_ndb=generate_ndb,
+        )
         return CompileResult(
             ok=ncs_bytes is not None,
             resref=clean_resref,
             ncs_bytes=ncs_bytes,
+            ndb_bytes=ndb_bytes,
             diagnostics=diags,
             error=diags[0].message if diags else '',
         )
