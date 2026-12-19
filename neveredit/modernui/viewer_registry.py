@@ -492,6 +492,14 @@ class ViewerRegistry:
             from .creature_editor import CreatureEditorPanel
             return _with_domain_page('Creature', CreatureEditorPanel, parent, entry, parsed, pass_resources=True)
 
+        def _waypoint_factory(parent, entry, parsed):
+            from .waypoint_editor import WaypointEditorPanel
+            return _with_domain_page('Waypoint', WaypointEditorPanel, parent, entry, parsed)
+
+        def _merchant_factory(parent, entry, parsed):
+            from .merchant_editor import MerchantEditorPanel
+            return _with_domain_page('Merchant', MerchantEditorPanel, parent, entry, parsed)
+
         def _blueprint_factory(parent, entry, parsed):
             from .blueprint_editor import BlueprintEditorPanel
             return _with_domain_page('Blueprint', BlueprintEditorPanel, parent, entry, parsed, pass_resources=True)
@@ -500,7 +508,9 @@ class ViewerRegistry:
         self.register('faction', 'Factions', _faction_factory)
         self.register('item', 'Item', _item_factory)
         self.register('creature', 'Creature', _creature_factory)
-        for bp_hint in ('merchant', 'placeable', 'door', 'trigger', 'encounter', 'sound_object'):
+        self.register('waypoint', 'Waypoint', _waypoint_factory)
+        self.register('merchant', 'Merchant', _merchant_factory)
+        for bp_hint in ('placeable', 'door', 'trigger', 'encounter', 'sound_object'):
             self.register(bp_hint, 'Blueprint', _blueprint_factory)
 
         # ARE and GIT resources get a 2D map backed by their sibling file.
