@@ -21,6 +21,14 @@ _DEFAULT_FACTIONS = [
 ]
 
 
+def estimate_encounter_cr(creatures):
+    """Estimate combined Encounter Challenge Rating from ``[(resref, cr, unique), ...]``."""
+    if not creatures:
+        return 0.0
+    crs = [max(0.1, float(c[1])) for c in creatures]
+    return round(max(crs) + max(0, len(crs) - 1) * 0.5, 1)
+
+
 def _parse_id_choice(text, default=0):
     raw = str(text or '').strip()
     if not raw:
@@ -453,6 +461,8 @@ class BlueprintEditorPanel(wx.Panel):
         self.enc_list.InsertColumn(2, 'Unique', width=70)
 
         sizer = wx.BoxSizer(wx.VERTICAL)
+        self.enc_cr_label = wx.StaticText(panel, -1, '')
+        sizer.Add(self.enc_cr_label, 0, wx.LEFT | wx.TOP, 6)
         sizer.Add(self.enc_list, 1, wx.EXPAND | wx.ALL, 6)
         if self.editable:
             row = wx.BoxSizer(wx.HORIZONTAL)
@@ -460,19 +470,56 @@ class BlueprintEditorPanel(wx.Panel):
             self.enc_res.SetHint('Creature ResRef')
             self.enc_cr = wx.TextCtrl(panel, -1, '1.0', size=(60, -1))
             self.enc_uniq = wx.CheckBox(panel, -1, 'Unique')
+            pal_b = wx.Button(panel, -1, 'Palette...', style=wx.BU_EXACTFIT)
             add_b = wx.Button(panel, -1, 'Add', style=wx.BU_EXACTFIT)
             del_b = wx.Button(panel, -1, 'Remove', style=wx.BU_EXACTFIT)
+            pal_b.Bind(wx.EVT_BUTTON, self._on_pick_enc_creature)
             add_b.Bind(wx.EVT_BUTTON, self._on_add_enc_creature)
             del_b.Bind(wx.EVT_BUTTON, self._on_del_enc_creature)
             row.Add(self.enc_res, 1, wx.RIGHT, 4)
             row.Add(self.enc_cr, 0, wx.RIGHT, 4)
             row.Add(self.enc_uniq, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+            row.Add(pal_b, 0, wx.RIGHT, 4)
             row.Add(add_b, 0, wx.RIGHT, 4)
             row.Add(del_b, 0)
             sizer.Add(row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
+
+            resp_row = wx.BoxSizer(wx.HORIZONTAL)
+            self.enc_reset_cb = wx.CheckBox(panel, -1, 'Respawns')
+            self.enc_reset_cb.SetValue(bool(int(self._val('Reset', 0) or 0)))
+            self.enc_reset_time = wx.SpinCtrl(panel, -1, min=0, max=60000, initial=max(0, int(self._val('ResetTime', 60) or 60)), size=(72, -1))
+            self.enc_max_creatures = wx.SpinCtrl(panel, -1, min=1, max=64, initial=max(1, int(self._val('MaxCreatures', 4) or 4)), size=(60, -1))
+            self.enc_rec_creatures = wx.SpinCtrl(panel, -1, min=1, max=64, initial=max(1, int(self._val('RecCreatures', 2) or 2)), size=(60, -1))
+            resp_row.Add(self.enc_reset_cb, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+            resp_row.Add(wx.StaticText(panel, -1, 'Reset(s):'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 2)
+            resp_row.Add(self.enc_reset_time, 0, wx.RIGHT, 8)
+            resp_row.Add(wx.StaticText(panel, -1, 'Max:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 2)
+            resp_row.Add(self.enc_max_creatures, 0, wx.RIGHT, 8)
+            resp_row.Add(wx.StaticText(panel, -1, 'Rec:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 2)
+            resp_row.Add(self.enc_rec_creatures, 0)
+            sizer.Add(resp_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
         panel.SetSizer(sizer)
         self._refresh_enc()
         nb.AddPage(panel, 'Creatures')
+
+    def _on_pick_enc_creature(self, _event):
+        if self.resources is None:
+            return
+        utcs = sorted({e.resref for e in self.resources.list_entries(extension='UTC')})
+        if not utcs:
+            return
+        dlg = wx.SingleChoiceDialog(self, 'Choose creature blueprint (UTC):', 'Creature Palette', utcs)
+        if dlg.ShowModal() == wx.ID_OK:
+            resref = dlg.GetStringSelection()
+            self.enc_res.SetValue(resref)
+            try:
+                parsed = self.resources.get_parsed_resource(resref, 'UTC')
+                if parsed is not None and hasattr(parsed, 'getRoot') and parsed.getRoot() is not None:
+                    cr = float(parsed.getRoot().entries.get('ChallengeRating', (1.0,))[0] or 1.0)
+                    self.enc_cr.SetValue('{:.1f}'.format(cr))
+            except Exception:
+                pass
+        dlg.Destroy()
 
     def _refresh_enc(self):
         self.enc_list.DeleteAllItems()
@@ -480,6 +527,12 @@ class BlueprintEditorPanel(wx.Panel):
             r = self.enc_list.InsertItem(self.enc_list.GetItemCount(), res)
             self.enc_list.SetItem(r, 1, '{:.1f}'.format(cr))
             self.enc_list.SetItem(r, 2, 'Yes' if uniq else 'No')
+        if hasattr(self, 'enc_cr_label'):
+            self.enc_cr_label.SetLabel(
+                'Estimated Encounter CR: {:.1f} ({} creature(s))'.format(
+                    estimate_encounter_cr(self._enc_creatures), len(self._enc_creatures),
+                )
+            )
 
     def add_encounter_creature(self, resref, cr=1.0, unique=False):
         self._enc_creatures.append((str(resref).strip().lower(), float(cr), bool(unique)))
@@ -593,6 +646,11 @@ class BlueprintEditorPanel(wx.Panel):
                 s.add('SingleSpawn', 1 if uniq else 0, 'BYTE')
                 c_structs.append(s)
             updates.append(('CreatureList', 'List', c_structs))
+            if hasattr(self, 'enc_reset_cb'):
+                updates.append(('Reset', 'BYTE', 1 if self.enc_reset_cb.GetValue() else 0))
+                updates.append(('ResetTime', 'INT', int(self.enc_reset_time.GetValue())))
+                updates.append(('MaxCreatures', 'INT', int(self.enc_max_creatures.GetValue())))
+                updates.append(('RecCreatures', 'INT', int(self.enc_rec_creatures.GetValue())))
         if self.ext == 'UTS':
             s_structs = []
             for res in self._sound_resrefs:

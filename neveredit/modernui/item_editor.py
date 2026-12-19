@@ -168,21 +168,34 @@ class ItemEditorPanel(wx.Panel):
 
         if self.editable:
             ip_opts = self.twoda.options('itempropdef', name_col='GameStrRef', label_col='Label')
-            row = wx.BoxSizer(wx.HORIZONTAL)
+            row1 = wx.BoxSizer(wx.HORIZONTAL)
             self.p_name = wx.ComboBox(panel, -1, value='6', choices=[d for _, d in ip_opts], size=(180, -1))
             self.p_sub = wx.SpinCtrl(panel, -1, min=0, max=65535, initial=0, size=(65, -1))
             self.p_ct = wx.SpinCtrl(panel, -1, min=0, max=255, initial=2, size=(55, -1))
             self.p_cv = wx.SpinCtrl(panel, -1, min=0, max=65535, initial=1, size=(55, -1))
+            for lbl, ctrl in (('Prop:', self.p_name), ('Sub:', self.p_sub), ('CT:', self.p_ct), ('CV:', self.p_cv)):
+                row1.Add(wx.StaticText(panel, -1, lbl), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 2)
+                row1.Add(ctrl, 0, wx.RIGHT, 6)
+            sizer.Add(row1, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
+
+            row2 = wx.BoxSizer(wx.HORIZONTAL)
+            self.p_param1 = wx.SpinCtrl(panel, -1, min=0, max=255, initial=255, size=(60, -1))
+            self.p_param1_val = wx.SpinCtrl(panel, -1, min=0, max=255, initial=0, size=(60, -1))
+            self.p_chance = wx.SpinCtrl(panel, -1, min=0, max=100, initial=100, size=(60, -1))
             add_btn = wx.Button(panel, -1, 'Add Prop', style=wx.BU_EXACTFIT)
+            upd_btn = wx.Button(panel, -1, 'Update Prop', style=wx.BU_EXACTFIT)
             del_btn = wx.Button(panel, -1, 'Remove', style=wx.BU_EXACTFIT)
             add_btn.Bind(wx.EVT_BUTTON, self._on_add_prop)
+            upd_btn.Bind(wx.EVT_BUTTON, self._on_update_prop)
             del_btn.Bind(wx.EVT_BUTTON, self._on_del_prop)
-            for lbl, ctrl in (('Prop:', self.p_name), ('Sub:', self.p_sub), ('CT:', self.p_ct), ('CV:', self.p_cv)):
-                row.Add(wx.StaticText(panel, -1, lbl), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 2)
-                row.Add(ctrl, 0, wx.RIGHT, 6)
-            row.Add(add_btn, 0, wx.RIGHT, 4)
-            row.Add(del_btn, 0)
-            sizer.Add(row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
+            self.prop_list.Bind(wx.EVT_LIST_ITEM_SELECTED, self._on_select_prop)
+            for lbl, ctrl in (('P1:', self.p_param1), ('P1Val:', self.p_param1_val), ('Chance%:', self.p_chance)):
+                row2.Add(wx.StaticText(panel, -1, lbl), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 2)
+                row2.Add(ctrl, 0, wx.RIGHT, 6)
+            row2.Add(add_btn, 0, wx.RIGHT, 4)
+            row2.Add(upd_btn, 0, wx.RIGHT, 4)
+            row2.Add(del_btn, 0)
+            sizer.Add(row2, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
 
         panel.SetSizer(sizer)
         self._refresh_props()
@@ -200,11 +213,47 @@ class ItemEditorPanel(wx.Panel):
         est = estimate_item_cost(self.cost_ctrl.GetValue(), self._props, self.add_cost_ctrl.GetValue())
         self.cost_est_label.SetLabel('Estimated GP Value: {}'.format(est))
 
+    def _on_select_prop(self, _event):
+        idx = self.prop_list.GetFirstSelected()
+        if 0 <= idx < len(self._props) and self.editable:
+            pn, sub, ct, cv, p1, p1v, ch = self._props[idx]
+            self.p_name.SetValue(str(pn))
+            self.p_sub.SetValue(sub)
+            self.p_ct.SetValue(ct)
+            self.p_cv.SetValue(cv)
+            self.p_param1.SetValue(p1)
+            self.p_param1_val.SetValue(p1v)
+            self.p_chance.SetValue(ch)
+
     def _on_add_prop(self, _event):
         self.add_item_property(
             self._parse_id(self.p_name, 6), self.p_sub.GetValue(),
             self.p_ct.GetValue(), self.p_cv.GetValue(),
+            self.p_param1.GetValue(), self.p_param1_val.GetValue(),
+            self.p_chance.GetValue(),
         )
+
+    def _on_update_prop(self, _event):
+        idx = self.prop_list.GetFirstSelected()
+        if 0 <= idx < len(self._props):
+            self.update_item_property(
+                idx,
+                self._parse_id(self.p_name, 6), self.p_sub.GetValue(),
+                self.p_ct.GetValue(), self.p_cv.GetValue(),
+                self.p_param1.GetValue(), self.p_param1_val.GetValue(),
+                self.p_chance.GetValue(),
+            )
+
+    def update_item_property(self, index, prop_name, subtype=0, cost_table=0, cost_value=0,
+                             param1=255, param1_val=0, chance=100):
+        if not (0 <= index < len(self._props)):
+            return False
+        self._props[index] = (
+            int(prop_name), int(subtype), int(cost_table),
+            int(cost_value), int(param1), int(param1_val), int(chance),
+        )
+        self._refresh_props()
+        return True
 
     def add_item_property(self, prop_name, subtype=0, cost_table=0, cost_value=0,
                           param1=255, param1_val=0, chance=100):
@@ -225,15 +274,14 @@ class ItemEditorPanel(wx.Panel):
         grid = wx.FlexGridSizer(cols=2, vgap=6, hgap=10)
         self.app_ctrls = {}
         for field, label in (
-            ('ModelPart1', 'Model Part 1:'),
-            ('ModelPart2', 'Model Part 2:'),
-            ('ModelPart3', 'Model Part 3:'),
+            ('ModelPart1', 'Model Part 1 (Top):'),
+            ('ModelPart2', 'Model Part 2 (Middle):'),
+            ('ModelPart3', 'Model Part 3 (Bottom):'),
         ):
             grid.Add(wx.StaticText(panel, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
             ctrl = wx.SpinCtrl(panel, -1, min=0, max=255, initial=max(0, min(255, int(self._val(field, 0) or 0))))
             ctrl.Enable(self.editable)
-            if field == 'ModelPart1':
-                ctrl.Bind(wx.EVT_SPINCTRL, lambda _e: self._refresh_previews())
+            ctrl.Bind(wx.EVT_SPINCTRL, lambda _e: self._refresh_previews())
             grid.Add(ctrl, 0)
             self.app_ctrls[field] = ctrl
 

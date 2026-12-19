@@ -112,6 +112,7 @@ class CreatureEditorPanel(wx.Panel):
 
         nb = wx.Notebook(self, -1)
         self._build_basic_tab(nb)
+        self._build_body_parts_tab(nb)
         self._build_stats_tab(nb)
         self._build_classes_tab(nb)
         self._build_spells_tab(nb)
@@ -545,12 +546,15 @@ class CreatureEditorPanel(wx.Panel):
             self.class_lvl = wx.SpinCtrl(panel, -1, min=1, max=40, initial=1, size=(70, -1))
             add_btn = wx.Button(panel, -1, 'Add Class', style=wx.BU_EXACTFIT)
             del_btn = wx.Button(panel, -1, 'Remove', style=wx.BU_EXACTFIT)
+            auto_lvl_btn = wx.Button(panel, -1, 'Auto-Level...', style=wx.BU_EXACTFIT)
             add_btn.Bind(wx.EVT_BUTTON, self._on_add_class)
             del_btn.Bind(wx.EVT_BUTTON, self._on_del_class)
+            auto_lvl_btn.Bind(wx.EVT_BUTTON, self._on_auto_level)
             row.Add(self.class_combo, 1, wx.RIGHT, 6)
             row.Add(self.class_lvl, 0, wx.RIGHT, 6)
             row.Add(add_btn, 0, wx.RIGHT, 4)
-            row.Add(del_btn, 0)
+            row.Add(del_btn, 0, wx.RIGHT, 4)
+            row.Add(auto_lvl_btn, 0)
             sizer.Add(row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
 
         panel.SetSizer(sizer)
@@ -577,6 +581,68 @@ class CreatureEditorPanel(wx.Panel):
         if 0 <= idx < len(self._classes):
             self._classes.pop(idx)
             self._refresh_classes()
+
+    def auto_level_to(self, target_level):
+        """Auto-level the creature to *target_level* using ``auto_level_creature_gff``."""
+        from .aurora_wizards import auto_level_creature_gff
+        res = auto_level_creature_gff(self.gff, int(target_level))
+        self._classes = self._read_classes()
+        self._refresh_classes()
+        if hasattr(self, 'stat_ctrls') and 'HitPoints' in self.stat_ctrls:
+            hp = int(self._val('HitPoints', 8) or 8)
+            self.stat_ctrls['HitPoints'].SetValue(max(1, hp))
+        return res
+
+    def _on_auto_level(self, _event):
+        cur = sum(lvl for _, lvl in self._classes) or 1
+        dlg = wx.NumberEntryDialog(
+            self,
+            'Target total character level (updates classes, HP, saves, CR):',
+            'Target Level:',
+            'Creature Auto-Leveler',
+            min(40, cur + 1), 1, 40,
+        )
+        if dlg.ShowModal() == wx.ID_OK:
+            self.auto_level_to(dlg.GetValue())
+        dlg.Destroy()
+
+    def _build_body_parts_tab(self, nb):
+        from .object_models import CREATURE_PART_FIELDS
+        panel = wx.ScrolledWindow(nb)
+        panel.SetScrollRate(0, 12)
+        grid = wx.FlexGridSizer(cols=4, vgap=6, hgap=10)
+        self.body_part_ctrls = {}
+        extra_parts = (
+            ('Appearance_Head', 'Head'),
+            ('Wings_New', 'Wings'),
+            ('Tail_New', 'Tail'),
+        )
+        all_parts = list(extra_parts) + [
+            (fn, fn.replace('BodyPart_', '')) for fn, _ in CREATURE_PART_FIELDS
+        ]
+        for field_name, label in all_parts:
+            grid.Add(wx.StaticText(panel, -1, label + ':'), 0, wx.ALIGN_CENTER_VERTICAL)
+            val = max(0, min(255, int(self._val(field_name, 0) or 0)))
+            ctrl = wx.SpinCtrl(panel, -1, min=0, max=255, initial=val, size=(72, -1))
+            ctrl.Enable(self.editable)
+            ctrl.Bind(wx.EVT_SPINCTRL, self._on_body_part_changed)
+            grid.Add(ctrl, 0)
+            self.body_part_ctrls[field_name] = ctrl
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(grid, 1, wx.EXPAND | wx.ALL, 8)
+        panel.SetSizer(sizer)
+        nb.AddPage(panel, 'Body Parts')
+
+    def _on_body_part_changed(self, _event=None):
+        if hasattr(self, 'model_preview') and self._root is not None:
+            for field_name, ctrl in self.body_part_ctrls.items():
+                val = int(ctrl.GetValue())
+                ftype = 'DWORD' if field_name in ('Wings_New', 'Tail_New') else 'BYTE'
+                if field_name in self._root.entries:
+                    self._root.entries[field_name] = (val, self._root.entries[field_name][1])
+                elif val > 0:
+                    self._root.add(field_name, val, ftype)
+            self._refresh_model_preview()
 
     def _read_feats(self):
         out = []
@@ -681,7 +747,7 @@ class CreatureEditorPanel(wx.Panel):
     def _build_equipment_tab(self, nb):
         panel = wx.ScrolledWindow(nb)
         panel.SetScrollRate(0, 12)
-        grid = wx.FlexGridSizer(cols=2, vgap=6, hgap=8)
+        grid = wx.FlexGridSizer(cols=4, vgap=6, hgap=8)
         grid.AddGrowableCol(1, 1)
         self.equip_ctrls = {}
         utis = sorted({
@@ -693,10 +759,33 @@ class CreatureEditorPanel(wx.Panel):
             ctrl.Enable(self.editable)
             grid.Add(ctrl, 1, wx.EXPAND)
             self.equip_ctrls[slot_id] = ctrl
+            pick_btn = wx.Button(panel, -1, 'Palette...', style=wx.BU_EXACTFIT)
+            pick_btn.Enable(self.editable)
+            pick_btn.Bind(wx.EVT_BUTTON, lambda _e, s=slot_id: self._on_pick_equip_slot(s))
+            grid.Add(pick_btn, 0)
+            clr_btn = wx.Button(panel, -1, 'Clear', style=wx.BU_EXACTFIT)
+            clr_btn.Enable(self.editable)
+            clr_btn.Bind(wx.EVT_BUTTON, lambda _e, s=slot_id: self.equip_ctrls[s].SetValue(''))
+            grid.Add(clr_btn, 0)
         sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(
+            wx.StaticText(panel, -1, 'Equipment Paper Doll (assign UTI blueprints to slots):'),
+            0, wx.LEFT | wx.TOP, 8,
+        )
         sizer.Add(grid, 1, wx.EXPAND | wx.ALL, 8)
         panel.SetSizer(sizer)
         nb.AddPage(panel, 'Equipment')
+
+    def _on_pick_equip_slot(self, slot_id):
+        if self.resources is None:
+            return
+        utis = sorted({e.resref for e in self.resources.list_entries(extension='UTI')})
+        if not utis:
+            return
+        dlg = wx.SingleChoiceDialog(self, 'Choose item blueprint (UTI):', 'Equipment Palette', utis)
+        if dlg.ShowModal() == wx.ID_OK:
+            self.equip_ctrls[slot_id].SetValue(dlg.GetStringSelection())
+        dlg.Destroy()
 
     def apply_changes(self):
         class_structs = []
@@ -785,6 +874,11 @@ class CreatureEditorPanel(wx.Panel):
         for field, val in self.plt_picker.get_values().items():
             if field in self._root.entries or val != 0:
                 updates.append((field, 'BYTE', int(val)))
+        for field_name, ctrl in getattr(self, 'body_part_ctrls', {}).items():
+            val = int(ctrl.GetValue())
+            if field_name in self._root.entries or val > 0:
+                ftype = 'DWORD' if field_name in ('Wings_New', 'Tail_New') else 'BYTE'
+                updates.append((field_name, ftype, val))
         for field, ctrl in self.stat_ctrls.items():
             gff_type = 'SHORT' if field == 'HitPoints' else 'BYTE'
             updates.append((field, gff_type, int(ctrl.GetValue())))
