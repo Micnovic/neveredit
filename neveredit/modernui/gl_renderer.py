@@ -13,11 +13,13 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image
 from OpenGL.GL import (
-    GL_ARRAY_BUFFER, GL_BLEND, GL_COLOR_BUFFER_BIT, GL_DEPTH_BUFFER_BIT,
-    GL_DEPTH_TEST, GL_DEPTH_WRITEMASK, GL_ELEMENT_ARRAY_BUFFER, GL_EXP2,
+    GL_AMBIENT, GL_AMBIENT_AND_DIFFUSE, GL_ARRAY_BUFFER, GL_BLEND,
+    GL_COLOR_BUFFER_BIT, GL_COLOR_MATERIAL, GL_DEPTH_BUFFER_BIT,
+    GL_DEPTH_TEST, GL_DEPTH_WRITEMASK, GL_DIFFUSE, GL_ELEMENT_ARRAY_BUFFER, GL_EXP2,
     GL_FLOAT, GL_FOG, GL_FOG_COLOR, GL_FOG_DENSITY, GL_FOG_MODE,
-    GL_LINES, GL_LINE_LOOP, GL_LINE_STRIP, GL_LINEAR, GL_MODELVIEW, GL_ONE_MINUS_SRC_ALPHA,
-    GL_PROJECTION,
+    GL_FRONT_AND_BACK, GL_LIGHT0, GL_LIGHTING, GL_LINEAR_ATTENUATION,
+    GL_LINES, GL_LINE_LOOP, GL_LINE_STRIP, GL_LINEAR, GL_MODELVIEW, GL_NORMALIZE,
+    GL_ONE_MINUS_SRC_ALPHA, GL_POSITION, GL_PROJECTION,
     GL_FALSE, GL_QUADS, GL_REPEAT, GL_RENDER, GL_RGBA, GL_SELECT,
     GL_SRC_ALPHA, GL_STATIC_DRAW, GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER,
     GL_TEXTURE_MIN_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TRIANGLES,
@@ -25,11 +27,11 @@ from OpenGL.GL import (
     GL_VERTEX_ARRAY,
     GL_NORMAL_ARRAY, GL_TEXTURE_COORD_ARRAY, glBegin, glBindBuffer,
     glBindTexture, glBlendFunc, glBufferData, glClear, glClearColor,
-    glColor3f, glColor3fv, glColor4f, glDeleteBuffers, glDeleteTextures,
+    glColor3f, glColor3fv, glColor4f, glColorMaterial, glDeleteBuffers, glDeleteTextures,
     glDepthMask,
     glDisable, glDisableClientState, glDrawElements, glEnable,
     glEnableClientState, glEnd, glFogf, glFogfv, glFogi, glGenBuffers, glGenTextures, glGetBoolean,
-    glInitNames, glIsEnabled, glLineWidth, glLoadIdentity, glLoadName, glMatrixMode,
+    glInitNames, glIsEnabled, glLightf, glLightfv, glLineWidth, glLoadIdentity, glLoadName, glMatrixMode,
     glNormalPointer, glOrtho, glPixelStorei, glPopMatrix, glPushMatrix, glPushName,
     glRenderMode, glRotatef, glSelectBuffer, glTexCoord2f, glTexCoordPointer,
     glTexImage2D, glTexParameteri, glTranslatef, glVertex3f, glVertexPointer,
@@ -169,6 +171,7 @@ class GLRenderer:
         else:
             glDisable(GL_FOG)
         self._setup_camera(camera, width, height)
+        lighting_active = self._begin_lighting(atmosphere)
         model_backed_objects = set()
         if models:
             model_backed_objects = self._draw_models(
@@ -177,6 +180,8 @@ class GLRenderer:
         else:
             self._draw_tiles(scene, textures=textures)
         self._draw_walls(scene)
+        if lighting_active:
+            self._end_lighting()
         if walkmesh:
             self._draw_walkmesh(walkmesh)
         aspect = max(1, width) / max(1, height)
@@ -189,6 +194,47 @@ class GLRenderer:
             self._draw_draft_polygon(draft_polygon)
         if fog_active:
             glDisable(GL_FOG)
+
+    @staticmethod
+    def _begin_lighting(atmosphere):
+        if not atmosphere or not atmosphere.get('lighting_mode'):
+            return False
+        mode = atmosphere['lighting_mode']
+        glEnable(GL_LIGHTING)
+        glEnable(GL_NORMALIZE)
+        glEnable(GL_COLOR_MATERIAL)
+        glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE)
+        glEnable(GL_LIGHT0)
+        if mode == 'night':
+            amb = atmosphere.get('ambient_color', (0.18, 0.22, 0.35))
+            dif = atmosphere.get('diffuse_color', (0.35, 0.42, 0.65))
+            direction = (-0.4, -0.5, 0.8, 0.0)
+        else:
+            amb = atmosphere.get('ambient_color', (0.42, 0.42, 0.40))
+            dif = atmosphere.get('diffuse_color', (0.95, 0.92, 0.84))
+            direction = (0.5, 0.4, 0.85, 0.0)
+        glLightfv(GL_LIGHT0, GL_AMBIENT, (float(amb[0]), float(amb[1]), float(amb[2]), 1.0))
+        glLightfv(GL_LIGHT0, GL_DIFFUSE, (float(dif[0]), float(dif[1]), float(dif[2]), 1.0))
+        glLightfv(GL_LIGHT0, GL_POSITION, direction)
+
+        # Up to 7 tile point lights (GL_LIGHT1..GL_LIGHT7)
+        tile_lights = atmosphere.get('tile_lights') or ()
+        for i, (lx, ly, lz, lr, lg, lb) in enumerate(tile_lights[:7]):
+            lid = GL_LIGHT0 + 1 + i
+            glEnable(lid)
+            glLightfv(lid, GL_POSITION, (float(lx), float(ly), float(lz), 1.0))
+            glLightfv(lid, GL_DIFFUSE, (float(lr), float(lg), float(lb), 1.0))
+            glLightfv(lid, GL_AMBIENT, (0.0, 0.0, 0.0, 1.0))
+            glLightf(lid, GL_LINEAR_ATTENUATION, 0.12)
+        return True
+
+    @staticmethod
+    def _end_lighting():
+        for i in range(8):
+            glDisable(GL_LIGHT0 + i)
+        glDisable(GL_COLOR_MATERIAL)
+        glDisable(GL_NORMALIZE)
+        glDisable(GL_LIGHTING)
 
     @staticmethod
     def _draw_walkmesh(triangles):

@@ -2,6 +2,7 @@
 
 import wx
 
+from .dockable_inspector import ObjectInspectorPanel
 from .object_palette_model import (
     CORE_OBJECT_CATEGORIES,
     build_object_palette,
@@ -264,7 +265,8 @@ class AreaPalettePanel(wx.Panel):
     """Collapsible right-hand sidebar hosting the Tiles and Objects palettes."""
 
     def __init__(self, parent, catalog=None, resources=None, resolver=None,
-                 on_select_tile=None, on_select_object=None, on_select_mode=None):
+                 on_select_tile=None, on_select_object=None, on_select_mode=None,
+                 git_gff=None, workspace=None, git_key=None):
         super().__init__(parent)
         self._on_select_mode = on_select_mode
 
@@ -287,8 +289,12 @@ class AreaPalettePanel(wx.Panel):
             self.notebook, resources=resources, resolver=resolver,
             on_select=on_select_object,
         )
+        self.inspector = ObjectInspectorPanel(
+            self.notebook, git_gff=git_gff, workspace=workspace, git_key=git_key,
+        )
         self.notebook.AddPage(self.tile_palette, 'Tiles')
         self.notebook.AddPage(self.object_palette, 'Objects')
+        self.notebook.AddPage(self.inspector, 'Inspector')
 
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(header, 0, wx.EXPAND)

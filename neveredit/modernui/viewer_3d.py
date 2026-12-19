@@ -91,6 +91,7 @@ class Area3DViewer(wx.Panel):
         self._overlays_enabled = True
         self._snap_enabled = False
         self._atmosphere_enabled = False
+        self._lighting_mode = None  # None | 'day' | 'night'
         self._grid_enabled = False
         self._walkmesh_tris = None
         self._selection = None
@@ -150,8 +151,7 @@ class Area3DViewer(wx.Panel):
         self.overlays_button.SetValue(True)
         self.snap_button = wx.ToggleButton(self, -1, 'Snap')
         self.snap_button.SetValue(False)
-        self.atmo_button = wx.ToggleButton(self, -1, 'Atmo')
-        self.atmo_button.SetValue(False)
+        self.atmo_button = wx.Button(self, -1, 'Light: Off', style=wx.BU_EXACTFIT)
         self.grid_button = wx.ToggleButton(self, -1, 'Grid')
         self.grid_button.SetValue(False)
         self.minimap_button = wx.Button(self, -1, 'Minimap', style=wx.BU_EXACTFIT)
@@ -248,6 +248,9 @@ class Area3DViewer(wx.Panel):
                 on_select_tile=self._on_palette_tile_selected,
                 on_select_object=self._on_palette_object_selected,
                 on_select_mode=self.set_select_mode,
+                git_gff=self.git_gff,
+                workspace=self.workspace,
+                git_key=self.git_key,
             )
             self._splitter.SplitVertically(self._viewport_panel, self.palette_panel, -260)
             self._splitter.SetSashGravity(1.0)
@@ -290,7 +293,7 @@ class Area3DViewer(wx.Panel):
         self.walkmesh_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_walkmesh)
         self.overlays_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_overlays)
         self.snap_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_snap)
-        self.atmo_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_atmosphere)
+        self.atmo_button.Bind(wx.EVT_BUTTON, self.on_atmosphere)
         self.grid_button.Bind(wx.EVT_TOGGLEBUTTON, self._on_toggle_grid)
         self.minimap_button.Bind(wx.EVT_BUTTON, self._on_show_minimap)
         self.Bind(wx.EVT_SIZE, self._on_panel_size)
@@ -370,6 +373,11 @@ class Area3DViewer(wx.Panel):
             self._tool_toggle_buttons['set_start'].Enable(self.resources is not None)
         if 'marquee' in self._tool_toggle_buttons:
             self._tool_toggle_buttons['marquee'].Enable(self.can_edit_git)
+        if self.palette_panel is not None and hasattr(self.palette_panel, 'inspector'):
+            if is_single_obj:
+                self.palette_panel.inspector.set_object(self.area_model.objects[active_objs[0]])
+            else:
+                self.palette_panel.inspector.set_object(None, multi_count=len(active_objs))
         if 'set_start' in self._edit_buttons:
             self._edit_buttons['set_start'].Enable(
                 self.resources is not None and (is_obj or is_tile)
@@ -1071,7 +1079,13 @@ class Area3DViewer(wx.Panel):
         event.Skip()
 
     def on_atmosphere(self, event):
-        self._atmosphere_enabled = bool(self.atmo_button.GetValue())
+        order = (None, 'day', 'night')
+        idx = (order.index(self._lighting_mode) + 1) % len(order)
+        self._lighting_mode = order[idx]
+        self._atmosphere_enabled = self._lighting_mode is not None
+        label = 'Light: ' + (self._lighting_mode.title() if self._lighting_mode else 'Off')
+        self.atmo_button.SetLabel(label)
+        self.Layout()
         self.canvas.Refresh()
         event.Skip()
 
@@ -1079,16 +1093,50 @@ class Area3DViewer(wx.Panel):
         if self.are_gff is None or self.are_gff.getRoot() is None:
             return None
         root = self.are_gff.getRoot()
-        is_night = bool(int(root.entries.get('IsNight', (0,))[0] or 0))
+        if self._lighting_mode == 'night':
+            is_night = True
+        elif self._lighting_mode == 'day':
+            is_night = False
+        else:
+            is_night = bool(int(root.entries.get('IsNight', (0,))[0] or 0))
         fog_amt = int(root.entries.get('MoonFogAmount' if is_night else 'SunFogAmount', (0,))[0] or 0)
         fog_raw = int(root.entries.get('MoonFogColor' if is_night else 'SunFogColor', (0x404050,))[0] or 0)
-        amb_raw = int(root.entries.get('MoonAmbientColor' if is_night else 'SunAmbientColor', (0x181820,))[0] or 0)
+        amb_raw = int(root.entries.get('MoonAmbientColor' if is_night else 'SunAmbientColor', (0x303038 if is_night else 0x686860,))[0] or 0)
+        dif_raw = int(root.entries.get('MoonDiffuseColor' if is_night else 'SunDiffuseColor', (0x556699 if is_night else 0xF0E8D4,))[0] or 0)
+
         def _rgb(v):
             return ((v & 0xFF) / 255.0, ((v >> 8) & 0xFF) / 255.0, ((v >> 16) & 0xFF) / 255.0)
+
+        # Collect active tile lights (MainLight1/2, SrcLight1/2) nearest to camera target
+        tile_lights = []
+        tile_list = root.entries.get('Tile_List')
+        if tile_list and tile_list[0]:
+            w = max(1, int(self.area_model.width or 1))
+            for idx, st in enumerate(tile_list[0]):
+                ml1 = int(st.entries.get('Tile_MainLight1', (0,))[0] or 0)
+                ml2 = int(st.entries.get('Tile_MainLight2', (0,))[0] or 0)
+                sl1 = int(st.entries.get('Tile_SrcLight1', (0,))[0] or 0)
+                sl2 = int(st.entries.get('Tile_SrcLight2', (0,))[0] or 0)
+                if ml1 or ml2 or sl1 or sl2:
+                    gx, gy = idx % w, idx // w
+                    h = float(st.entries.get('Tile_Height', (0,))[0] or 0)
+                    lx = (gx + 0.5) * 10.0
+                    ly = (gy + 0.5) * 10.0
+                    lz = h * 5.0 + 3.5
+                    # Warm torch/lantern tint for active lights
+                    tile_lights.append((lx, ly, lz, 1.0, 0.82, 0.55))
+            if len(tile_lights) > 7:
+                tx, ty = self.camera.target_x, self.camera.target_y
+                tile_lights.sort(key=lambda item: (item[0] - tx) ** 2 + (item[1] - ty) ** 2)
+
         return {
+            'lighting_mode': self._lighting_mode or ('night' if is_night else 'day'),
             'clear_rgb': _rgb(fog_raw if fog_amt > 0 else amb_raw),
             'fog_color': _rgb(fog_raw),
             'fog_amount': fog_amt,
+            'ambient_color': _rgb(amb_raw),
+            'diffuse_color': _rgb(dif_raw),
+            'tile_lights': tile_lights[:7],
         }
 
     def move_object_snapped(self, obj_index, new_x, new_y, new_z=None, grid_step=1.0):
