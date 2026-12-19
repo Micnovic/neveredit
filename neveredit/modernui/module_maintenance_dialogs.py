@@ -387,3 +387,52 @@ class BuildModuleDialog(wx.Dialog):
 
     def _on_run(self, _event=None):
         self.run_build()
+
+
+class UpdateInstancesDialog(wx.Dialog):
+    """Selective category picker for Update Instances from Blueprint."""
+
+    def __init__(self, parent, resref, ext=''):
+        super().__init__(
+            parent, title='Update Instances — {}.{}'.format(resref, str(ext).lower()),
+            size=(480, 360), style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+        )
+        from neveredit.edit.blueprint_sync import UPDATE_INSTANCE_CATEGORIES
+        self._categories = list(UPDATE_INSTANCE_CATEGORIES)
+
+        lbl = wx.StaticText(
+            self, -1,
+            'Select which field categories to overwrite on all placed instances:',
+        )
+        self.check_list = wx.CheckListBox(
+            self, -1, choices=[label for _, label in self._categories],
+        )
+        for i in range(len(self._categories)):
+            self.check_list.Check(i, True)
+
+        sel_row = wx.BoxSizer(wx.HORIZONTAL)
+        all_btn = wx.Button(self, -1, 'Select All', style=wx.BU_EXACTFIT)
+        none_btn = wx.Button(self, -1, 'Select None', style=wx.BU_EXACTFIT)
+        all_btn.Bind(wx.EVT_BUTTON, lambda _e: self._set_all(True))
+        none_btn.Bind(wx.EVT_BUTTON, lambda _e: self._set_all(False))
+        sel_row.Add(all_btn, 0, wx.RIGHT, 6)
+        sel_row.Add(none_btn, 0)
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(lbl, 0, wx.ALL, 8)
+        sizer.Add(self.check_list, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
+        sizer.Add(sel_row, 0, wx.ALL, 8)
+        sizer.Add(self.CreateButtonSizer(wx.OK | wx.CANCEL), 0, wx.ALIGN_RIGHT | wx.ALL, 8)
+        self.SetSizer(sizer)
+        self.CentreOnParent()
+
+    def _set_all(self, flag):
+        for i in range(len(self._categories)):
+            self.check_list.Check(i, flag)
+
+    def get_selected_categories(self):
+        return {
+            self._categories[i][0]
+            for i in range(len(self._categories))
+            if self.check_list.IsChecked(i)
+        }

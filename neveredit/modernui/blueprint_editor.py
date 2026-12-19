@@ -669,8 +669,16 @@ class BlueprintEditorPanel(wx.Panel):
         )
 
     def _on_sync_instances(self, _event):
+        from .module_maintenance_dialogs import UpdateInstancesDialog
+        dlg = UpdateInstancesDialog(self, self.entry.resref, self.entry.ext)
+        try:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            cats = dlg.get_selected_categories()
+        finally:
+            dlg.Destroy()
         self.apply_changes()
-        count = update_blueprint_instances(self.resources, self.entry, source=self)
+        count = update_blueprint_instances(self.resources, self.entry, source=self, categories=cats)
         wx.MessageBox(
             'Updated {} placed instance(s) across module areas.'.format(count),
             'Update Instances', wx.OK | wx.ICON_INFORMATION, self,

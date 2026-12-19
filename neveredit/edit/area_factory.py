@@ -242,3 +242,88 @@ def add_area_to_module(
                     library.workspace.execute_command(ifo_entry.key, cmd, source=source)
 
     return are_entry, git_entry, gic_entry
+
+
+def duplicate_area_in_library(library, source_resref, new_resref, new_name=None, source=None):
+    """Clone an existing area's ARE + GIT + GIC under *new_resref* and register in ``module.ifo``."""
+    src = str(source_resref or '').strip().lower()
+    clean_new = validate_resref(new_resref)
+    if not src:
+        raise ValueError('Source area ResRef is empty')
+    if clean_new == src:
+        raise ValueError('New area ResRef must differ from {!r}'.format(src))
+    existing_are = library.find_entry(clean_new, 'ARE')
+    if existing_are is not None and getattr(existing_are, 'source', None) == 'module':
+        raise ValueError('Area {!r} already exists in the module'.format(clean_new))
+
+    src_are_entry = library.find_entry(src, 'ARE')
+    if src_are_entry is None:
+        raise ValueError('Source area {!r}.are not found'.format(src))
+
+    def _read_current_bytes(resref, ext):
+        ent = library.find_entry(resref, ext)
+        if ent is None:
+            return None
+        doc = library.workspace.get_document(ent.key) if hasattr(library, 'workspace') else None
+        if doc is not None and hasattr(doc, 'serialize'):
+            return doc.serialize()
+        return library.read_bytes(ent)
+
+    are_raw = _read_current_bytes(src, 'ARE')
+    are_gff = GFFFile()
+    are_gff.fromFile(io.BytesIO(are_raw))
+    are_root = are_gff.getRoot()
+    if are_root is not None:
+        if 'ResRef' in are_root.entries:
+            are_root.entries['ResRef'] = (clean_new, are_root.entries['ResRef'][1])
+        else:
+            are_root.add('ResRef', clean_new, 'ResRef')
+        if 'Tag' in are_root.entries:
+            are_root.entries['Tag'] = (clean_new.upper(), are_root.entries['Tag'][1])
+        else:
+            are_root.add('Tag', clean_new.upper(), 'CExoString')
+        if new_name is not None and str(new_name).strip():
+            nm = str(new_name).strip()
+            if 'Name' in are_root.entries:
+                are_root.entries['Name'] = ((-1, [(0, nm)]), are_root.entries['Name'][1])
+            else:
+                are_root.add('Name', (-1, [(0, nm)]), 'CExoLocString')
+
+    git_raw = _read_current_bytes(src, 'GIT')
+    if git_raw is None:
+        _, default_git, _ = create_area_gffs(clean_new)
+        git_raw = _serialize_gff(default_git)
+
+    gic_raw = _read_current_bytes(src, 'GIC')
+    if gic_raw is None:
+        _, _, default_gic = create_area_gffs(clean_new)
+        gic_raw = _serialize_gff(default_gic)
+
+    are_entry = library.add_module_resource(clean_new, 'ARE', _serialize_gff(are_gff), source=source)
+    git_entry = library.add_module_resource(clean_new, 'GIT', git_raw, source=source)
+    gic_entry = library.add_module_resource(clean_new, 'GIC', gic_raw, source=source)
+
+    ifo_entry = library.find_entry('module', 'IFO')
+    if ifo_entry is not None and getattr(ifo_entry, 'source', None) == 'module':
+        doc = library.workspace.get_document(ifo_entry.key)
+        if doc is None:
+            doc = library.workspace.open_document(ifo_entry, library.read_bytes(ifo_entry))
+        if doc is not None:
+            root = doc.model.getRoot()
+            area_item = GFFStruct(6)
+            area_item.add('Area_Name', clean_new, 'ResRef')
+            if 'Mod_Area_list' not in root.entries:
+                cmd = AddFieldCommand(doc.model, GFFPath(()), 'Mod_Area_list', 'List', [area_item])
+                library.workspace.execute_command(ifo_entry.key, cmd, source=source)
+            else:
+                existing = [
+                    str(s.entries.get('Area_Name', ('',))[0] or '').lower()
+                    for s in (root.entries['Mod_Area_list'][0] or [])
+                    if isinstance(s, GFFStruct)
+                ]
+                if clean_new not in existing:
+                    list_path = GFFPath((FieldStep('Mod_Area_list'),))
+                    cmd = InsertListItemCommand(doc.model, list_path, item=area_item)
+                    library.workspace.execute_command(ifo_entry.key, cmd, source=source)
+
+    return are_entry, git_entry, gic_entry

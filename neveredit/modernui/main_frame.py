@@ -192,6 +192,7 @@ class MainFrame(wx.Frame):
             tree_tab, -1, style=wx.TR_DEFAULT_STYLE | wx.TR_HIDE_ROOT,
         )
         self.module_tree.Bind(wx.EVT_TREE_SEL_CHANGED, self._on_module_tree_select)
+        self.module_tree.Bind(wx.EVT_TREE_ITEM_RIGHT_CLICK, self._on_module_tree_right_click)
         tree_tab_sizer = wx.BoxSizer(wx.VERTICAL)
         tree_tab_sizer.Add(self.module_tree, 1, wx.EXPAND)
         tree_tab.SetSizer(tree_tab_sizer)
@@ -305,6 +306,7 @@ class MainFrame(wx.Frame):
         self.resize_area_menu_id = wx.NewIdRef()
         self.new_resource_menu_id = wx.NewIdRef()
         self.dup_resource_menu_id = wx.NewIdRef()
+        self.dup_area_menu_id = wx.NewIdRef()
         self.rename_resource_menu_id = wx.NewIdRef()
         self.del_resource_menu_id = wx.NewIdRef()
         self.sync_bp_menu_id = wx.NewIdRef()
@@ -319,6 +321,7 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, self.on_resize_area, id=self.resize_area_menu_id)
         self.Bind(wx.EVT_MENU, self.on_new_resource, id=self.new_resource_menu_id)
         self.Bind(wx.EVT_MENU, self.on_duplicate_resource, id=self.dup_resource_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_duplicate_area, id=self.dup_area_menu_id)
         self.Bind(wx.EVT_MENU, self.on_rename_resource, id=self.rename_resource_menu_id)
         self.Bind(wx.EVT_MENU, self.on_delete_resource, id=self.del_resource_menu_id)
         self.Bind(wx.EVT_MENU, self.on_update_blueprint_instances, id=self.sync_bp_menu_id)
@@ -1034,15 +1037,39 @@ class MainFrame(wx.Frame):
             idx = self.resource_list.GetNextSelected(idx)
         return selected
 
+    def _on_module_tree_right_click(self, event):
+        item = event.GetItem()
+        if item and item.IsOk():
+            self.module_tree.SelectItem(item)
+            entry = self.module_tree.GetItemData(item)
+            if entry is not None:
+                self._show_entry_context_menu(entry)
+
     def on_entry_right_click(self, event):
         if self.library.erf is None:
             return
+        idx = event.GetIndex() if hasattr(event, 'GetIndex') else -1
+        entry = (
+            self._visible_entries[idx]
+            if 0 <= idx < len(self._visible_entries)
+            else self.viewers.current_entry
+        )
+        self._show_entry_context_menu(entry)
+
+    def _show_entry_context_menu(self, entry):
+        if self.library.erf is None:
+            return
+        self._context_entry = entry
         menu = wx.Menu()
         menu.Append(self.new_resource_menu_id, 'New Resource...')
-        entry = self.viewers.current_entry
         if entry is not None:
-            menu.Append(self.dup_resource_menu_id, 'Duplicate Resource...')
-            if getattr(entry, 'source', None) == 'module':
+            is_area_pair = str(getattr(entry, 'ext', '')).upper() in ('ARE', 'GIT')
+            is_mod = getattr(entry, 'source', None) == 'module'
+            if is_area_pair and is_mod:
+                menu.Append(self.dup_area_menu_id, 'Duplicate Area...')
+            elif not is_area_pair:
+                menu.Append(self.dup_resource_menu_id, 'Duplicate Resource...')
+            if is_mod:
                 menu.Append(self.rename_resource_menu_id, 'Rename Resource...')
                 menu.Append(self.del_resource_menu_id, 'Delete Resource')
             elif getattr(entry, 'source', None) == 'hak' and self.library.loaded_hak_paths:
@@ -1511,11 +1538,62 @@ class MainFrame(wx.Frame):
         self.library.workspace.execute_command(are_entry.key, cmd, source=self)
         self._set_status('Resized {} to {}x{}'.format(are_entry.resref, new_w, new_h))
 
+    def on_duplicate_area(self, event):
+        if self.library.erf is None:
+            return
+        entry = getattr(self, '_context_entry', None) or self.viewers.current_entry
+        if entry is None or str(getattr(entry, 'ext', '')).upper() not in ('ARE', 'GIT'):
+            return
+        src_resref = entry.resref.lower()
+        default_new = (src_resref[:11] + '_copy')[:16]
+        dlg = wx.Dialog(self, -1, 'Duplicate Area', size=(380, 175))
+        res_ctrl = wx.TextCtrl(dlg, -1, default_new)
+        name_ctrl = wx.TextCtrl(dlg, -1, '')
+        name_ctrl.SetHint('Optional new area name')
+        grid = wx.FlexGridSizer(cols=2, vgap=8, hgap=8)
+        grid.AddGrowableCol(1, 1)
+        grid.Add(wx.StaticText(dlg, -1, 'New Area ResRef:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(res_ctrl, 1, wx.EXPAND)
+        grid.Add(wx.StaticText(dlg, -1, 'New Area Name:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(name_ctrl, 1, wx.EXPAND)
+        s = wx.BoxSizer(wx.VERTICAL)
+        s.Add(grid, 1, wx.EXPAND | wx.ALL, 10)
+        s.Add(dlg.CreateButtonSizer(wx.OK | wx.CANCEL), 0, wx.ALIGN_RIGHT | wx.ALL, 8)
+        dlg.SetSizer(s)
+        dlg.CentreOnParent()
+        try:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            new_resref = res_ctrl.GetValue().strip()
+            new_name = name_ctrl.GetValue().strip() or None
+        finally:
+            dlg.Destroy()
+        from neveredit.edit.area_factory import duplicate_area_in_library
+        try:
+            are_entry, _git_entry, _gic_entry = duplicate_area_in_library(
+                self.library, src_resref, new_resref, new_name=new_name, source=self,
+            )
+        except Exception as exc:
+            wx.MessageBox(str(exc), 'Duplicate Area Failed', wx.OK | wx.ICON_ERROR, self)
+            return
+        self._request_filter(select_first=False)
+        self._rebuild_module_tree()
+        self._open_resource_entry(are_entry)
+        self._set_status('Duplicated area {} -> {}'.format(src_resref, are_entry.resref))
+
     def on_update_blueprint_instances(self, event):
         entry = self.viewers.current_entry
         if self.library.erf is None or entry is None:
             return
-        count = update_blueprint_instances(self.library, entry, source=self)
+        from .module_maintenance_dialogs import UpdateInstancesDialog
+        dlg = UpdateInstancesDialog(self, entry.resref, entry.ext)
+        try:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            cats = dlg.get_selected_categories()
+        finally:
+            dlg.Destroy()
+        count = update_blueprint_instances(self.library, entry, source=self, categories=cats)
         msg = 'Updated {} placed instance(s) from {}.'.format(count, entry.name)
         self._set_status(msg)
         wx.MessageBox(msg, 'Update Instances', wx.OK | wx.ICON_INFORMATION, self)
