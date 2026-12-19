@@ -6,7 +6,10 @@ texts, so this module reads the DLG GFF directly and keeps the result plain and
 inert. Cycles are represented as link nodes instead of recursing forever.
 """
 
+import csv
 from dataclasses import dataclass, field
+import io
+import json
 from typing import Dict, List, Optional, Tuple
 
 from neveredit.edit.gff_path import FieldStep, GFFPath, ListItemStep
@@ -294,3 +297,94 @@ def build_conversation_model(gff, resolver: Optional[StrRefResolver] = None,
         npc_count=len(npc_entries),
         pc_count=len(pc_entries),
     )
+
+
+def export_conversation_texts(gff, fmt='csv', resolver=None) -> str:
+    """Export all NPC (EntryList) and PC (ReplyList) texts as CSV, JSON, or TXT."""
+    if not isinstance(gff, GFFFile) or gff.getRoot() is None:
+        return ''
+    root = gff.getRoot()
+    rows = []
+    for role, field_name in (('NPC', 'EntryList'), ('PC', 'ReplyList')):
+        for idx, st in enumerate(_entries(root, field_name)):
+            if not isinstance(st, GFFStruct):
+                continue
+            speaker = _plain_text(_field(st, 'Speaker')) if role == 'NPC' else 'Player'
+            text = _loc_text(st, resolver)
+            comment = _plain_text(_field(st, 'Comment'))
+            rows.append({
+                'role': role,
+                'index': idx,
+                'speaker': speaker,
+                'text': text,
+                'comment': comment,
+            })
+
+    fmt_low = str(fmt or 'csv').strip().lower()
+    if fmt_low == 'json':
+        return json.dumps(rows, ensure_ascii=False, indent=2)
+    if fmt_low == 'txt':
+        lines = []
+        for r in rows:
+            prefix = '[{} #{}]'.format(r['role'], r['index'])
+            who = ' ({})'.format(r['speaker']) if r['speaker'] else ''
+            lines.append('{}{}: {}'.format(prefix, who, r['text']))
+        return '\n'.join(lines) + ('\n' if lines else '')
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(['Role', 'Index', 'Speaker', 'Text', 'Comment'])
+    for r in rows:
+        writer.writerow([r['role'], r['index'], r['speaker'], r['text'], r['comment']])
+    return buf.getvalue()
+
+
+def import_conversation_texts(gff, content: str, fmt='csv') -> int:
+    """Import edited texts from CSV or JSON back into ``EntryList`` / ``ReplyList``."""
+    if not isinstance(gff, GFFFile) or gff.getRoot() is None:
+        return 0
+    root = gff.getRoot()
+    fmt_low = str(fmt or 'csv').strip().lower()
+    records = []
+    if fmt_low == 'json':
+        data = json.loads(content or '[]')
+        for item in data:
+            if isinstance(item, dict):
+                records.append((
+                    str(item.get('role', '')).upper(),
+                    int(item.get('index', -1)),
+                    str(item.get('text', '')),
+                ))
+    else:
+        reader = csv.DictReader(io.StringIO(content or ''))
+        for row in reader:
+            try:
+                records.append((
+                    str(row.get('Role', '')).upper(),
+                    int(row.get('Index', -1)),
+                    str(row.get('Text', '')),
+                ))
+            except (TypeError, ValueError):
+                continue
+
+    updated = 0
+    for role, idx, new_text in records:
+        field_name = 'EntryList' if role == 'NPC' else ('ReplyList' if role == 'PC' else None)
+        if not field_name or idx < 0:
+            continue
+        items = _entries(root, field_name)
+        if idx >= len(items) or not isinstance(items[idx], GFFStruct):
+            continue
+        st = items[idx]
+        if 'Text' in st.entries:
+            cur_val, ftype = st.entries['Text']
+            if isinstance(cur_val, tuple) and len(cur_val) == 2:
+                strref, pairs = cur_val
+                mapping = dict(pairs or ())
+                mapping[0] = new_text
+                st.entries['Text'] = ((strref, sorted(mapping.items())), ftype)
+            else:
+                st.entries['Text'] = ((-1, [(0, new_text)]), ftype)
+        else:
+            st.add('Text', (-1, [(0, new_text)]), 'CExoLocString')
+        updated += 1
+    return updated

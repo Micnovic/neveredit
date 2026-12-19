@@ -17,7 +17,12 @@ from neveredit.edit import (
 )
 from neveredit.file.GFFFile import GFFStruct
 
-from .conversation_model import build_conversation_model, build_script_params_list
+from .conversation_model import (
+    build_conversation_model,
+    build_script_params_list,
+    export_conversation_texts,
+    import_conversation_texts,
+)
 from .dialog_simulator import DialogSimulator
 from .media_viewers import play_resource_audio
 from .script_wizard import ScriptWizardDialog
@@ -341,6 +346,8 @@ class ConversationEditorPanel(wx.Panel):
             self.move_up_btn = wx.Button(self, -1, 'Move Up', style=wx.BU_EXACTFIT)
             self.move_down_btn = wx.Button(self, -1, 'Move Down', style=wx.BU_EXACTFIT)
             self.del_btn = wx.Button(self, -1, 'Delete Link', style=wx.BU_EXACTFIT)
+            self.undo_btn = wx.Button(self, -1, 'Undo', style=wx.BU_EXACTFIT)
+            self.redo_btn = wx.Button(self, -1, 'Redo', style=wx.BU_EXACTFIT)
             self.dlg_props_btn = wx.Button(self, -1, 'Dialog Props...', style=wx.BU_EXACTFIT)
             self.token_choice = wx.Choice(self, -1, choices=['Insert Token...'] + list(NWN_DIALOG_TOKENS))
             self.token_choice.SetSelection(0)
@@ -350,11 +357,14 @@ class ConversationEditorPanel(wx.Panel):
             self.move_up_btn.Bind(wx.EVT_BUTTON, lambda _e: self.move_node(self._selected_node, -1))
             self.move_down_btn.Bind(wx.EVT_BUTTON, lambda _e: self.move_node(self._selected_node, 1))
             self.del_btn.Bind(wx.EVT_BUTTON, self._on_delete_node)
+            self.undo_btn.Bind(wx.EVT_BUTTON, self._on_undo)
+            self.redo_btn.Bind(wx.EVT_BUTTON, self._on_redo)
             self.dlg_props_btn.Bind(wx.EVT_BUTTON, self._on_dialog_props)
             self.token_choice.Bind(wx.EVT_CHOICE, self._on_insert_token)
             for btn in (
                 self.add_btn, self.copy_btn, self.paste_link_btn,
                 self.move_up_btn, self.move_down_btn, self.del_btn,
+                self.undo_btn, self.redo_btn,
                 self.dlg_props_btn, self.token_choice,
             ):
                 bar.Add(btn, 0, wx.RIGHT | wx.BOTTOM, 4)
@@ -368,6 +378,12 @@ class ConversationEditorPanel(wx.Panel):
         self.test_dlg_btn = wx.Button(self, -1, 'Test Dialog...', style=wx.BU_EXACTFIT)
         self.test_dlg_btn.Enable(self.gff is not None)
         self.test_dlg_btn.Bind(wx.EVT_BUTTON, self._on_test_dialog)
+        self.export_txt_btn = wx.Button(self, -1, 'Export Text...', style=wx.BU_EXACTFIT)
+        self.export_txt_btn.Enable(self.gff is not None)
+        self.export_txt_btn.Bind(wx.EVT_BUTTON, self._on_export_text)
+        self.import_txt_btn = wx.Button(self, -1, 'Import Text...', style=wx.BU_EXACTFIT)
+        self.import_txt_btn.Enable(self.editable)
+        self.import_txt_btn.Bind(wx.EVT_BUTTON, self._on_import_text)
         self.search_ctrl = wx.SearchCtrl(self, -1, size=(160, -1), style=wx.TE_PROCESS_ENTER)
         self.search_ctrl.SetDescriptiveText('Find in dialog...')
         self.search_ctrl.Bind(wx.EVT_SEARCHCTRL_SEARCH_BTN, lambda _e: self.find_next_node(self.search_ctrl.GetValue()))
@@ -376,6 +392,8 @@ class ConversationEditorPanel(wx.Panel):
         bar.Add(self.collapse_all_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
         bar.Add(self.goto_orig_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
         bar.Add(self.test_dlg_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
+        bar.Add(self.export_txt_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
+        bar.Add(self.import_txt_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
         bar.Add(self.search_ctrl, 0, wx.RIGHT | wx.BOTTOM, 4)
         outer.Add(bar, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 4)
 
@@ -838,6 +856,87 @@ class ConversationEditorPanel(wx.Panel):
             entry = self.resources.add_module_resource(clean, 'NSS', code.encode('latin1'))
         if entry is not None and callable(self._on_open_resource):
             self._on_open_resource(entry)
+
+    def _on_undo(self, _event=None):
+        if not self.editable:
+            return
+        if self.workspace.undo(self.entry.key, source=self):
+            self.reload_tree()
+
+    def _on_redo(self, _event=None):
+        if not self.editable:
+            return
+        if self.workspace.redo(self.entry.key, source=self):
+            self.reload_tree()
+
+    def drop_node_on(self, source_node, target_node):
+        """Reorder sibling nodes or link *source_node* under opposite-role *target_node*."""
+        if not self.editable or source_node is None or target_node is None or source_node is target_node:
+            return False
+        if (
+            source_node.link_list_path is not None
+            and target_node.link_list_path == source_node.link_list_path
+            and source_node.link_item_index >= 0
+            and target_node.link_item_index >= 0
+            and source_node.link_item_index != target_node.link_item_index
+        ):
+            cmd = MoveListItemCommand(
+                self.gff, source_node.link_list_path,
+                source_node.link_item_index, target_node.link_item_index,
+            )
+            self.workspace.execute_command(self.entry.key, cmd, source=self)
+            self.reload_tree()
+            return True
+        if (
+            source_node.role in ('NPC', 'PC')
+            and target_node.role in ('NPC', 'PC')
+            and source_node.role != target_node.role
+        ):
+            self.copy_node(source_node)
+            ok = self.paste_as_link(parent_node=target_node)
+            if ok:
+                self.reload_tree()
+            return ok
+        return False
+
+    def _on_export_text(self, _event=None):
+        if self.gff is None:
+            return
+        with wx.FileDialog(
+            self, 'Export Dialog Text',
+            wildcard='CSV (*.csv)|*.csv|JSON (*.json)|*.json|Text (*.txt)|*.txt',
+            style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
+        ) as dlg:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            path = dlg.GetPath()
+            fmt = path.rsplit('.', 1)[-1].lower() if '.' in path else 'csv'
+            if fmt not in ('csv', 'json', 'txt'):
+                fmt = 'csv'
+            text = export_conversation_texts(self.gff, fmt=fmt, resolver=self.resolver)
+            with open(path, 'w', encoding='utf-8') as fh:
+                fh.write(text)
+
+    def _on_import_text(self, _event=None):
+        if not self.editable or self.gff is None:
+            return
+        with wx.FileDialog(
+            self, 'Import Dialog Text',
+            wildcard='CSV (*.csv)|*.csv|JSON (*.json)|*.json',
+            style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
+        ) as dlg:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            path = dlg.GetPath()
+            fmt = 'json' if path.lower().endswith('.json') else 'csv'
+            with open(path, 'r', encoding='utf-8') as fh:
+                content = fh.read()
+            count = import_conversation_texts(self.gff, content, fmt=fmt)
+            self.reload_tree()
+            wx.MessageBox(
+                'Imported text for {} dialog node(s).'.format(count),
+                'Import Dialog Text', wx.OK | wx.ICON_INFORMATION, self,
+            )
 
     def _on_copy_node(self, _event):
         self.copy_node(self._selected_node)

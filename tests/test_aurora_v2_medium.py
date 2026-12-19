@@ -109,3 +109,42 @@ def test_select_nearest_tile_lights_and_model_animation_names():
         SimpleNamespace(name='walk'),
     ])
     assert list_model_animation_names(fake_mdl) == ['attack1', 'pause1', 'walk']
+
+
+def test_conversation_export_and_import_texts_csv_json_txt():
+    from neveredit.modernui.conversation_model import (
+        export_conversation_texts,
+        import_conversation_texts,
+    )
+
+    gff = GFFFile()
+    root = GFFStruct(0xFFFFFFFF)
+    gff.rootStructure = root
+
+    e0 = GFFStruct(0)
+    e0.add('Speaker', 'innkeeper', 'CExoString')
+    e0.add('Text', (1234, [(0, 'Welcome to the inn!')]), 'CExoLocString')
+    e0.add('Comment', 'Greeting', 'CExoString')
+    r0 = GFFStruct(0)
+    r0.add('Text', (-1, [(0, 'Give me an ale.')]), 'CExoLocString')
+    r0.add('Comment', '', 'CExoString')
+
+    root.add('EntryList', [e0], 'List')
+    root.add('ReplyList', [r0], 'List')
+    root.add('StartingList', [], 'List')
+
+    txt = export_conversation_texts(gff, fmt='txt')
+    assert '[NPC #0] (innkeeper): Welcome to the inn!' in txt
+    assert '[PC #0] (Player): Give me an ale.' in txt
+
+    csv_out = export_conversation_texts(gff, fmt='csv')
+    assert 'Welcome to the inn!' in csv_out
+    csv_edited = csv_out.replace('Welcome to the inn!', '"Greetings, traveler!"')
+    assert import_conversation_texts(gff, csv_edited, fmt='csv') == 2
+    assert e0.entries['Text'][0][0] == 1234  # StrRef preserved
+    assert dict(e0.entries['Text'][0][1])[0] == 'Greetings, traveler!'
+
+    json_out = export_conversation_texts(gff, fmt='json')
+    json_edited = json_out.replace('Give me an ale.', 'Two ales, please!')
+    assert import_conversation_texts(gff, json_edited, fmt='json') == 2
+    assert dict(r0.entries['Text'][0][1])[0] == 'Two ales, please!'
