@@ -67,3 +67,20 @@ def test_add_area_to_module_and_resize_undo(tmp_path):
     assert len(are_root['Tile_List']) == 4
     assert are_root['Tile_List'][3]['Tile_ID'] == 7
     lib.close()
+
+
+def test_create_area_gffs_randomizes_from_tile_candidates():
+    import random
+
+    candidates = [(0, 0), (0, 1), (5, 2), (5, 3)]
+    are, _git, _gic = create_area_gffs(
+        'rand_area', width=4, height=4,
+        tile_candidates=candidates, rng=random.Random(123),
+    )
+    tiles = [
+        (t['Tile_ID'], t['Tile_Orientation'])
+        for t in are.getRoot()['Tile_List']
+    ]
+    assert len(tiles) == 16
+    assert all(pair in candidates for pair in tiles)
+    assert len(set(tiles)) > 1

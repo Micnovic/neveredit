@@ -414,3 +414,41 @@ def test_remaining_categories_trigger_encounter_sound_store_roundtrip():
     assert len(kinds['encounter'].footprint) == 4
     assert kinds['sound'].x == pytest.approx(5.0)
     assert kinds['store'].x == pytest.approx(8.0)
+
+
+def test_autotile_terrain_randomizes_target_but_preserves_compatible_neighbors():
+    import random
+
+    cat = _catalog()
+    # Add a second flat Grass variation (tile 9) so Grass has multiple candidates.
+    from neveredit.modernui.tileset_model import TileDefinition
+    cat.tiles[9] = TileDefinition(
+        tile_id=9,
+        model='ttr01_grass_var2',
+        image_resref=None,
+        corners=('Grass', 'Grass', 'Grass', 'Grass'),
+        corner_heights=(0, 0, 0, 0),
+        sides=('', '', '', ''),
+        in_group=False,
+    )
+    cat.build_indices()
+
+    area = _empty_area(3, 3)
+    # Set neighbor (0, 0) to Grass variant 9, orientation 2
+    _apply_edits(area, paint_raw_tile(area, 0, 0, 9, orientation=2))
+
+    rng = random.Random(42)
+    edits = paint_terrain(area, cat, 1, 1, 'Grass', rng=rng)
+    _apply_edits(area, edits)
+
+    # Neighbor (0, 0) was already valid Grass -> must NOT be re-randomized
+    assert area.tiles[0].tile_id == 9
+    assert area.tiles[0].orientation == 2
+
+    # Re-clicking (1, 1) with rng picks a different (tile_id, orientation)
+    before = (area.tiles[4].tile_id, area.tiles[4].orientation)
+    edits2 = paint_terrain(area, cat, 1, 1, 'Grass', rng=rng)
+    _apply_edits(area, edits2)
+    after = (area.tiles[4].tile_id, area.tiles[4].orientation)
+    assert after != before
+    assert after[0] in (0, 9)

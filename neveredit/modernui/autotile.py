@@ -71,12 +71,24 @@ def _tile_state(area_model, catalog, x, y):
     )
 
 
-def _pick_candidate(candidates, current_tid=None, rng=None):
+def _pick_candidate(
+    candidates, current_tid=None, current_ori=None, rng=None, prefer_current=False,
+):
     if not candidates:
         return None
     if len(candidates) == 1:
         return candidates[0]
     if rng is not None:
+        if prefer_current and current_tid is not None:
+            if current_ori is not None and (current_tid, current_ori) in candidates:
+                return (current_tid, current_ori)
+            for tid, ori in candidates:
+                if tid == current_tid:
+                    return (tid, ori)
+        if not prefer_current and current_tid is not None and current_ori is not None:
+            others = [c for c in candidates if c != (current_tid, current_ori)]
+            if others:
+                return rng.choice(others)
         return rng.choice(candidates)
     # Deterministic default: prefer keeping current tile_id if it still fits,
     # otherwise pick the first candidate.
@@ -87,12 +99,16 @@ def _pick_candidate(candidates, current_tid=None, rng=None):
     return candidates[0]
 
 
-def _resolve_tile(catalog, corners, heights, sides, current_tid=None, rng=None):
+def _resolve_tile(
+    catalog, corners, heights, sides,
+    current_tid=None, current_ori=None, rng=None, prefer_current=False,
+):
     """Find best ``(tile_id, orientation)`` for desired world-space signature."""
     # 1. Exact match (corners + heights + sides)
     hit = _pick_candidate(
         catalog.find_exact(corners, heights, sides),
-        current_tid=current_tid, rng=rng,
+        current_tid=current_tid, current_ori=current_ori,
+        rng=rng, prefer_current=prefer_current,
     )
     if hit is not None:
         return hit
@@ -100,7 +116,8 @@ def _resolve_tile(catalog, corners, heights, sides, current_tid=None, rng=None):
     # 2. Ignore corner heights (keep corners + sides)
     hit = _pick_candidate(
         catalog.find_ignoring_heights(corners, sides),
-        current_tid=current_tid, rng=rng,
+        current_tid=current_tid, current_ori=current_ori,
+        rng=rng, prefer_current=prefer_current,
     )
     if hit is not None:
         return hit
@@ -110,13 +127,15 @@ def _resolve_tile(catalog, corners, heights, sides, current_tid=None, rng=None):
         empty_sides = ('', '', '', '')
         hit = _pick_candidate(
             catalog.find_exact(corners, heights, empty_sides),
-            current_tid=current_tid, rng=rng,
+            current_tid=current_tid, current_ori=current_ori,
+            rng=rng, prefer_current=prefer_current,
         )
         if hit is not None:
             return hit
         hit = _pick_candidate(
             catalog.find_ignoring_heights(corners, empty_sides),
-            current_tid=current_tid, rng=rng,
+            current_tid=current_tid, current_ori=current_ori,
+            rng=rng, prefer_current=prefer_current,
         )
         if hit is not None:
             return hit
@@ -178,25 +197,31 @@ def paint_crosser(area_model, catalog, x, y, crosser_name, rng=None):
 
     edits: List[TileEdit] = []
     idx = _grid_index(area_model.width, x, y)
-    cur_tid = area_model.tiles[idx].tile_id
+    cur_cell = area_model.tiles[idx]
+    cur_tid = cur_cell.tile_id
+    cur_ori = cur_cell.orientation
     resolved = _resolve_tile(
         catalog, target_corners, target_heights, target_sides,
-        current_tid=cur_tid, rng=rng,
+        current_tid=cur_tid, current_ori=cur_ori, rng=rng, prefer_current=False,
     )
     if resolved is None:
         # Fallback: try matching crosser on default terrain if current terrain lacks it.
         if catalog.default_terrain:
             def_c = [catalog.default_terrain] * 4
             resolved = _resolve_tile(
-                catalog, def_c, [0, 0, 0, 0], target_sides, rng=rng,
+                catalog, def_c, [0, 0, 0, 0], target_sides, rng=rng, prefer_current=False,
             )
     if resolved is not None:
         edits.append(TileEdit(idx, resolved[0], resolved[1], target_h))
 
     for (nx, ny), (nc, nh, ns, nth) in neighbor_updates.items():
         nidx = _grid_index(area_model.width, nx, ny)
-        ncur_tid = area_model.tiles[nidx].tile_id
-        nres = _resolve_tile(catalog, nc, nh, ns, current_tid=ncur_tid, rng=rng)
+        ncell = area_model.tiles[nidx]
+        nres = _resolve_tile(
+            catalog, nc, nh, ns,
+            current_tid=ncell.tile_id, current_ori=ncell.orientation,
+            rng=rng, prefer_current=True,
+        )
         if nres is not None:
             edits.append(TileEdit(nidx, nres[0], nres[1], nth))
 
@@ -243,9 +268,16 @@ def paint_terrain(area_model, catalog, x, y, terrain_name, tile_height=None, rng
     edits: List[TileEdit] = []
     for (gx, gy), (gc, gh, gs, g_tile_h) in affected.items():
         gidx = _grid_index(area_model.width, gx, gy)
-        cur_tid = area_model.tiles[gidx].tile_id
-        res = _resolve_tile(catalog, gc, gh, gs, current_tid=cur_tid, rng=rng)
-        if res is None and (gx, gy) != (x, y):
+        cur_cell = area_model.tiles[gidx]
+        cur_tid = cur_cell.tile_id
+        cur_ori = cur_cell.orientation
+        is_neighbor = (gx, gy) != (x, y)
+        res = _resolve_tile(
+            catalog, gc, gh, gs,
+            current_tid=cur_tid, current_ori=cur_ori,
+            rng=rng, prefer_current=is_neighbor,
+        )
+        if res is None and is_neighbor:
             # Try rule fallback for neighbors whose remaining corners conflict.
             fallback_corners = list(gc)
             for ci in range(4):
@@ -254,7 +286,9 @@ def paint_terrain(area_model, catalog, x, y, terrain_name, tile_height=None, rng
                     if changed:
                         fallback_corners[ci] = changed
             res = _resolve_tile(
-                catalog, fallback_corners, gh, gs, current_tid=cur_tid, rng=rng,
+                catalog, fallback_corners, gh, gs,
+                current_tid=cur_tid, current_ori=cur_ori,
+                rng=rng, prefer_current=True,
             )
         if res is not None:
             edits.append(TileEdit(gidx, res[0], res[1], g_tile_h))

@@ -1,6 +1,7 @@
 """wx-free Area Wizard factory for creating ARE + GIT + GIC area triplets."""
 
 import io
+import random
 
 from neveredit.edit.commands import AddFieldCommand, InsertListItemCommand
 from neveredit.edit.gff_path import FieldStep, GFFPath
@@ -37,11 +38,11 @@ _GIT_LIST_NAMES = (
 )
 
 
-def make_default_tile_struct(tile_id=0):
+def make_default_tile_struct(tile_id=0, orientation=0):
     """Create a valid NWN ARE ``Tile_List`` struct."""
     s = GFFStruct(1)
     s.add('Tile_ID', int(tile_id), 'INT')
-    s.add('Tile_Orientation', 0, 'INT')
+    s.add('Tile_Orientation', int(orientation) % 4, 'INT')
     s.add('Tile_Height', 0, 'INT')
     s.add('Tile_MainLight1', 0, 'BYTE')
     s.add('Tile_MainLight2', 0, 'BYTE')
@@ -63,6 +64,8 @@ def create_area_gffs(
     underground=False,
     natural=True,
     default_tile_id=0,
+    tile_candidates=None,
+    rng=None,
 ):
     """Build valid ``(are_gff, git_gff, gic_gff)`` for a new NWN area."""
     clean_resref = validate_resref(resref)
@@ -116,7 +119,15 @@ def create_area_gffs(
     are_root.add('OnExit', '', 'ResRef')
     are_root.add('OnHeartbeat', '', 'ResRef')
     are_root.add('OnUserDefined', '', 'ResRef')
-    are_root.add('Tile_List', [make_default_tile_struct(default_tile_id) for _ in range(w * h)], 'List')
+    if tile_candidates:
+        picker = rng if rng is not None else random
+        tile_list = [
+            make_default_tile_struct(*picker.choice(tile_candidates))
+            for _ in range(w * h)
+        ]
+    else:
+        tile_list = [make_default_tile_struct(default_tile_id) for _ in range(w * h)]
+    are_root.add('Tile_List', tile_list, 'List')
 
     # GIT
     git = GFFFile()
@@ -168,19 +179,39 @@ def add_area_to_module(
     natural=True,
     default_tile_id=0,
     source=None,
+    rng=None,
 ):
     """Create ARE/GIT/GIC, stage them in *library*, and register in ``module.ifo``."""
     clean_resref = validate_resref(resref)
+    clean_tileset = validate_resref(tileset)
+    tile_candidates = None
+    if hasattr(library, 'get_tileset'):
+        try:
+            parser = library.get_tileset(clean_tileset)
+            if parser is not None:
+                from neveredit.modernui.tileset_model import build_tileset_catalog
+                catalog = build_tileset_catalog(parser, resref=clean_tileset)
+                if catalog.default_terrain:
+                    def_c = (catalog.default_terrain,) * 4
+                    empty_s = ('', '', '', '')
+                    tile_candidates = (
+                        catalog.find_exact(def_c, (0, 0, 0, 0), empty_s)
+                        or catalog.find_ignoring_heights(def_c, empty_s)
+                    )
+        except Exception:
+            tile_candidates = None
     are, git, gic = create_area_gffs(
         clean_resref,
         name=name,
-        tileset=tileset,
+        tileset=clean_tileset,
         width=width,
         height=height,
         interior=interior,
         underground=underground,
         natural=natural,
         default_tile_id=default_tile_id,
+        tile_candidates=tile_candidates,
+        rng=rng,
     )
     are_entry = library.add_module_resource(clean_resref, 'ARE', _serialize_gff(are), source=source)
     git_entry = library.add_module_resource(clean_resref, 'GIT', _serialize_gff(git), source=source)

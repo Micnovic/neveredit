@@ -4,6 +4,7 @@ import copy
 import logging
 import math
 import os
+import random
 import re
 
 import wx
@@ -462,11 +463,14 @@ class Area3DViewer(wx.Panel):
         catalog = self._tileset_catalog
         if brush_kind == 'terrain':
             edits = paint_terrain(
-                self.area_model, catalog, gx, gy, brush_obj.name, tile_height=height,
+                self.area_model, catalog, gx, gy, brush_obj.name,
+                tile_height=height, rng=random,
             )
             label = 'Paint terrain {}'.format(brush_obj.label or brush_obj.name)
         elif brush_kind == 'crosser':
-            edits = paint_crosser(self.area_model, catalog, gx, gy, brush_obj.name)
+            edits = paint_crosser(
+                self.area_model, catalog, gx, gy, brush_obj.name, rng=random,
+            )
             label = 'Paint {}'.format(brush_obj.label or brush_obj.name)
         elif brush_kind == 'group':
             edits = paint_group(
