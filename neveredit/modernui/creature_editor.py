@@ -972,3 +972,57 @@ class CreatureEditorPanel(wx.Panel):
             self.gff, updates,
             entry=self.entry, workspace=self.workspace, source=self, label='Edit Creature',
         )
+
+
+_CLASS_SPELL_COLS = {
+    1: 'Bard',
+    2: 'Cleric',
+    3: 'Druid',
+    6: 'Paladin',
+    7: 'Ranger',
+    9: 'Wiz_Sorc',
+    10: 'Wiz_Sorc',
+}
+
+
+def filter_spells_for_class(twoda, class_id, spell_level):
+    """Return ``[(spell_id, label), ...]`` from ``spells.2da`` valid for *(class_id, spell_level)*."""
+    if twoda is None:
+        return []
+    col = _CLASS_SPELL_COLS.get(int(class_id or 0))
+    if not col:
+        return []
+    rows = twoda.get_table('spells') if hasattr(twoda, 'get_table') else None
+    if not rows:
+        return []
+    want = str(int(spell_level))
+    out = []
+    for idx, row in enumerate(rows):
+        if not isinstance(row, dict):
+            continue
+        if str(row.get(col) or '').strip() == want:
+            lbl = str(row.get('Label') or row.get('Name') or '').strip()
+            if lbl and lbl != '****':
+                out.append((idx, lbl))
+    return out
+
+
+def class_spell_slots(twoda, class_id, class_level):
+    """Return ``{spell_level: slots}`` for ``(class_id, class_level)`` from ``cls_spgn_*.2da``."""
+    if twoda is None or int(class_level or 0) < 1:
+        return {}
+    tbl = str(twoda.cell('classes', int(class_id or 0), 'SpellGainTable') or '').strip().lower()
+    if not tbl or tbl == '****':
+        return {}
+    out = {}
+    row_idx = int(class_level) - 1
+    for slvl in range(10):
+        raw = str(twoda.cell(tbl, row_idx, 'SpellLevel{}'.format(slvl)) or '').strip()
+        if raw and raw != '****':
+            try:
+                cnt = int(raw)
+                if cnt > 0:
+                    out[slvl] = cnt
+            except ValueError:
+                pass
+    return out

@@ -113,6 +113,35 @@ def build_instance_inventory(rows):
     return out
 
 
+def read_encounter_spawn_points(struct):
+    """Return ``[(x, y, z, orientation), ...]`` from an Encounter's ``SpawnPointList``."""
+    out = []
+    if struct is None or 'SpawnPointList' not in struct.entries:
+        return out
+    for sp in (struct.entries['SpawnPointList'][0] or []):
+        if not isinstance(sp, GFFStruct):
+            continue
+        x = float(sp.entries.get('X', (0.0,))[0] or 0.0)
+        y = float(sp.entries.get('Y', (0.0,))[0] or 0.0)
+        z = float(sp.entries.get('Z', (0.0,))[0] or 0.0)
+        ori = float(sp.entries.get('Orientation', (0.0,))[0] or 0.0)
+        out.append((x, y, z, ori))
+    return out
+
+
+def build_encounter_spawn_points(rows):
+    """Build ``SpawnPointList`` GFF structs from ``(x, y, z, orientation)`` tuples."""
+    out = []
+    for idx, (x, y, z, ori) in enumerate(rows or ()):
+        st = GFFStruct(2)
+        st.add('X', float(x), 'FLOAT')
+        st.add('Y', float(y), 'FLOAT')
+        st.add('Z', float(z), 'FLOAT')
+        st.add('Orientation', float(ori), 'FLOAT')
+        out.append(st)
+    return out
+
+
 def read_var_table(struct):
     """Return list of ``(name, type_id, value_str)`` from a GFF struct's ``VarTable``."""
     out = []
@@ -461,6 +490,11 @@ class InstancePropertiesDialog(wx.Dialog):
         if list_name in ('Creature List', 'Placeable List'):
             self._build_inventory_tab()
 
+        # Spawn Points tab (Encounter instances)
+        self._spawn_rows = None
+        if list_name == 'Encounter List':
+            self._build_spawn_points_tab()
+
         vt_panel = wx.Panel(self.notebook)
         vt_grid = wx.FlexGridSizer(cols=2, vgap=6, hgap=10)
         vt_grid.AddGrowableCol(1, 1)
@@ -658,6 +692,78 @@ class InstancePropertiesDialog(wx.Dialog):
             self._inv_rows.pop(sel)
             self._refresh_inv_list()
 
+    def _build_spawn_points_tab(self):
+        panel = wx.Panel(self.notebook)
+        self._spawn_rows = list(read_encounter_spawn_points(self._struct))
+        self._sp_list = wx.ListCtrl(panel, -1, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
+        for col, (t, w) in enumerate((('#', 35), ('X', 80), ('Y', 80), ('Z', 70), ('Orientation', 85))):
+            self._sp_list.InsertColumn(col, t, width=w)
+        self._sp_list.Bind(wx.EVT_LIST_ITEM_SELECTED, self._on_sp_select)
+
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        self._sp_x = wx.TextCtrl(panel, -1, '0.0', size=(60, -1))
+        self._sp_y = wx.TextCtrl(panel, -1, '0.0', size=(60, -1))
+        self._sp_z = wx.TextCtrl(panel, -1, '0.0', size=(55, -1))
+        self._sp_o = wx.TextCtrl(panel, -1, '0.0', size=(55, -1))
+        add_b = wx.Button(panel, -1, 'Add', style=wx.BU_EXACTFIT)
+        upd_b = wx.Button(panel, -1, 'Update', style=wx.BU_EXACTFIT)
+        del_b = wx.Button(panel, -1, 'Delete', style=wx.BU_EXACTFIT)
+        add_b.Bind(wx.EVT_BUTTON, self._on_sp_add)
+        upd_b.Bind(wx.EVT_BUTTON, self._on_sp_upd)
+        del_b.Bind(wx.EVT_BUTTON, self._on_sp_del)
+        for c in (self._sp_x, self._sp_y, self._sp_z, self._sp_o, add_b, upd_b, del_b):
+            row.Add(c, 0, wx.RIGHT, 4)
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(self._sp_list, 1, wx.EXPAND | wx.ALL, 8)
+        sizer.Add(row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+        panel.SetSizer(sizer)
+        self._refresh_sp_list()
+        self.notebook.AddPage(panel, 'Spawn Points')
+
+    def _refresh_sp_list(self):
+        self._sp_list.DeleteAllItems()
+        for i, (x, y, z, o) in enumerate(self._spawn_rows):
+            r = self._sp_list.InsertItem(self._sp_list.GetItemCount(), str(i))
+            self._sp_list.SetItem(r, 1, '{:.2f}'.format(x))
+            self._sp_list.SetItem(r, 2, '{:.2f}'.format(y))
+            self._sp_list.SetItem(r, 3, '{:.2f}'.format(z))
+            self._sp_list.SetItem(r, 4, '{:.2f}'.format(o))
+
+    def _on_sp_select(self, event):
+        idx = event.GetIndex()
+        if 0 <= idx < len(self._spawn_rows):
+            x, y, z, o = self._spawn_rows[idx]
+            self._sp_x.SetValue('{:.2f}'.format(x))
+            self._sp_y.SetValue('{:.2f}'.format(y))
+            self._sp_z.SetValue('{:.2f}'.format(z))
+            self._sp_o.SetValue('{:.2f}'.format(o))
+        event.Skip()
+
+    def _sp_vals(self):
+        return (
+            float(self._sp_x.GetValue() or 0.0),
+            float(self._sp_y.GetValue() or 0.0),
+            float(self._sp_z.GetValue() or 0.0),
+            float(self._sp_o.GetValue() or 0.0),
+        )
+
+    def _on_sp_add(self, _e):
+        self._spawn_rows.append(self._sp_vals())
+        self._refresh_sp_list()
+
+    def _on_sp_upd(self, _e):
+        sel = self._sp_list.GetFirstSelected()
+        if 0 <= sel < len(self._spawn_rows):
+            self._spawn_rows[sel] = self._sp_vals()
+            self._refresh_sp_list()
+
+    def _on_sp_del(self, _e):
+        sel = self._sp_list.GetFirstSelected()
+        if 0 <= sel < len(self._spawn_rows):
+            self._spawn_rows.pop(sel)
+            self._refresh_sp_list()
+
     def apply_changes(self):
         updates = [
             ('Tag', 'CExoString', self.tag_ctrl.GetValue()),
@@ -724,6 +830,8 @@ class InstancePropertiesDialog(wx.Dialog):
             updates.append((field, 'ResRef', tc.GetValue().strip()[:16]))
         if self._inv_rows is not None:
             updates.append(('ItemList', 'List', build_instance_inventory(self._inv_rows)))
+        if self._spawn_rows is not None:
+            updates.append(('SpawnPointList', 'List', build_encounter_spawn_points(self._spawn_rows)))
         vt_out = {k: float(tc.GetValue()) for k, tc in self.vt_ctrls.items()}
         if (
             any(abs(vt_out[k] - 1.0) > 1e-4 for k in ('scale_x', 'scale_y', 'scale_z'))

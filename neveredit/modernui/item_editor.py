@@ -442,3 +442,29 @@ class ItemEditorPanel(wx.Panel):
             self.gff, updates,
             entry=self.entry, workspace=self.workspace, source=self, label='Edit Item',
         )
+
+
+def filter_item_properties_for_base_item(twoda, base_item_id):
+    """Return ``[(prop_id, label), ...]`` valid for *base_item_id* using ``baseitems.2da`` + ``itemprops.2da``."""
+    if twoda is None:
+        return []
+    prop_col = str(twoda.cell('baseitems', int(base_item_id or 0), 'PropColumn') or '').strip()
+    ip_rows = twoda.get_table('itemprops') if hasattr(twoda, 'get_table') else None
+    def_rows = twoda.get_table('itempropdef') if hasattr(twoda, 'get_table') else None
+    if not def_rows:
+        return []
+    out = []
+    for idx, drow in enumerate(def_rows):
+        if not isinstance(drow, dict):
+            continue
+        lbl = str(drow.get('Label') or drow.get('Name') or '').strip()
+        if not lbl or lbl == '****':
+            continue
+        if prop_col and prop_col != '****' and ip_rows and idx < len(ip_rows):
+            prow = ip_rows[idx]
+            if isinstance(prow, dict):
+                flag = str(prow.get(prop_col) or '').strip()
+                if flag != '1':
+                    continue
+        out.append((idx, lbl))
+    return out
