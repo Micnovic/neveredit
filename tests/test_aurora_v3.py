@@ -79,3 +79,54 @@ def test_dialog_animation_choices_with_hak_and_journal_quests():
     quests = collect_journal_quests(fake_res)
     assert 'q_goblin_cave' in quests
     assert quests['q_goblin_cave'] == [(10, 'Clear the goblin cave.')]
+
+
+def test_multi_document_undo_transaction_and_area_transition_and_creature_wizard(tmp_path):
+    from neveredit.edit.area_factory import add_area_to_module
+    from neveredit.edit.module_factory import create_new_module_file
+    from neveredit.modernui.aurora_wizards import (
+        create_creature_from_wizard,
+        link_area_transition,
+    )
+    from neveredit.modernui.resource_model import ResourceLibrary
+
+    mod_path = tmp_path / 'tx_test.mod'
+    create_new_module_file(str(mod_path), name='TxTest')
+    lib = ResourceLibrary()
+    lib.open_archive(str(mod_path))
+    _, git_a, _ = add_area_to_module(lib, 'area_a', name='Area A')
+    _, git_b, _ = add_area_to_module(lib, 'area_b', name='Area B')
+
+    doc_a = lib.workspace.open_document(git_a, lib.read_bytes(git_a))
+    doc_b = lib.workspace.open_document(git_b, lib.read_bytes(git_b))
+
+    door_a = GFFStruct(0)
+    door_a.add('Tag', 'DOOR_A', 'CExoString')
+    door_a.add('LinkedTo', '', 'CExoString')
+    door_a.add('LinkedToFlags', 0, 'BYTE')
+    doc_a.model.getRoot().entries['Door List'][0].append(door_a)
+
+    door_b = GFFStruct(0)
+    door_b.add('Tag', 'DOOR_B', 'CExoString')
+    door_b.add('LinkedTo', '', 'CExoString')
+    door_b.add('LinkedToFlags', 0, 'BYTE')
+    doc_b.model.getRoot().entries['Door List'][0].append(door_b)
+
+    link_area_transition(lib, 'area_a', 'Door List', 0, 'area_b', 'Door List', 0, bidirectional=True)
+    assert door_a.entries['LinkedTo'][0] == 'DOOR_B'
+    assert door_b.entries['LinkedTo'][0] == 'DOOR_A'
+
+    # Single Undo reverts BOTH areas atomically!
+    lib.workspace.undo(git_a.key)
+    assert door_a.entries['LinkedTo'][0] == ''
+    assert door_b.entries['LinkedTo'][0] == ''
+
+    # Single Redo restores BOTH areas atomically!
+    lib.workspace.redo(git_a.key)
+    assert door_a.entries['LinkedTo'][0] == 'DOOR_B'
+    assert door_b.entries['LinkedTo'][0] == 'DOOR_A'
+
+    # Creature Wizard
+    npc = create_creature_from_wizard('town_guard', first_name='Captain', target_level=5)
+    assert npc.getRoot().entries['TemplateResRef'][0] == 'town_guard'
+    assert npc.getRoot().entries['ClassList'][0][0].entries['ClassLevel'][0] == 5

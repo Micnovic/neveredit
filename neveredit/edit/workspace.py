@@ -64,12 +64,36 @@ class EditWorkspace:
         self._documents[entry.key] = doc
         return doc
 
+    def transaction(self, label=''):
+        """Context manager grouping commands across multiple documents for atomic Undo/Redo."""
+        workspace = self
+        if not hasattr(self, '_tx_seq'):
+            self._tx_seq = 0
+            self._active_tx_id = None
+
+        class _TxCtx:
+            def __enter__(self_ctx):
+                workspace._tx_seq += 1
+                self_ctx.tx_id = workspace._tx_seq
+                self_ctx._prev = getattr(workspace, '_active_tx_id', None)
+                workspace._active_tx_id = self_ctx.tx_id
+                return self_ctx.tx_id
+
+            def __exit__(self_ctx, exc_type, exc_val, exc_tb):
+                workspace._active_tx_id = self_ctx._prev
+                return False
+
+        return _TxCtx()
+
     def execute_command(self, key, command, source=None):
         """Execute *command* on the document for *key* and emit notifications."""
         doc = self._documents[key]
         was_dirty = doc.is_dirty
         self._seq += 1
         command._workspace_seq = self._seq
+        active_tx = getattr(self, '_active_tx_id', None)
+        if active_tx is not None:
+            command._transaction_id = active_tx
         doc.execute(command)
         self._emit(WorkspaceEvent(
             kind='document_changed',
@@ -82,12 +106,42 @@ class EditWorkspace:
             self._emit(WorkspaceEvent(kind='dirty_changed', key=key, source=source))
         return command
 
+    def _undo_single(self, key, source=None):
+        doc = self._documents.get(key)
+        was_dirty = doc.is_dirty
+        cmd = doc.undo()
+        self._emit(WorkspaceEvent(
+            kind='document_changed',
+            key=key,
+            path=getattr(cmd, 'affected_path', None),
+            source=source,
+            structural=bool(getattr(cmd, 'structural', False)),
+        ))
+        if doc.is_dirty != was_dirty:
+            self._emit(WorkspaceEvent(kind='dirty_changed', key=key, source=source))
+        return cmd
+
     def undo(self, key, source=None):
         doc = self._documents.get(key)
         if doc is None or not doc.can_undo:
             return None
+        cmd = self._undo_single(key, source=source)
+        tx_id = getattr(cmd, '_transaction_id', None)
+        if tx_id is not None:
+            for other_key, other_doc in list(self._documents.items()):
+                if other_key == key or not other_doc.can_undo:
+                    continue
+                top = other_doc.stack.peek_undo() if hasattr(other_doc, 'stack') else (
+                    other_doc.command_stack.peek_undo() if hasattr(other_doc, 'command_stack') else None
+                )
+                if top is not None and getattr(top, '_transaction_id', None) == tx_id:
+                    self._undo_single(other_key, source=source)
+        return cmd
+
+    def _redo_single(self, key, source=None):
+        doc = self._documents.get(key)
         was_dirty = doc.is_dirty
-        cmd = doc.undo()
+        cmd = doc.redo()
         self._emit(WorkspaceEvent(
             kind='document_changed',
             key=key,
@@ -103,17 +157,17 @@ class EditWorkspace:
         doc = self._documents.get(key)
         if doc is None or not doc.can_redo:
             return None
-        was_dirty = doc.is_dirty
-        cmd = doc.redo()
-        self._emit(WorkspaceEvent(
-            kind='document_changed',
-            key=key,
-            path=getattr(cmd, 'affected_path', None),
-            source=source,
-            structural=bool(getattr(cmd, 'structural', False)),
-        ))
-        if doc.is_dirty != was_dirty:
-            self._emit(WorkspaceEvent(kind='dirty_changed', key=key, source=source))
+        cmd = self._redo_single(key, source=source)
+        tx_id = getattr(cmd, '_transaction_id', None)
+        if tx_id is not None:
+            for other_key, other_doc in list(self._documents.items()):
+                if other_key == key or not other_doc.can_redo:
+                    continue
+                top = other_doc.stack.peek_redo() if hasattr(other_doc, 'stack') else (
+                    other_doc.command_stack.peek_redo() if hasattr(other_doc, 'command_stack') else None
+                )
+                if top is not None and getattr(top, '_transaction_id', None) == tx_id:
+                    self._redo_single(other_key, source=source)
         return cmd
 
     def peek_undo(self, keys):

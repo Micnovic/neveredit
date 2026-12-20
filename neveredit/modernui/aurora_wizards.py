@@ -338,3 +338,134 @@ class ItemWizardDialog(wx.Dialog):
             stack_size=self.stack_ctrl.GetValue(),
             plot=self.plot_cb.GetValue(),
         )
+
+
+def link_area_transition(
+    library, src_area, src_list, src_idx, dst_area, dst_list, dst_idx,
+    bidirectional=True, source=None,
+):
+    """Link two doors/triggers/waypoints across areas atomically in one workspace transaction."""
+    from neveredit.modernui.instance_props_dialog import EditInstancePropertiesCommand
+
+    src_entry = library.find_entry(str(src_area).lower(), 'GIT')
+    dst_entry = library.find_entry(str(dst_area).lower(), 'GIT')
+    if src_entry is None or dst_entry is None:
+        raise ValueError('Source or destination GIT not found')
+
+    src_doc = library.workspace.get_document(src_entry.key) or library.workspace.open_document(
+        src_entry, library.read_bytes(src_entry),
+    )
+    dst_doc = library.workspace.get_document(dst_entry.key) or library.workspace.open_document(
+        dst_entry, library.read_bytes(dst_entry),
+    )
+    src_struct = src_doc.model.getRoot().entries[src_list][0][int(src_idx)]
+    dst_struct = dst_doc.model.getRoot().entries[dst_list][0][int(dst_idx)]
+
+    src_tag = str(src_struct.entries.get('Tag', ('',))[0] or '').strip()
+    dst_tag = str(dst_struct.entries.get('Tag', ('',))[0] or '').strip()
+    if not dst_tag:
+        raise ValueError('Destination object has no Tag')
+
+    dst_flag = 1 if dst_list == 'Door List' else 2
+    src_flag = 1 if src_list == 'Door List' else 2
+
+    with library.workspace.transaction('Link Area Transition'):
+        cmd1 = EditInstancePropertiesCommand(
+            src_doc.model, src_list, int(src_idx),
+            [('LinkedTo', 'CExoString', dst_tag), ('LinkedToFlags', 'BYTE', dst_flag)],
+        )
+        library.workspace.execute_command(src_entry.key, cmd1, source=source)
+        if bidirectional and src_tag and dst_list in ('Door List', 'TriggerList'):
+            cmd2 = EditInstancePropertiesCommand(
+                dst_doc.model, dst_list, int(dst_idx),
+                [('LinkedTo', 'CExoString', src_tag), ('LinkedToFlags', 'BYTE', src_flag)],
+            )
+            library.workspace.execute_command(dst_entry.key, cmd2, source=source)
+    return True
+
+
+def create_creature_from_wizard(
+    resref, first_name='Creature', last_name='', tag='', race=6,
+    class_id=4, target_level=1, appearance=6, faction_id=1,
+):
+    """Build a valid auto-leveled UTC GFFFile from Creature Wizard parameters."""
+    clean_res = str(resref or 'custom_npc').strip().lower()[:16]
+    gff = GFFFile()
+    gff.type = 'UTC '
+    gff.version = 'V3.2'
+    root = GFFStruct(0xFFFFFFFF)
+    gff.rootStructure = root
+    root.add('TemplateResRef', clean_res, 'ResRef')
+    root.add('Tag', str(tag or clean_res.upper()), 'CExoString')
+    root.add('FirstName', (-1, [(0, str(first_name or clean_res))]), 'CExoLocString')
+    root.add('LastName', (-1, [(0, str(last_name or ''))]), 'CExoLocString')
+    root.add('Race', int(race), 'BYTE')
+    root.add('Appearance_Type', int(appearance), 'WORD')
+    root.add('FactionID', int(faction_id), 'WORD')
+    root.add('Str', 10, 'BYTE')
+    root.add('Dex', 10, 'BYTE')
+    root.add('Con', 10, 'BYTE')
+    root.add('Int', 10, 'BYTE')
+    root.add('Wis', 10, 'BYTE')
+    root.add('Cha', 10, 'BYTE')
+    cls_st = GFFStruct(2)
+    cls_st.add('Class', int(class_id), 'INT')
+    cls_st.add('ClassLevel', 1, 'SHORT')
+    root.add('ClassList', [cls_st], 'List')
+    root.add('HitPoints', 8, 'SHORT')
+    root.add('CurrentHitPoints', 8, 'SHORT')
+    root.add('MaxHitPoints', 8, 'SHORT')
+    if int(target_level) > 1:
+        auto_level_creature_gff(gff, target_level=int(target_level))
+    return gff
+
+
+class CreatureWizardDialog(wx.Dialog):
+    """Aurora-style step-by-step Creature Wizard dialog."""
+
+    def __init__(self, parent):
+        super().__init__(parent, title='Creature Wizard', size=(420, 340))
+        grid = wx.FlexGridSizer(cols=2, vgap=8, hgap=8)
+        grid.AddGrowableCol(1, 1)
+
+        self.resref_ctrl = wx.TextCtrl(self, -1, 'custom_npc')
+        self.first_ctrl = wx.TextCtrl(self, -1, 'Guard')
+        self.last_ctrl = wx.TextCtrl(self, -1, '')
+        self.tag_ctrl = wx.TextCtrl(self, -1, 'CUSTOM_NPC')
+        self.race_ctrl = wx.SpinCtrl(self, -1, min=0, max=255, initial=6)
+        self.class_ctrl = wx.SpinCtrl(self, -1, min=0, max=255, initial=4)
+        self.level_ctrl = wx.SpinCtrl(self, -1, min=1, max=40, initial=1)
+        self.app_ctrl = wx.SpinCtrl(self, -1, min=0, max=2000, initial=6)
+        self.fac_ctrl = wx.SpinCtrl(self, -1, min=0, max=255, initial=1)
+
+        for lbl, ctrl in (
+            ('ResRef:', self.resref_ctrl),
+            ('First Name:', self.first_ctrl),
+            ('Last Name:', self.last_ctrl),
+            ('Tag:', self.tag_ctrl),
+            ('Race ID:', self.race_ctrl),
+            ('Class ID:', self.class_ctrl),
+            ('Target Level:', self.level_ctrl),
+            ('Appearance ID:', self.app_ctrl),
+            ('Faction ID:', self.fac_ctrl),
+        ):
+            grid.Add(wx.StaticText(self, -1, lbl), 0, wx.ALIGN_CENTER_VERTICAL)
+            grid.Add(ctrl, 1, wx.EXPAND)
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(grid, 1, wx.EXPAND | wx.ALL, 12)
+        sizer.Add(self.CreateButtonSizer(wx.OK | wx.CANCEL), 0, wx.ALIGN_RIGHT | wx.ALL, 10)
+        self.SetSizer(sizer)
+
+    def build_gff(self):
+        return create_creature_from_wizard(
+            self.resref_ctrl.GetValue(),
+            first_name=self.first_ctrl.GetValue(),
+            last_name=self.last_ctrl.GetValue(),
+            tag=self.tag_ctrl.GetValue(),
+            race=self.race_ctrl.GetValue(),
+            class_id=self.class_ctrl.GetValue(),
+            target_level=self.level_ctrl.GetValue(),
+            appearance=self.app_ctrl.GetValue(),
+            faction_id=self.fac_ctrl.GetValue(),
+        )

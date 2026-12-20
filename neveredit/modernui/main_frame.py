@@ -347,12 +347,15 @@ class MainFrame(wx.Frame):
         self.module_wiz_menu_id = wx.NewIdRef()
         self.plot_wiz_menu_id = wx.NewIdRef()
         self.item_wiz_menu_id = wx.NewIdRef()
+        self.creature_wiz_menu_id = wx.NewIdRef()
         self.Bind(wx.EVT_MENU, self.on_module_wizard, id=self.module_wiz_menu_id)
         self.Bind(wx.EVT_MENU, self.on_plot_wizard, id=self.plot_wiz_menu_id)
         self.Bind(wx.EVT_MENU, self.on_item_wizard, id=self.item_wiz_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_creature_wizard, id=self.creature_wiz_menu_id)
         module_menu.Append(self.module_wiz_menu_id, 'Module Wizard...')
         module_menu.Append(self.plot_wiz_menu_id, 'Plot Wizard...')
         module_menu.Append(self.item_wiz_menu_id, 'Item Wizard...')
+        module_menu.Append(self.creature_wiz_menu_id, 'Creature Wizard...')
         self.find_refs_menu_item = module_menu.Append(self.find_refs_menu_id, 'Find References...')
         self.find_orphans_menu_item = module_menu.Append(self.find_orphans_menu_id, 'Find Unused Resources...')
         module_menu.AppendSeparator()
@@ -1684,6 +1687,27 @@ class MainFrame(wx.Frame):
             self._open_resource_entry(entry)
             self._set_status('Created script ' + entry.name)
         dlg.Destroy()
+
+    def on_creature_wizard(self, event):
+        if self.library.erf is None:
+            return
+        import io
+        from .aurora_wizards import CreatureWizardDialog
+        dlg = CreatureWizardDialog(self)
+        try:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            gff = dlg.build_gff()
+            resref = str(gff.getRoot().entries['TemplateResRef'][0])
+        finally:
+            dlg.Destroy()
+        buf = io.BytesIO()
+        gff.toFile(buf)
+        entry = self.library.add_module_resource(resref, 'UTC', buf.getvalue(), source=self)
+        self._request_filter(select_first=False)
+        self._rebuild_module_tree()
+        self._open_resource_entry(entry)
+        self._set_status('Created creature ' + entry.name)
 
     def on_build_module(self, event):
         if self.library.erf is None:

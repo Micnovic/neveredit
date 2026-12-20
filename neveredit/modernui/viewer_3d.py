@@ -83,6 +83,8 @@ MAX_DETAIL_HEIGHT = 180
 class Area3DViewer(wx.Panel):
     """View-only 3D rendering of an ARE/GIT area."""
 
+    _SHARED_OBJECT_CLIPBOARD = []
+
     def __init__(self, parent, model, resources=None, are_gff=None, git_gff=None,
                  are_key=None, git_key=None, workspace=None, resolver=None):
         super().__init__(parent)
@@ -114,7 +116,7 @@ class Area3DViewer(wx.Panel):
         self._selection = None
         self._selected_objects = set()
         self._clipboard_object = None
-        self._clipboard_objects = []
+        self._clipboard_objects = Area3DViewer._SHARED_OBJECT_CLIPBOARD
         self._drag = None
         self._gl_ready = False
         self._fallback = None
@@ -1993,6 +1995,41 @@ class Area3DViewer(wx.Panel):
         elif mode == 'scale':
             factor = max(0.1, 1.0 + (dx - dy) * 0.005)
             self.scale_selected_objects(factor)
+
+    def insert_polygon_vertex(self, obj_index, after_idx=None):
+        """Insert a new midpoint vertex into a trigger/encounter polygon."""
+        if not self.can_edit_git or not (0 <= obj_index < len(self.area_model.objects)):
+            return False
+        obj = self.area_model.objects[obj_index]
+        pts = list(obj.footprint or ())
+        if len(pts) < 3:
+            return False
+        idx = (len(pts) - 1) if after_idx is None else max(0, min(len(pts) - 1, int(after_idx)))
+        p0 = pts[idx]
+        p1 = pts[(idx + 1) % len(pts)]
+        mid = ((p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5, (p0[2] + p1[2]) * 0.5)
+        pts.insert(idx + 1, mid)
+        rel_pts = [(p[0] - obj.x, p[1] - obj.y, p[2] - obj.z) for p in pts]
+        cmd = EditObjectGeometryCommand(self.git_gff, obj.list_name, obj.list_index, rel_pts)
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+        self.refresh_from_models(preserve_camera=True)
+        return True
+
+    def delete_polygon_vertex(self, obj_index, vertex_idx=-1):
+        """Remove a vertex from a trigger/encounter polygon (minimum 3 vertices kept)."""
+        if not self.can_edit_git or not (0 <= obj_index < len(self.area_model.objects)):
+            return False
+        obj = self.area_model.objects[obj_index]
+        pts = list(obj.footprint or ())
+        if len(pts) <= 3:
+            return False
+        vidx = (len(pts) - 1) if vertex_idx < 0 else min(len(pts) - 1, int(vertex_idx))
+        pts.pop(vidx)
+        rel_pts = [(p[0] - obj.x, p[1] - obj.y, p[2] - obj.z) for p in pts]
+        cmd = EditObjectGeometryCommand(self.git_gff, obj.list_name, obj.list_index, rel_pts)
+        self.workspace.execute_command(self.git_key, cmd, source=self)
+        self.refresh_from_models(preserve_camera=True)
+        return True
 
     def _commit_poly_vertex_drag(self, drag, end_x, end_y):
         width, height = self.canvas.GetClientSize()
