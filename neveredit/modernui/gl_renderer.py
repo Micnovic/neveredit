@@ -221,10 +221,54 @@ class GLRenderer:
                 self._draw_weather(scene, camera, atmosphere, self._anim_time)
         if overlays:
             self._draw_overlays(overlays)
+            self._draw_sound_radii(scene, hidden_cats)
+            self._draw_waypoint_routes(scene, hidden_cats)
         if draft_polygon:
             self._draw_draft_polygon(draft_polygon)
         if fog_active:
             glDisable(GL_FOG)
+
+    @staticmethod
+    def _draw_sound_radii(scene, hidden_cats):
+        if 'sound' in (hidden_cats or ()):
+            return
+        glDisable(GL_TEXTURE_2D)
+        glLineWidth(1.5)
+        segments = 32
+        for obj in getattr(scene, 'objects', ()) or ():
+            if getattr(obj, 'kind', '') != 'sound':
+                continue
+            rmin = float(getattr(obj, 'sound_min_dist', 0.0) or 0.0)
+            rmax = float(getattr(obj, 'sound_max_dist', 0.0) or 0.0)
+            z = float(obj.z) + 0.12
+            for radius, col in ((rmin, (0.35, 0.95, 0.95)), (rmax, (0.15, 0.55, 0.75))):
+                if radius <= 0.05:
+                    continue
+                glColor3f(*col)
+                glBegin(GL_LINE_LOOP)
+                for i in range(segments):
+                    ang = 2.0 * math.pi * i / segments
+                    glVertex3f(obj.x + radius * math.cos(ang), obj.y + radius * math.sin(ang), z)
+                glEnd()
+        glLineWidth(1.0)
+
+    @staticmethod
+    def _draw_waypoint_routes(scene, hidden_cats):
+        if 'waypoint' in (hidden_cats or ()):
+            return
+        from .area_scene_model import build_waypoint_patrol_paths
+        paths = build_waypoint_patrol_paths(getattr(scene, 'objects', ()) or ())
+        if not paths:
+            return
+        glDisable(GL_TEXTURE_2D)
+        glLineWidth(2.0)
+        glColor3f(0.55, 0.95, 0.45)
+        for _group, pts in paths:
+            glBegin(GL_LINE_STRIP)
+            for px, py, pz in pts:
+                glVertex3f(px, py, pz + 0.2)
+            glEnd()
+        glLineWidth(1.0)
 
     @staticmethod
     def _draw_skybox_backdrop(skybox_colors):

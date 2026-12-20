@@ -8,6 +8,7 @@ so the Tile Palette and auto-tiling solver can present Aurora-style brushes
 """
 
 from dataclasses import dataclass, field
+import math
 from typing import Dict, List, Optional, Tuple
 
 CORNERS = ('TopLeft', 'TopRight', 'BottomRight', 'BottomLeft')
@@ -108,6 +109,16 @@ class GroupBrush:
 
 
 @dataclass(frozen=True)
+class TileDoorSlot:
+    """A doorway anchor defined in ``[TILE<n>DOOR<d>]`` of a ``.set`` file."""
+
+    x: float
+    y: float
+    z: float = 0.0
+    orientation: float = 0.0  # degrees
+
+
+@dataclass(frozen=True)
 class TileDefinition:
     """Metadata for one ``[TILE*]`` entry in a ``.set`` file."""
 
@@ -118,6 +129,7 @@ class TileDefinition:
     corner_heights: Tuple[int, int, int, int]
     sides: Tuple[str, str, str, str]
     in_group: bool = False
+    doors: Tuple[TileDoorSlot, ...] = ()
 
     def rotated_corners(self, orientation):
         return rotate_quad(self.corners, orientation)
@@ -265,6 +277,18 @@ def build_tileset_catalog(parser, resref='', resolver=None):
         corners = tuple(_get(parser, sec, c, '') for c in CORNERS)
         heights = tuple(_get_int(parser, sec, h, 0) for h in CORNER_HEIGHTS)
         sides = tuple(_get(parser, sec, s, '') for s in SIDES)
+        door_count = _get_int(parser, sec, 'Doors', 0)
+        door_slots: List[TileDoorSlot] = []
+        for di in range(door_count):
+            dsec = 'TILE{}DOOR{}'.format(tid, di)
+            if not parser.has_section(dsec):
+                continue
+            door_slots.append(TileDoorSlot(
+                x=_get_float(parser, dsec, 'X', 0.0),
+                y=_get_float(parser, dsec, 'Y', 0.0),
+                z=_get_float(parser, dsec, 'Z', 0.0),
+                orientation=_get_float(parser, dsec, 'Orientation', 0.0),
+            ))
         tiles[tid] = TileDefinition(
             tile_id=tid,
             model=model,
@@ -273,6 +297,7 @@ def build_tileset_catalog(parser, resref='', resolver=None):
             corner_heights=heights,
             sides=sides,
             in_group=tid in group_tile_ids,
+            doors=tuple(door_slots),
         )
 
     # 3. Terrains with representative preview tile
@@ -407,3 +432,34 @@ def _find_crosser_preview(tiles, crosser_name):
         if fallback is None and any(matches):
             fallback = (tid, tdef.image_resref)
     return fallback if fallback is not None else (None, None)
+
+
+def snap_door_to_tile_doorway(tile_x, tile_y, world_x, world_y, tile_z,
+                              tile_orientation, tile_def, max_snap_dist=3.5):
+    """Snap ``(world_x, world_y)`` to the nearest ``TileDoorSlot`` on *tile_def*.
+
+    Returns ``(wx, wy, wz, bearing_deg)`` or ``None`` if no doorway is within
+    *max_snap_dist* meters.
+    """
+    if tile_def is None or not getattr(tile_def, 'doors', ()):
+        return None
+    cx = (int(tile_x) + 0.5) * 10.0
+    cy = (int(tile_y) + 0.5) * 10.0
+    ori_deg = (int(tile_orientation) % 4) * 90.0
+    rad = math.radians(ori_deg)
+    cos_a = math.cos(rad)
+    sin_a = math.sin(rad)
+
+    best = None
+    best_d2 = float(max_snap_dist) ** 2
+    for slot in tile_def.doors:
+        rx = slot.x * cos_a - slot.y * sin_a
+        ry = slot.x * sin_a + slot.y * cos_a
+        wx = cx + rx
+        wy = cy + ry
+        wz = float(tile_z) + float(slot.z)
+        d2 = (wx - world_x) ** 2 + (wy - world_y) ** 2
+        if d2 <= best_d2:
+            best_d2 = d2
+            best = (wx, wy, wz, (float(slot.orientation) + ori_deg) % 360.0)
+    return best

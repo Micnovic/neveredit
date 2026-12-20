@@ -242,6 +242,8 @@ class SceneObject:
     creature: Optional[CreatureModel] = None
     footprint: Tuple[Tuple[float, float, float], ...] = ()
     animation_state: int = 0
+    sound_min_dist: float = 0.0
+    sound_max_dist: float = 0.0
 
     @property
     def model_resref(self):
@@ -366,6 +368,8 @@ def build_area_scene_model(area):
             creature=creature,
             footprint=tuple(getattr(obj, 'footprint', ()) or ()),
             animation_state=anim_state,
+            sound_min_dist=float(getattr(obj, 'sound_min_dist', 0.0) or 0.0),
+            sound_max_dist=float(getattr(obj, 'sound_max_dist', 0.0) or 0.0),
         ))
         if creature is not None:
             # The skeleton itself is usually meshless but keeping it as an
@@ -669,3 +673,36 @@ def project_gizmo_axis_delta(camera, origin, axis_vec, dx, dy, width, height, fo
         return 0.0
     axis_len = math.sqrt(axis_vec[0] ** 2 + axis_vec[1] ** 2 + axis_vec[2] ** 2)
     return ((float(dx) * ax + float(dy) * ay) / len2) * axis_len
+
+
+def build_waypoint_patrol_paths(objects):
+    """Group ``WP_<group>_<nn>`` and ``POST_<group>`` waypoints into ordered patrol polylines.
+
+    Returns ``[(group_name, [(x, y, z), ...]), ...]`` for groups with >= 2 waypoints.
+    """
+    import re
+    wp_re = re.compile(r'^wp_(.+?)_(\d+)$', re.IGNORECASE)
+    post_re = re.compile(r'^post_(.+)$', re.IGNORECASE)
+    groups = {}
+    for obj in (objects or ()):
+        if getattr(obj, 'kind', '') != 'waypoint':
+            continue
+        tag = str(getattr(obj, 'tag', '') or '').strip()
+        if not tag:
+            continue
+        m_wp = wp_re.match(tag)
+        if m_wp:
+            key = m_wp.group(1).lower()
+            order = (1, int(m_wp.group(2)))
+            groups.setdefault(key, []).append((order, (float(obj.x), float(obj.y), float(obj.z))))
+            continue
+        m_post = post_re.match(tag)
+        if m_post:
+            key = m_post.group(1).lower()
+            groups.setdefault(key, []).append(((0, 0), (float(obj.x), float(obj.y), float(obj.z))))
+    out = []
+    for key in sorted(groups.keys()):
+        pts = [pt for _ord, pt in sorted(groups[key], key=lambda item: item[0])]
+        if len(pts) >= 2:
+            out.append((key, pts))
+    return out

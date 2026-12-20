@@ -244,6 +244,36 @@ def build_object_palette(resources, category_key, resolver=None):
     return roots
 
 
+def filter_palette_by_origin(nodes, mode='all'):
+    """Filter palette tree by origin: ``'all'``, ``'standard'`` (game), or ``'custom'`` (module/hak)."""
+    clean = str(mode or 'all').strip().casefold()
+    if clean not in ('standard', 'custom'):
+        return list(nodes or ())
+
+    def _keep_leaf(node):
+        src = str(getattr(node, 'source', 'game') or 'game').casefold()
+        if clean == 'standard':
+            return src == 'game'
+        return src != 'game'
+
+    out = []
+    for node in (nodes or ()):
+        if node.is_blueprint:
+            if _keep_leaf(node):
+                out.append(node)
+        else:
+            kids = filter_palette_by_origin(node.children, clean)
+            if kids:
+                out.append(PaletteNode(
+                    name=node.name,
+                    category_key=node.category_key,
+                    resref=None,
+                    source=node.source,
+                    children=kids,
+                ))
+    return out
+
+
 def filter_palette_nodes(nodes, query):
     """Return a pruned copy of *nodes* keeping branches matching *query*."""
     terms = str(query or '').casefold().split()

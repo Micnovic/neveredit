@@ -6,6 +6,7 @@ from .dockable_inspector import ObjectInspectorPanel
 from .object_palette_model import (
     CORE_OBJECT_CATEGORIES,
     build_object_palette,
+    filter_palette_by_origin,
     filter_palette_nodes,
 )
 from .tile_lights_dialog import load_tile_light_colors
@@ -200,11 +201,13 @@ class TilePalettePanel(wx.Panel):
 class ObjectPalettePanel(wx.Panel):
     """Palette of placeable NWN blueprints grouped by category dropdown and tree."""
 
-    def __init__(self, parent, resources=None, resolver=None, on_select=None):
+    def __init__(self, parent, resources=None, resolver=None, on_select=None,
+                 on_blueprint_action=None):
         super().__init__(parent)
         self._resources = resources
         self._resolver = resolver
         self._on_select = on_select
+        self._on_blueprint_action = on_blueprint_action
         self._cache = {}
 
         self.category_choice = wx.Choice(
@@ -212,6 +215,12 @@ class ObjectPalettePanel(wx.Panel):
         )
         self.category_choice.SetSelection(0)
         self.category_choice.Bind(wx.EVT_CHOICE, self._on_category_changed)
+
+        self.source_choice = wx.Choice(
+            self, -1, choices=['All', 'Standard', 'Custom'],
+        )
+        self.source_choice.SetSelection(0)
+        self.source_choice.Bind(wx.EVT_CHOICE, self._on_category_changed)
 
         self.search = wx.SearchCtrl(self, -1)
         self.search.SetDescriptiveText('Filter objects...')
@@ -225,9 +234,14 @@ class ObjectPalettePanel(wx.Panel):
         )
         self._root = self.tree.AddRoot('Objects')
         self.tree.Bind(wx.EVT_TREE_SEL_CHANGED, self._on_tree_selected)
+        self.tree.Bind(wx.EVT_TREE_ITEM_RIGHT_CLICK, self._on_tree_right_click)
+
+        top_row = wx.BoxSizer(wx.HORIZONTAL)
+        top_row.Add(self.category_choice, 1, wx.RIGHT, 4)
+        top_row.Add(self.source_choice, 0)
 
         sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(self.category_choice, 0, wx.EXPAND | wx.ALL, 4)
+        sizer.Add(top_row, 0, wx.EXPAND | wx.ALL, 4)
         sizer.Add(self.search, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
         sizer.Add(self.tree, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
         self.SetSizer(sizer)
@@ -271,6 +285,8 @@ class ObjectPalettePanel(wx.Panel):
         self.tree.DeleteChildren(self._root)
         category_key = self.current_category_key
         roots = self._get_roots(category_key)
+        src_mode = ('all', 'standard', 'custom')[max(0, min(2, self.source_choice.GetSelection()))]
+        roots = filter_palette_by_origin(roots, src_mode)
         query = self.search.GetValue().strip()
         filtered = filter_palette_nodes(roots, query) if query else roots
         self._populate(self._root, filtered)
@@ -296,6 +312,26 @@ class ObjectPalettePanel(wx.Panel):
         node = self.tree.GetItemData(item)
         if node is not None and node.is_blueprint:
             self._on_select(node.category_key, node.resref, node.name)
+
+    def _on_tree_right_click(self, event):
+        if self._on_blueprint_action is None:
+            return
+        item = event.GetItem()
+        node = self.tree.GetItemData(item) if (item and item.IsOk()) else None
+        cat_key = self.current_category_key
+        menu = wx.Menu()
+        new_item = menu.Append(wx.ID_ANY, 'New Blueprint...')
+        menu.Bind(wx.EVT_MENU, lambda _e: self._on_blueprint_action('new', cat_key, None), new_item)
+        if node is not None and node.is_blueprint:
+            edit_item = menu.Append(wx.ID_ANY, 'Edit Blueprint')
+            menu.Bind(wx.EVT_MENU, lambda _e, r=node.resref: self._on_blueprint_action('edit', cat_key, r), edit_item)
+            copy_item = menu.Append(wx.ID_ANY, 'Edit Copy...')
+            menu.Bind(wx.EVT_MENU, lambda _e, r=node.resref: self._on_blueprint_action('copy', cat_key, r), copy_item)
+            if getattr(node, 'source', 'game') == 'module':
+                del_item = menu.Append(wx.ID_ANY, 'Delete Blueprint')
+                menu.Bind(wx.EVT_MENU, lambda _e, r=node.resref: self._on_blueprint_action('delete', cat_key, r), del_item)
+        self.PopupMenu(menu)
+        menu.Destroy()
 
 
 class AreaPalettePanel(wx.Panel):

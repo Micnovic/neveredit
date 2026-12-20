@@ -709,6 +709,19 @@ class Area3DViewer(wx.Panel):
         spec = CATEGORY_BY_KEY.get(category_key)
         if spec is None:
             return False
+        if category_key == 'door' and self._tileset_catalog is not None:
+            from .tileset_model import snap_door_to_tile_doorway
+            tx = int(math.floor(world_x / 10.0))
+            ty = int(math.floor(world_y / 10.0))
+            for st in self.scene.tiles:
+                if st.x == tx and st.y == ty:
+                    tdef = self._tileset_catalog.tiles.get(st.tile_id)
+                    snapped = snap_door_to_tile_doorway(
+                        st.x, st.y, world_x, world_y, st.z, st.orientation, tdef,
+                    )
+                    if snapped is not None:
+                        world_x, world_y, world_z, bearing_deg = snapped
+                    break
         bp_gff = (
             self.resources.get_parsed_resource(resref, spec.blueprint_ext)
             if self.resources is not None else None

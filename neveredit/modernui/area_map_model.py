@@ -75,6 +75,8 @@ class MapObject:
     vt_scale: Tuple[float, float, float] = (1.0, 1.0, 1.0)
     vt_rotate: Tuple[float, float, float] = (0.0, 0.0, 0.0)
     vt_translate: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    sound_min_dist: float = 0.0
+    sound_max_dist: float = 0.0
 
     @property
     def model_resref(self):
@@ -319,6 +321,14 @@ def _map_objects(root, width, height, resolver, object_models=None):
                 anim_state = int(_field(struct, 'AnimationState', 0) or 0)
             except (TypeError, ValueError):
                 anim_state = 0
+            sound_min = 0.0
+            sound_max = 0.0
+            if kind == 'sound':
+                try:
+                    sound_min = max(0.0, float(_field(struct, 'MinDistance', 0.0) or 0.0))
+                    sound_max = max(0.0, float(_field(struct, 'MaxDistance', 0.0) or 0.0))
+                except (TypeError, ValueError):
+                    sound_min, sound_max = 0.0, 0.0
             objects.append(MapObject(
                 kind=kind,
                 label=_object_label(struct, kind, tag, template, resolver),
@@ -336,6 +346,8 @@ def _map_objects(root, width, height, resolver, object_models=None):
                 list_name=label,
                 list_index=list_index,
                 animation_state=anim_state,
+                sound_min_dist=sound_min,
+                sound_max_dist=sound_max,
                 **_extract_vt_kwargs(struct),
             ))
     return objects
