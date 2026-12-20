@@ -388,3 +388,75 @@ def import_conversation_texts(gff, content: str, fmt='csv') -> int:
             st.add('Text', (-1, [(0, new_text)]), 'CExoLocString')
         updated += 1
     return updated
+
+
+AURORA_DIALOG_ANIMATIONS = (
+    (0, 'Default'),
+    (28, 'Talk Normal'),
+    (29, 'Talk Pleading'),
+    (30, 'Talk Forceful'),
+    (31, 'Talk Laughing'),
+    (32, 'Taunt'),
+    (33, 'Greeting'),
+    (34, 'Listen'),
+    (35, 'Bow'),
+    (36, 'Salute'),
+    (37, 'Victory 1'),
+    (38, 'Drink'),
+    (39, 'Read'),
+    (40, 'Pause Tired'),
+    (41, 'Pause Drunk'),
+    (42, 'Spasm'),
+    (43, 'Dodge Side'),
+    (44, 'Dodge Duck'),
+)
+
+
+def collect_dialog_animation_choices(resources=None) -> List[Tuple[int, str]]:
+    """Merge standard Aurora dialog animations with ``ANIMATION_*`` constants from ``nwscript.nss`` (incl. HAK)."""
+    by_id: Dict[int, str] = {aid: label for aid, label in AURORA_DIALOG_ANIMATIONS}
+    if resources is not None:
+        try:
+            ent = resources.find_entry('nwscript', 'NSS')
+            if ent is not None:
+                import re
+                src = resources.read_bytes(ent).decode('latin1', errors='replace')
+                for m in re.finditer(r'\b(?:const\s+)?int\s+(ANIMATION_[A-Z0-9_]+)\s*=\s*(\d+)\s*;', src):
+                    cname = m.group(1)
+                    cid = int(m.group(2))
+                    if cid not in by_id:
+                        pretty = cname.replace('ANIMATION_', '').replace('_', ' ').title()
+                        by_id[cid] = pretty
+        except Exception:
+            pass
+    return sorted(by_id.items(), key=lambda pair: pair[0])
+
+
+def collect_journal_quests(resources=None) -> Dict[str, List[Tuple[int, str]]]:
+    """Return ``{quest_tag: [(entry_id, text), ...]}`` from ``module.jrl``."""
+    out: Dict[str, List[Tuple[int, str]]] = {}
+    if resources is None:
+        return out
+    try:
+        ent = resources.find_entry('module', 'JRL')
+        if ent is None:
+            return out
+        gff = resources.parse_entry(ent)
+        if gff is None or gff.getRoot() is None:
+            return out
+        for cat in _entries(gff.getRoot(), 'Categories'):
+            if not isinstance(cat, GFFStruct):
+                continue
+            tag = _plain_text(_field(cat, 'Tag'))
+            if not tag:
+                continue
+            entries_list = []
+            for jent in _entries(cat, 'EntryList'):
+                if isinstance(jent, GFFStruct):
+                    eid = _as_int(_field(jent, 'ID'), 0)
+                    txt = _loc_text(jent)
+                    entries_list.append((eid, txt))
+            out[tag] = entries_list
+    except Exception:
+        pass
+    return out

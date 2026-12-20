@@ -98,6 +98,7 @@ class AreaPropertiesDialog(wx.Dialog):
         self._build_weather_tab()
         if git_gff is not None:
             self._build_audio_tab()
+        self._build_scripts_tab()
         self.var_tab = _VarTableTab(self.notebook, self._are_root)
         self.notebook.AddPage(self.var_tab, 'Variables')
 
@@ -271,6 +272,26 @@ class AreaPropertiesDialog(wx.Dialog):
         panel.SetSizer(sizer)
         self.notebook.AddPage(panel, 'Audio')
 
+    def _build_scripts_tab(self):
+        panel = wx.Panel(self.notebook)
+        grid = wx.FlexGridSizer(cols=2, vgap=8, hgap=10)
+        grid.AddGrowableCol(1, 1)
+        self.script_ctrls = {}
+        for field, label in (
+            ('OnEnter', 'OnEnter:'),
+            ('OnExit', 'OnExit:'),
+            ('OnHeartbeat', 'OnHeartbeat:'),
+            ('OnUserDefined', 'OnUserDefined:'),
+        ):
+            grid.Add(wx.StaticText(panel, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
+            tc = wx.TextCtrl(panel, -1, str(self._are_val(field, '') or ''))
+            grid.Add(tc, 1, wx.EXPAND)
+            self.script_ctrls[field] = tc
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(grid, 0, wx.EXPAND | wx.ALL, 12)
+        panel.SetSizer(sizer)
+        self.notebook.AddPage(panel, 'Scripts')
+
     def apply_changes(self):
         flags = (
             (1 if self.interior_cb.GetValue() else 0)
@@ -301,6 +322,8 @@ class AreaPropertiesDialog(wx.Dialog):
             are_updates.append((field, 'DWORD', int(ctrl.GetValue().strip(), 0) & 0xFFFFFF))
         for field, ctrl in self.weather_ctrls.items():
             are_updates.append((field, 'INT', int(ctrl.GetValue())))
+        for field, ctrl in getattr(self, 'script_ctrls', {}).items():
+            are_updates.append((field, 'ResRef', ctrl.GetValue().strip()))
         are_updates.append(('VarTable', 'List', build_var_table(self.var_tab.get_rows())))
 
         are_cmd = ApplyAreaPropertiesCommand(self.are_gff, are_updates)

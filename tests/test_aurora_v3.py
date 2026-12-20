@@ -41,3 +41,41 @@ def test_area_map_and_scene_propagate_visual_transform():
 
     scene = build_area_scene_model(area)
     assert scene is not None
+
+
+def test_dialog_animation_choices_with_hak_and_journal_quests():
+    from types import SimpleNamespace
+    from neveredit.modernui.conversation_model import (
+        collect_dialog_animation_choices,
+        collect_journal_quests,
+    )
+
+    hak_nwscript = (
+        'const int ANIMATION_LOOPING_TALK_NORMAL = 28;\n'
+        'const int ANIMATION_CUSTOM_DANCE = 205;\n'
+    )
+    jrl = GFFFile()
+    jrl_root = GFFStruct(0xFFFFFFFF)
+    jrl.rootStructure = jrl_root
+    cat = GFFStruct(0)
+    cat.add('Tag', 'q_goblin_cave', 'CExoString')
+    e1 = GFFStruct(0)
+    e1.add('ID', 10, 'DWORD')
+    e1.add('Text', (-1, [(0, 'Clear the goblin cave.')]), 'CExoLocString')
+    cat.add('EntryList', [e1], 'List')
+    jrl_root.add('Categories', [cat], 'List')
+
+    fake_res = SimpleNamespace(
+        find_entry=lambda r, e: SimpleNamespace(resref=r, ext=e) if (r, e) in (('nwscript', 'NSS'), ('module', 'JRL')) else None,
+        read_bytes=lambda ent: hak_nwscript.encode('latin1'),
+        parse_entry=lambda ent: jrl,
+    )
+
+    anims = dict(collect_dialog_animation_choices(fake_res))
+    assert anims[0] == 'Default'
+    assert anims[28] == 'Talk Normal'
+    assert 205 in anims and 'Dance' in anims[205]
+
+    quests = collect_journal_quests(fake_res)
+    assert 'q_goblin_cave' in quests
+    assert quests['q_goblin_cave'] == [(10, 'Clear the goblin cave.')]

@@ -20,6 +20,8 @@ from neveredit.file.GFFFile import GFFStruct
 from .conversation_model import (
     build_conversation_model,
     build_script_params_list,
+    collect_dialog_animation_choices,
+    collect_journal_quests,
     export_conversation_texts,
     import_conversation_texts,
 )
@@ -491,16 +493,23 @@ class ConversationEditorPanel(wx.Panel):
         self.sound_ctrl.SetHint('Sound ResRef')
         self.play_sound_btn = wx.Button(panel, -1, 'Play', style=wx.BU_EXACTFIT)
         self.play_sound_btn.Bind(wx.EVT_BUTTON, self._on_play_sound)
-        self.anim_ctrl = wx.SpinCtrl(panel, -1, min=0, max=255, initial=0)
+        self._anim_choices = collect_dialog_animation_choices(self.resources)
+        anim_labels = ['{}: {}'.format(aid, lbl) for aid, lbl in self._anim_choices]
+        self.anim_ctrl = wx.ComboBox(panel, -1, value='0: Default', choices=anim_labels)
+        self.delay_ctrl = wx.TextCtrl(panel, -1, '', size=(75, -1))
+        self.delay_ctrl.SetHint('Delay ms')
         media_row.Add(self.sound_ctrl, 1, wx.EXPAND | wx.RIGHT, 4)
         media_row.Add(self.play_sound_btn, 0, wx.RIGHT, 6)
         media_row.Add(wx.StaticText(panel, -1, 'Anim:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
-        media_row.Add(self.anim_ctrl, 0)
+        media_row.Add(self.anim_ctrl, 1, wx.EXPAND | wx.RIGHT, 6)
+        media_row.Add(wx.StaticText(panel, -1, 'Delay:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        media_row.Add(self.delay_ctrl, 0)
         grid.Add(media_row, 1, wx.EXPAND)
 
         grid.Add(wx.StaticText(panel, -1, 'Quest / Entry:'), 0, wx.ALIGN_CENTER_VERTICAL)
         quest_row = wx.BoxSizer(wx.HORIZONTAL)
-        self.quest_ctrl = wx.TextCtrl(panel, -1, '')
+        j_quests = collect_journal_quests(self.resources)
+        self.quest_ctrl = wx.ComboBox(panel, -1, value='', choices=sorted(j_quests.keys()))
         self.quest_ctrl.SetHint('Journal Tag')
         self.quest_entry_ctrl = wx.SpinCtrl(panel, -1, min=0, max=999999, initial=0)
         quest_row.Add(self.quest_ctrl, 1, wx.EXPAND | wx.RIGHT, 6)
@@ -614,7 +623,15 @@ class ConversationEditorPanel(wx.Panel):
         self.sound_ctrl.Enable(is_real)
         self.sound_ctrl.SetValue(node.sound if is_real else '')
         self.anim_ctrl.Enable(is_real)
-        self.anim_ctrl.SetValue(max(0, min(255, int(node.animation or 0))) if is_real else 0)
+        if is_real:
+            aid = int(node.animation or 0)
+            matched = next(('{}: {}'.format(i, l) for i, l in self._anim_choices if i == aid), str(aid))
+            self.anim_ctrl.SetValue(matched)
+        else:
+            self.anim_ctrl.SetValue('0: Default')
+        self.delay_ctrl.Enable(is_real)
+        dval = int(node.delay) if (is_real and node.delay is not None) else 0xFFFFFFFF
+        self.delay_ctrl.SetValue('' if dval == 0xFFFFFFFF else str(dval))
         self.quest_ctrl.Enable(is_real)
         self.quest_ctrl.SetValue(node.quest if is_real else '')
         self.quest_entry_ctrl.Enable(is_real)
@@ -770,10 +787,28 @@ class ConversationEditorPanel(wx.Panel):
         finally:
             dlg.Destroy()
 
+    def _parse_anim_id(self):
+        raw = self.anim_ctrl.GetValue().strip()
+        if ':' in raw:
+            raw = raw.split(':', 1)[0].strip()
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            return 0
+
+    def _parse_delay_val(self):
+        raw = self.delay_ctrl.GetValue().strip()
+        if not raw:
+            return 0xFFFFFFFF
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            return 0xFFFFFFFF
+
     def apply_node_edits(self, node, text=None, speaker=None, script=None,
                          active_script=None, comment=None, sound=None,
                          animation=None, quest=None, quest_entry=None,
-                         action_params=None, condition_params=None):
+                         delay=None, action_params=None, condition_params=None):
         """Apply edited fields to *node* via EditWorkspace commands."""
         if not self.editable or node is None:
             return False
@@ -801,6 +836,8 @@ class ConversationEditorPanel(wx.Panel):
                 self._set_or_add_field(node.struct_path, 'Quest', 'CExoString', str(quest))
             if quest_entry is not None:
                 self._set_or_add_field(node.struct_path, 'QuestEntry', 'DWORD', int(quest_entry))
+            if delay is not None:
+                self._set_or_add_field(node.struct_path, 'Delay', 'DWORD', int(delay) & 0xFFFFFFFF)
             if comment is not None:
                 self._set_or_add_field(node.struct_path, 'Comment', 'CExoString', str(comment))
             if action_params is not None:
@@ -1158,7 +1195,8 @@ class ConversationEditorPanel(wx.Panel):
                 active_script=self.active_ctrl.GetValue().strip(),
                 comment=self.comment_ctrl.GetValue(),
                 sound=self.sound_ctrl.GetValue().strip(),
-                animation=int(self.anim_ctrl.GetValue()),
+                animation=self._parse_anim_id(),
+                delay=self._parse_delay_val(),
                 quest=self.quest_ctrl.GetValue().strip(),
                 quest_entry=int(self.quest_entry_ctrl.GetValue()),
             )

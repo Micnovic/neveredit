@@ -3,7 +3,7 @@
 import wx
 
 from neveredit.file.GFFFile import GFFStruct
-from .entity_widgets import LocStringCtrl, VarTablePanel, execute_gff_updates
+from .entity_widgets import LocStringCtrl, ScriptHooksPanel, VarTablePanel, execute_gff_updates
 from .twoda_resolver import TwoDAResolver
 
 
@@ -67,6 +67,14 @@ class MerchantEditorPanel(wx.Panel):
         )
         self.bm_cb = wx.CheckBox(self, -1, 'Black Market')
         self.bm_cb.SetValue(bool(int(root.entries.get('BlackMarket', (0,))[0] or 0)))
+        self.bm_markdown_ctrl = wx.SpinCtrl(
+            self, -1, min=0, max=1000,
+            initial=int(root.entries.get('BM_MarkDown', (15,))[0] or 15),
+        )
+        self.identify_price_ctrl = wx.SpinCtrl(
+            self, -1, min=-1, max=999999,
+            initial=int(root.entries.get('IdentifyPrice', (100,))[0] or 100),
+        )
 
         for label, ctrl in (
             ('Name:', self.name_ctrl),
@@ -75,6 +83,8 @@ class MerchantEditorPanel(wx.Panel):
             ('MarkDown %:', self.markdown_ctrl),
             ('Store Gold (-1=inf):', self.gold_ctrl),
             ('Max Buy (-1=inf):', self.max_buy_ctrl),
+            ('BM MarkDown %:', self.bm_markdown_ctrl),
+            ('Identify Price:', self.identify_price_ctrl),
             ('', self.bm_cb),
         ):
             top_grid.Add(wx.StaticText(self, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
@@ -130,6 +140,14 @@ class MerchantEditorPanel(wx.Panel):
             self._refresh_panel(pid)
 
         self._build_restrictions_tab()
+        self.notebook.AddPage(
+            ScriptHooksPanel(
+                self.notebook, gff,
+                (('OnOpenStore', 'OnOpenStore'), ('OnStoreClosed', 'OnStoreClosed')),
+                entry=entry, workspace=workspace, resources=resources, editable=self._editable,
+            ),
+            'Scripts',
+        )
         self.notebook.AddPage(
             VarTablePanel(
                 self.notebook, gff, entry=entry, workspace=workspace, editable=self._editable,
@@ -365,6 +383,8 @@ class MerchantEditorPanel(wx.Panel):
             ('StoreGold', 'INT', int(self.gold_ctrl.GetValue())),
             ('MaxBuyPrice', 'INT', int(self.max_buy_ctrl.GetValue())),
             ('BlackMarket', 'BYTE', 1 if self.bm_cb.GetValue() else 0),
+            ('BM_MarkDown', 'INT', int(self.bm_markdown_ctrl.GetValue())),
+            ('IdentifyPrice', 'INT', int(self.identify_price_ctrl.GetValue())),
         ]
         execute_gff_updates(
             self.gff, updates,

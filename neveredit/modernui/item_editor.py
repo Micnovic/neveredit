@@ -117,6 +117,10 @@ class ItemEditorPanel(wx.Panel):
             cb.Enable(self.editable)
             flags_row.Add(cb, 0, wx.RIGHT, 10)
 
+        self.unident_desc_ctrl = LocStringCtrl(
+            panel, self._root, 'Description', resolver=self.resolver,
+            editable=self.editable, multiline=True,
+        )
         self.desc_ctrl = LocStringCtrl(
             panel, self._root, 'DescIdentified', resolver=self.resolver,
             editable=self.editable, multiline=True,
@@ -131,6 +135,8 @@ class ItemEditorPanel(wx.Panel):
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(top_row, 0, wx.EXPAND | wx.ALL, 8)
         sizer.Add(flags_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+        sizer.Add(wx.StaticText(panel, -1, 'Unidentified Description:'), 0, wx.LEFT | wx.RIGHT, 8)
+        sizer.Add(self.unident_desc_ctrl, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
         sizer.Add(wx.StaticText(panel, -1, 'Identified Description:'), 0, wx.LEFT | wx.RIGHT, 8)
         sizer.Add(self.desc_ctrl, 1, wx.EXPAND | wx.ALL, 8)
         panel.SetSizer(sizer)
@@ -344,6 +350,7 @@ class ItemEditorPanel(wx.Panel):
             ('Cursed', 'BYTE', 1 if self.cursed_cb.GetValue() else 0),
             ('Identified', 'BYTE', 1 if self.ident_cb.GetValue() else 0),
             ('Stolen', 'BYTE', 1 if self.stolen_cb.GetValue() else 0),
+            ('Description', 'CExoLocString', self.unident_desc_ctrl.get_loc_value()),
             ('DescIdentified', 'CExoLocString', self.desc_ctrl.get_loc_value()),
             ('PropertiesList', 'List', prop_structs),
         ]
