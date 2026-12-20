@@ -9,6 +9,110 @@ from neveredit.edit.area_commands import build_visual_transform_struct, read_vis
 from neveredit.file.GFFFile import GFFStruct
 
 
+INSTANCE_SCRIPT_HOOKS = {
+    'Creature List': (
+        ('ScriptAttacked', 'OnPhysicalAttacked'),
+        ('ScriptDamaged', 'OnDamaged'),
+        ('ScriptDeath', 'OnDeath'),
+        ('ScriptDialogue', 'OnConversation'),
+        ('ScriptDisturbed', 'OnDisturbed'),
+        ('ScriptEndRound', 'OnEndCombatRound'),
+        ('ScriptHeartbeat', 'OnHeartbeat'),
+        ('ScriptOnBlocked', 'OnBlocked'),
+        ('ScriptOnNotice', 'OnPerception'),
+        ('ScriptRested', 'OnRested'),
+        ('ScriptSpawn', 'OnSpawn'),
+        ('ScriptSpellAt', 'OnSpellCastAt'),
+        ('ScriptUserDefine', 'OnUserDefined'),
+    ),
+    'Placeable List': (
+        ('OnClosed', 'OnClosed'),
+        ('OnDamaged', 'OnDamaged'),
+        ('OnDeath', 'OnDeath'),
+        ('OnDisarm', 'OnDisarm'),
+        ('OnHeartbeat', 'OnHeartbeat'),
+        ('OnInvDisturbed', 'OnDisturbed'),
+        ('OnLock', 'OnLock'),
+        ('OnMeleeAttacked', 'OnPhysicalAttacked'),
+        ('OnOpen', 'OnOpen'),
+        ('OnSpellCastAt', 'OnSpellCastAt'),
+        ('OnTrapTriggered', 'OnTrapTriggered'),
+        ('OnUnlock', 'OnUnlock'),
+        ('OnUsed', 'OnUsed'),
+        ('OnUserDefined', 'OnUserDefined'),
+    ),
+    'Door List': (
+        ('OnClick', 'OnAreaTransitionClick'),
+        ('OnClosed', 'OnClosed'),
+        ('OnDamaged', 'OnDamaged'),
+        ('OnDeath', 'OnDeath'),
+        ('OnDisarm', 'OnDisarm'),
+        ('OnFailToOpen', 'OnFailToOpen'),
+        ('OnHeartbeat', 'OnHeartbeat'),
+        ('OnLock', 'OnLock'),
+        ('OnMeleeAttacked', 'OnPhysicalAttacked'),
+        ('OnOpen', 'OnOpen'),
+        ('OnSpellCastAt', 'OnSpellCastAt'),
+        ('OnTrapTriggered', 'OnTrapTriggered'),
+        ('OnUnlock', 'OnUnlock'),
+        ('OnUserDefined', 'OnUserDefined'),
+    ),
+    'TriggerList': (
+        ('ScriptOnEnter', 'OnEnter'),
+        ('ScriptOnExit', 'OnExit'),
+        ('ScriptHeartbeat', 'OnHeartbeat'),
+        ('ScriptUserDefine', 'OnUserDefined'),
+        ('OnClick', 'OnClick'),
+        ('OnDisarm', 'OnDisarm'),
+        ('OnTrapTriggered', 'OnTrapTriggered'),
+    ),
+    'Encounter List': (
+        ('OnEntered', 'OnEnter'),
+        ('OnExit', 'OnExit'),
+        ('OnExhausted', 'OnExhausted'),
+        ('OnHeartbeat', 'OnHeartbeat'),
+        ('OnUserDefined', 'OnUserDefined'),
+    ),
+    'StoreList': (
+        ('OnOpenStore', 'OnOpenStore'),
+        ('OnStoreClosed', 'OnStoreClosed'),
+    ),
+}
+
+
+def read_instance_inventory(struct):
+    """Return ``[(resref, dropable, pickpocketable), ...]`` from an instance's ``ItemList``."""
+    out = []
+    if struct is None or 'ItemList' not in struct.entries:
+        return out
+    for item in (struct.entries['ItemList'][0] or []):
+        if not isinstance(item, GFFStruct):
+            continue
+        resref = str(item.entries.get('InventoryRes', ('',))[0] or '').strip().lower()
+        dropable = bool(int(item.entries.get('Dropable', (1,))[0] or 0))
+        pick = bool(int(item.entries.get('Pickpocketable', (0,))[0] or 0))
+        if resref:
+            out.append((resref, dropable, pick))
+    return out
+
+
+def build_instance_inventory(rows):
+    """Build a GFF ``List`` of ``ItemList`` structs from ``(resref, dropable, pickpocketable)``."""
+    out = []
+    for idx, (resref, dropable, pick) in enumerate(rows or ()):
+        clean = str(resref or '').strip().lower()[:16]
+        if not clean:
+            continue
+        st = GFFStruct(idx)
+        st.add('InventoryRes', clean, 'ResRef')
+        st.add('Repos_PosX', idx % 10, 'WORD')
+        st.add('Repos_Posy', idx // 10, 'WORD')
+        st.add('Dropable', 1 if dropable else 0, 'BYTE')
+        st.add('Pickpocketable', 1 if pick else 0, 'BYTE')
+        out.append(st)
+    return out
+
+
 def read_var_table(struct):
     """Return list of ``(name, type_id, value_str)`` from a GFF struct's ``VarTable``."""
     out = []
@@ -327,6 +431,36 @@ class InstancePropertiesDialog(wx.Dialog):
         self.var_tab = _VarTableTab(self.notebook, self._struct)
         self.notebook.AddPage(self.var_tab, 'Variables')
 
+        # Aurora-parity per-type Flags / Locks / Behavior tab
+        self._extra_cbs = {}
+        self._extra_nums = {}
+        self._extra_texts = {}
+        self._extra_locs = {}
+        self._build_type_details_tab()
+
+        # Scripts tab (all Aurora event hooks for this instance type)
+        self._script_ctrls = {}
+        hooks = INSTANCE_SCRIPT_HOOKS.get(list_name, ())
+        if hooks:
+            sc_panel = wx.ScrolledWindow(self.notebook)
+            sc_panel.SetScrollRate(0, 12)
+            sc_grid = wx.FlexGridSizer(cols=2, vgap=6, hgap=10)
+            sc_grid.AddGrowableCol(1, 1)
+            for field, label in hooks:
+                sc_grid.Add(wx.StaticText(sc_panel, -1, label + ':'), 0, wx.ALIGN_CENTER_VERTICAL)
+                tc = wx.TextCtrl(sc_panel, -1, str(self._val(field, '') or ''))
+                sc_grid.Add(tc, 1, wx.EXPAND)
+                self._script_ctrls[field] = tc
+            sc_sizer = wx.BoxSizer(wx.VERTICAL)
+            sc_sizer.Add(sc_grid, 1, wx.EXPAND | wx.ALL, 10)
+            sc_panel.SetSizer(sc_sizer)
+            self.notebook.AddPage(sc_panel, 'Scripts')
+
+        # Inventory tab (Creature & Placeable instances)
+        self._inv_rows = None
+        if list_name in ('Creature List', 'Placeable List'):
+            self._build_inventory_tab()
+
         vt_panel = wx.Panel(self.notebook)
         vt_grid = wx.FlexGridSizer(cols=2, vgap=6, hgap=10)
         vt_grid.AddGrowableCol(1, 1)
@@ -359,6 +493,170 @@ class InstancePropertiesDialog(wx.Dialog):
         if name in self._struct.entries:
             return self._struct.entries[name][0]
         return default
+
+    def _loc_text(self, field):
+        if field not in self._struct.entries:
+            return ''
+        _sr, pairs = normalize_loc_string(self._struct.entries[field][0])
+        return dict(pairs).get(0, pairs[0][1] if pairs else '')
+
+    def _build_type_details_tab(self):
+        panel = wx.ScrolledWindow(self.notebook)
+        panel.SetScrollRate(0, 12)
+        grid = wx.FlexGridSizer(cols=2, vgap=6, hgap=10)
+        grid.AddGrowableCol(1, 1)
+
+        def add_cb(field, label, default=0):
+            cb = wx.CheckBox(panel, -1, label)
+            cb.SetValue(bool(int(self._val(field, default) or 0)))
+            grid.Add(wx.StaticText(panel, -1, ''), 0)
+            grid.Add(cb, 0)
+            self._extra_cbs[field] = cb
+
+        def add_num(field, label, gff_type, lo, hi, default=0):
+            grid.Add(wx.StaticText(panel, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
+            val = int(self._val(field, default) or 0)
+            sp = wx.SpinCtrl(panel, -1, min=lo, max=hi, initial=max(lo, min(hi, val)))
+            grid.Add(sp, 0)
+            self._extra_nums[field] = (sp, gff_type)
+
+        def add_txt(field, label, gff_type='CExoString', default=''):
+            grid.Add(wx.StaticText(panel, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
+            tc = wx.TextCtrl(panel, -1, str(self._val(field, default) or ''))
+            grid.Add(tc, 1, wx.EXPAND)
+            self._extra_texts[field] = (tc, gff_type)
+
+        def add_loc(field, label):
+            grid.Add(wx.StaticText(panel, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
+            tc = wx.TextCtrl(panel, -1, self._loc_text(field))
+            grid.Add(tc, 1, wx.EXPAND)
+            self._extra_locs[field] = tc
+
+        add_cb('Plot', 'Plot')
+        add_txt('Comment', 'Comment:', 'CExoString')
+
+        ln = self.list_name
+        if ln == 'Creature List':
+            add_loc('FirstName', 'First Name:')
+            add_loc('LastName', 'Last Name:')
+            add_txt('Conversation', 'Conversation:', 'ResRef')
+            add_num('FactionID', 'Faction ID:', 'WORD', 0, 65535, 1)
+            add_num('Appearance_Type', 'Appearance ID:', 'WORD', 0, 65535, 0)
+            add_num('PortraitId', 'Portrait ID:', 'WORD', 0, 65535, 0)
+            add_num('HitPoints', 'Hit Points:', 'SHORT', 1, 32767, 10)
+            add_num('CurrentHitPoints', 'Current HP:', 'SHORT', 1, 32767, 10)
+            add_num('MaxHitPoints', 'Max HP:', 'SHORT', 1, 32767, 10)
+            add_txt('ChallengeRating', 'Challenge Rating:', 'FLOAT', '1.0')
+            add_cb('IsImmortal', 'Immortal')
+            add_cb('Disarmable', 'Disarmable')
+            add_cb('Interruptable', 'Interruptable', 1)
+            add_cb('NoPermDeath', 'No Perm Death')
+            add_cb('Lootable', 'Lootable')
+        elif ln in ('Placeable List', 'Door List'):
+            add_txt('Conversation', 'Conversation:', 'ResRef')
+            add_num('Faction', 'Faction ID:', 'DWORD', 0, 65535, 1)
+            add_num('Appearance', 'Appearance ID:', 'DWORD', 0, 65535, 0)
+            add_num('HP', 'Hit Points:', 'SHORT', 1, 32767, 15)
+            add_num('CurrentHP', 'Current HP:', 'SHORT', 1, 32767, 15)
+            add_num('Hardness', 'Hardness:', 'BYTE', 0, 255, 5)
+            if ln == 'Placeable List':
+                add_cb('Useable', 'Useable', 1)
+                add_cb('HasInventory', 'Has Inventory')
+                add_cb('Static', 'Static')
+            else:
+                add_num('AnimationState', 'Door State (0=Closed,1=Open1,2=Open2):', 'BYTE', 0, 2, 0)
+            add_cb('Lockable', 'Lockable')
+            add_cb('Locked', 'Locked')
+            add_cb('KeyRequired', 'Key Required')
+            add_cb('AutoRemoveKey', 'Auto-Remove Key')
+            add_txt('KeyName', 'Key Tag:', 'CExoString')
+            add_num('OpenLockDC', 'Open Lock DC:', 'BYTE', 0, 255, 18)
+            add_num('CloseLockDC', 'Close Lock DC:', 'BYTE', 0, 255, 0)
+        elif ln == 'StoreList':
+            add_num('MarkUp', 'Mark Up (%):', 'INT', 0, 1000, 100)
+            add_num('MarkDown', 'Mark Down (%):', 'INT', 0, 1000, 50)
+            add_num('BM_MarkDown', 'Black Market Mark Down (%):', 'INT', 0, 1000, 25)
+            add_num('IdentifyPrice', 'Identify Price:', 'INT', -1, 100000, 100)
+            add_num('MaxBuyPrice', 'Max Buy Price:', 'INT', -1, 10000000, -1)
+            add_num('StoreGold', 'Store Gold:', 'INT', -1, 10000000, -1)
+            add_cb('BlackMarket', 'Black Market')
+        elif ln == 'Encounter List':
+            add_cb('Active', 'Active', 1)
+            add_cb('Reset', 'Respawns / Reset')
+            add_cb('PlayerOnly', 'Player Only', 1)
+            add_num('Respawns', 'Respawns (-1=Inf):', 'INT', -1, 1000, 0)
+            add_num('ResetTime', 'Reset Time (sec):', 'INT', 0, 86400, 1800)
+            add_num('MaxCreatures', 'Max Creatures:', 'INT', 1, 100, 4)
+            add_num('RecCreatures', 'Rec Creatures:', 'INT', 1, 100, 2)
+            add_num('DifficultyIndex', 'Difficulty Index:', 'INT', 0, 10, 1)
+            add_num('Faction', 'Faction ID:', 'DWORD', 0, 65535, 0)
+        elif ln == 'WaypointList':
+            add_cb('HasMapNote', 'Has Map Note')
+            add_cb('MapNoteEnabled', 'Map Note Enabled')
+            add_loc('MapNote', 'Map Note:')
+        elif ln == 'List':
+            add_num('StackSize', 'Stack Size:', 'WORD', 1, 999, 1)
+            add_num('Charges', 'Charges:', 'BYTE', 0, 255, 0)
+            add_num('AddCost', 'Additional Cost:', 'DWORD', 0, 10000000, 0)
+            add_cb('Identified', 'Identified', 1)
+            add_cb('Stolen', 'Stolen')
+            add_cb('Dropable', 'Dropable', 1)
+            add_cb('Cursed', 'Cursed')
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(grid, 1, wx.EXPAND | wx.ALL, 10)
+        panel.SetSizer(sizer)
+        self.notebook.AddPage(panel, 'Properties')
+
+    def _build_inventory_tab(self):
+        panel = wx.Panel(self.notebook)
+        self._inv_rows = list(read_instance_inventory(self._struct))
+        self._inv_list = wx.ListCtrl(panel, -1, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
+        self._inv_list.InsertColumn(0, 'Item ResRef', width=180)
+        self._inv_list.InsertColumn(1, 'Dropable', width=80)
+        self._inv_list.InsertColumn(2, 'Pickpocket', width=85)
+
+        add_row = wx.BoxSizer(wx.HORIZONTAL)
+        self._inv_res_ctrl = wx.TextCtrl(panel, -1, '')
+        self._inv_res_ctrl.SetHint('item_resref')
+        self._inv_drop_cb = wx.CheckBox(panel, -1, 'Drop')
+        self._inv_drop_cb.SetValue(True)
+        add_btn = wx.Button(panel, -1, 'Add', style=wx.BU_EXACTFIT)
+        del_btn = wx.Button(panel, -1, 'Remove', style=wx.BU_EXACTFIT)
+        add_btn.Bind(wx.EVT_BUTTON, self._on_inv_add)
+        del_btn.Bind(wx.EVT_BUTTON, self._on_inv_del)
+        add_row.Add(self._inv_res_ctrl, 1, wx.RIGHT, 4)
+        add_row.Add(self._inv_drop_cb, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        add_row.Add(add_btn, 0, wx.RIGHT, 4)
+        add_row.Add(del_btn, 0)
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(self._inv_list, 1, wx.EXPAND | wx.ALL, 8)
+        sizer.Add(add_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+        panel.SetSizer(sizer)
+        self._refresh_inv_list()
+        self.notebook.AddPage(panel, 'Inventory')
+
+    def _refresh_inv_list(self):
+        self._inv_list.DeleteAllItems()
+        for resref, drop, pick in self._inv_rows:
+            row = self._inv_list.InsertItem(self._inv_list.GetItemCount(), resref)
+            self._inv_list.SetItem(row, 1, 'Yes' if drop else 'No')
+            self._inv_list.SetItem(row, 2, 'Yes' if pick else 'No')
+
+    def _on_inv_add(self, _e):
+        res = self._inv_res_ctrl.GetValue().strip().lower()[:16]
+        if not res:
+            return
+        self._inv_rows.append((res, bool(self._inv_drop_cb.GetValue()), False))
+        self._inv_res_ctrl.SetValue('')
+        self._refresh_inv_list()
+
+    def _on_inv_del(self, _e):
+        sel = self._inv_list.GetFirstSelected()
+        if 0 <= sel < len(self._inv_rows):
+            self._inv_rows.pop(sel)
+            self._refresh_inv_list()
 
     def apply_changes(self):
         updates = [
@@ -403,6 +701,29 @@ class InstancePropertiesDialog(wx.Dialog):
                 updates.append((field, 'ResRef', tc.GetValue().strip()))
 
         updates.append(('VarTable', 'List', build_var_table(self.var_tab.get_rows())))
+
+        for field, cb in self._extra_cbs.items():
+            updates.append((field, 'BYTE', 1 if cb.GetValue() else 0))
+        for field, (sp, gff_type) in self._extra_nums.items():
+            updates.append((field, gff_type, int(sp.GetValue())))
+        for field, (tc, gff_type) in self._extra_texts.items():
+            raw = tc.GetValue().strip()
+            if gff_type == 'FLOAT':
+                updates.append((field, 'FLOAT', float(raw or 0.0)))
+            else:
+                updates.append((field, gff_type, raw))
+        for field, tc in self._extra_locs.items():
+            if field in self._struct.entries:
+                strref, pairs = normalize_loc_string(self._struct.entries[field][0])
+            else:
+                strref, pairs = -1, []
+            mapping = dict(pairs)
+            mapping[0] = tc.GetValue()
+            updates.append((field, 'CExoLocString', normalize_loc_string((strref, sorted(mapping.items())))))
+        for field, tc in self._script_ctrls.items():
+            updates.append((field, 'ResRef', tc.GetValue().strip()[:16]))
+        if self._inv_rows is not None:
+            updates.append(('ItemList', 'List', build_instance_inventory(self._inv_rows)))
         vt_out = {k: float(tc.GetValue()) for k, tc in self.vt_ctrls.items()}
         if (
             any(abs(vt_out[k] - 1.0) > 1e-4 for k in ('scale_x', 'scale_y', 'scale_z'))
