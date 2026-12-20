@@ -1,0 +1,311 @@
+"""Auto-hiding multi-tab document host wrapping ViewerNotebook instances."""
+
+import wx
+
+from .viewers import ViewerNotebook
+
+
+class DocumentTabsModel:
+    """wx-free state model for open document tabs and auto-hiding tab bar."""
+
+    def __init__(self):
+        self.entries = [None]
+        self.active_index = 0
+
+    @property
+    def tab_count(self):
+        return len(self.entries)
+
+    @property
+    def active_entry(self):
+        if not self.entries:
+            return None
+        return self.entries[max(0, min(self.active_index, len(self.entries) - 1))]
+
+    def is_tab_bar_visible(self):
+        return len(self.entries) > 1
+
+    def find_tab_by_key(self, entry_key):
+        for idx, ent in enumerate(self.entries):
+            if ent is not None and ent.key == entry_key:
+                return idx
+        return -1
+
+    def active_area_resref(self):
+        ent = self.active_entry
+        if ent is not None and str(getattr(ent, 'ext', '')).upper() in ('ARE', 'GIT'):
+            return str(ent.resref).lower()
+        return None
+
+    def open_entry(self, entry, new_tab=False):
+        """Decide how to open *entry* and update state.
+
+        Returns ``(action, index)`` where *action* is ``'switch'``,
+        ``'create'``, or ``'replace'``.
+        """
+        if entry is None:
+            return ('noop', self.active_index)
+        existing = self.find_tab_by_key(entry.key)
+        if existing != -1:
+            self.active_index = existing
+            return ('switch', existing)
+        if new_tab and self.active_entry is not None:
+            self.entries.append(entry)
+            self.active_index = len(self.entries) - 1
+            return ('create', self.active_index)
+        self.entries[self.active_index] = entry
+        return ('replace', self.active_index)
+
+    def select_tab(self, index):
+        if not self.entries:
+            return 0
+        self.active_index = max(0, min(int(index), len(self.entries) - 1))
+        return self.active_index
+
+    def close_tab(self, index):
+        """Close tab at *index*. Returns ``True`` if a tab was removed, ``False`` if cleared."""
+        if not (0 <= index < len(self.entries)):
+            return False
+        if len(self.entries) <= 1:
+            self.entries[0] = None
+            self.active_index = 0
+            return False
+        self.entries.pop(index)
+        if self.active_index >= len(self.entries):
+            self.active_index = len(self.entries) - 1
+        elif index < self.active_index:
+            self.active_index -= 1
+        return True
+
+    def close_tab_by_key(self, entry_key):
+        idx = self.find_tab_by_key(entry_key)
+        if idx != -1:
+            return self.close_tab(idx)
+        return False
+
+    def reset(self):
+        self.entries = [None]
+        self.active_index = 0
+
+    def tab_label(self, index, is_dirty_cb=None):
+        if not (0 <= index < len(self.entries)):
+            return '(Empty)'
+        ent = self.entries[index]
+        if ent is None:
+            return '(Empty)'
+        prefix = ''
+        if (is_dirty_cb is not None
+                and getattr(ent, 'source', None) == 'module'
+                and is_dirty_cb(ent.key)):
+            prefix = '* '
+        return prefix + ent.name
+
+
+class DocumentTabsPanel(wx.Panel):
+    """Host one or more :class:`ViewerNotebook` tabs with an auto-hiding top tab bar.
+
+    When only one tab is open, the top tab strip is hidden so single-document
+    viewing has zero extra chrome. Opening a second resource in a new tab shows
+    the strip with close (``×``) buttons and dirty ``*`` indicators.
+    """
+
+    def __init__(self, parent, strrefs=None, resources=None,
+                 on_open_resource=None, on_active_changed=None):
+        super().__init__(parent)
+        self._strrefs = strrefs
+        self._resources = resources
+        self._on_open_resource = on_open_resource
+        self._on_active_changed = on_active_changed
+        self._is_dirty_cb = None
+        self.model = DocumentTabsModel()
+
+        self.tab_bar = wx.Panel(self)
+        self._tab_bar_sizer = wx.BoxSizer(wx.HORIZONTAL)
+        self.tab_bar.SetSizer(self._tab_bar_sizer)
+        self.tab_bar.Hide()
+
+        self._content_sizer = wx.BoxSizer(wx.VERTICAL)
+        self._tabs = []
+        self._tab_buttons = []
+
+        root = wx.BoxSizer(wx.VERTICAL)
+        root.Add(self.tab_bar, 0, wx.EXPAND | wx.BOTTOM, 2)
+        root.Add(self._content_sizer, 1, wx.EXPAND)
+        self.SetSizer(root)
+
+        self._create_notebook(show=True)
+
+    # ------------------------------------------------------------------
+    # Properties & queries
+    # ------------------------------------------------------------------
+    @property
+    def active_notebook(self):
+        if not self._tabs:
+            self._create_notebook(show=True)
+        idx = max(0, min(self.model.active_index, len(self._tabs) - 1))
+        return self._tabs[idx]
+
+    @property
+    def tab_count(self):
+        return self.model.tab_count
+
+    @property
+    def active_index(self):
+        return self.model.active_index
+
+    def is_tab_bar_visible(self):
+        return bool(self.tab_bar.IsShown())
+
+    def find_tab_by_key(self, entry_key):
+        return self.model.find_tab_by_key(entry_key)
+
+    def active_area_resref(self):
+        return self.model.active_area_resref()
+
+    def find_3d_viewer_for_area(self, area_resref=None):
+        """Return ``(Area3DViewer, ViewerNotebook, page_idx)`` for *area_resref*."""
+        from .viewer_3d import Area3DViewer
+
+        target = str(area_resref).lower() if area_resref else self.active_area_resref()
+        candidates = [self.active_notebook] + [
+            nb for nb in self._tabs if nb is not self.active_notebook
+        ]
+        for nb in candidates:
+            ent = nb.current_entry
+            if target is not None:
+                if ent is None or str(getattr(ent, 'ext', '')).upper() not in ('ARE', 'GIT'):
+                    continue
+                if str(ent.resref).lower() != target:
+                    continue
+            for i in range(nb.GetPageCount()):
+                page = nb.GetPage(i)
+                if isinstance(page, Area3DViewer):
+                    return page, nb, i
+        return None, None, -1
+
+    # ------------------------------------------------------------------
+    # Tab lifecycle
+    # ------------------------------------------------------------------
+    def _create_notebook(self, show=True):
+        nb = ViewerNotebook(
+            self,
+            strrefs=self._strrefs,
+            resources=self._resources,
+            on_open_resource=self._on_open_resource,
+        )
+        nb.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self._on_inner_page_changed)
+        self._tabs.append(nb)
+        self._content_sizer.Add(nb, 1, wx.EXPAND)
+        nb.Show(show)
+        return nb
+
+    def _on_inner_page_changed(self, event):
+        if self._on_active_changed is not None:
+            self._on_active_changed()
+        event.Skip()
+
+    def _sync_visibility(self):
+        for idx, nb in enumerate(self._tabs):
+            nb.Show(idx == self.model.active_index)
+
+    def open_entry(self, entry, parsed, new_tab=False):
+        """Open *entry* in the active tab or in a new tab (deduplicating by key)."""
+        action, idx = self.model.open_entry(entry, new_tab=new_tab)
+        if action == 'noop':
+            return
+        if action == 'create':
+            nb = self._create_notebook(show=True)
+            nb.set_strrefs(self._strrefs)
+            nb.show_entry(entry, parsed)
+        elif action == 'replace':
+            nb = self._tabs[idx]
+            nb.set_strrefs(self._strrefs)
+            nb.show_entry(entry, parsed)
+        self._sync_visibility()
+        self._rebuild_tab_bar()
+        if self._on_active_changed is not None:
+            self._on_active_changed()
+
+    def select_tab(self, index):
+        self.model.select_tab(index)
+        self._sync_visibility()
+        self._rebuild_tab_bar()
+        if self._on_active_changed is not None:
+            self._on_active_changed()
+
+    def close_tab(self, index):
+        if not (0 <= index < len(self._tabs)):
+            return
+        removed = self.model.close_tab(index)
+        if not removed:
+            self._tabs[0].clear()
+        else:
+            nb = self._tabs.pop(index)
+            self._content_sizer.Detach(nb)
+            nb.Hide()
+            nb.Destroy()
+        self._sync_visibility()
+        self._rebuild_tab_bar()
+        if self._on_active_changed is not None:
+            self._on_active_changed()
+
+    def close_tab_by_key(self, entry_key):
+        idx = self.model.find_tab_by_key(entry_key)
+        if idx != -1:
+            self.close_tab(idx)
+
+    def reset(self):
+        """Close all extra tabs and clear the remaining tab (e.g. on archive open)."""
+        self.model.reset()
+        while len(self._tabs) > 1:
+            nb = self._tabs.pop()
+            self._content_sizer.Detach(nb)
+            nb.Hide()
+            nb.Destroy()
+        if self._tabs:
+            self._tabs[0].clear()
+            self._tabs[0].Show(True)
+        self._rebuild_tab_bar()
+        if self._on_active_changed is not None:
+            self._on_active_changed()
+
+    def set_strrefs(self, resolver):
+        self._strrefs = resolver
+        for nb in self._tabs:
+            nb.set_strrefs(resolver)
+
+    def refresh_tab_titles(self, is_dirty_cb=None):
+        if is_dirty_cb is not None:
+            self._is_dirty_cb = is_dirty_cb
+        self._rebuild_tab_bar()
+
+    # ------------------------------------------------------------------
+    # Tab bar rendering
+    # ------------------------------------------------------------------
+    def _rebuild_tab_bar(self):
+        show_bar = self.model.is_tab_bar_visible()
+        self._tab_bar_sizer.Clear(delete_windows=True)
+        self._tab_buttons = []
+
+        if show_bar:
+            for idx in range(len(self._tabs)):
+                label = self.model.tab_label(idx, self._is_dirty_cb)
+                btn = wx.Button(self.tab_bar, -1, label, style=wx.BU_EXACTFIT)
+                font = btn.GetFont()
+                if idx == self.model.active_index:
+                    font.MakeBold()
+                    btn.SetFont(font)
+                btn.Bind(wx.EVT_BUTTON, lambda _e, i=idx: self.select_tab(i))
+
+                close_btn = wx.Button(self.tab_bar, -1, '×', style=wx.BU_EXACTFIT)
+                close_btn.SetToolTip('Close tab')
+                close_btn.Bind(wx.EVT_BUTTON, lambda _e, i=idx: self.close_tab(i))
+
+                self._tab_bar_sizer.Add(btn, 0, wx.LEFT | wx.TOP | wx.BOTTOM, 2)
+                self._tab_bar_sizer.Add(close_btn, 0, wx.RIGHT | wx.TOP | wx.BOTTOM, 2)
+                self._tab_buttons.append((btn, close_btn))
+            self._tab_bar_sizer.AddStretchSpacer(1)
+
+        self.tab_bar.Show(show_bar)
+        self.tab_bar.Layout()
+        self.Layout()

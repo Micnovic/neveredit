@@ -25,6 +25,7 @@ from neveredit.util.nwn_paths import configured_nwn_dir, find_nwn_key
 
 from .archive import supported_extensions_label
 from .area_wizard_dialog import AreaWizardDialog, ResizeAreaDialog
+from .document_tabs import DocumentTabsPanel
 from .drop_target import ModuleDropTarget
 from .extraction import extract_entries
 from .find_in_module import FindInModuleDialog
@@ -205,16 +206,14 @@ class MainFrame(wx.Frame):
         left.SetSizer(left_sizer)
 
         right = wx.Panel(splitter)
-        self.viewers = ViewerNotebook(
+        self.doc_tabs = DocumentTabsPanel(
             right, strrefs=self.library.strrefs, resources=self.library,
             on_open_resource=self._open_resource_entry,
+            on_active_changed=self._on_active_document_changed,
         )
-        self.viewers.Bind(
-            wx.EVT_NOTEBOOK_PAGE_CHANGED,
-            lambda event: (self._update_edit_ui(), event.Skip()),
-        )
+        self.doc_tabs.refresh_tab_titles(self.library.workspace.is_dirty)
         right_sizer = wx.BoxSizer(wx.VERTICAL)
-        right_sizer.Add(self.viewers, 1, wx.EXPAND)
+        right_sizer.Add(self.doc_tabs, 1, wx.EXPAND)
         right.SetSizer(right_sizer)
 
         splitter.SplitVertically(left, right, 340)
@@ -229,6 +228,16 @@ class MainFrame(wx.Frame):
         self._build_menu_bar()
         self._build_toolbar()
         self._layout_status_gauge()
+
+    @property
+    def viewers(self):
+        return self.doc_tabs.active_notebook
+
+    def _on_active_document_changed(self):
+        if getattr(self, '_closing', False):
+            return
+        if hasattr(self, 'save_menu_item'):
+            self._update_edit_ui()
 
     def _build_menu_bar(self):
         menubar = wx.MenuBar()
@@ -750,6 +759,7 @@ class MainFrame(wx.Frame):
 
         if kind == 'open':
             self.library.workspace.clear()
+            self.doc_tabs.reset()
             path = result['path']
             self.prefs['LastModuleDir'] = os.path.dirname(path)
             recent = [p for p in (self.prefs.values.get('RecentModules') or [])
@@ -759,7 +769,7 @@ class MainFrame(wx.Frame):
             self.prefs.save()
             self._rebuild_recent_menu()
             self._update_title(path)
-            self.viewers.set_strrefs(self.library.strrefs)
+            self.doc_tabs.set_strrefs(self.library.strrefs)
             self._set_status(
                 'Opened {} ({} resources)'.format(os.path.basename(path), result['count']),
             )
@@ -772,8 +782,11 @@ class MainFrame(wx.Frame):
                 self._auto_attach_game()
 
         elif kind == 'parse':
-            self.viewers.set_strrefs(self.library.strrefs)
-            self.viewers.show_entry(result['entry'], result['parsed'])
+            self.doc_tabs.set_strrefs(self.library.strrefs)
+            self.doc_tabs.open_entry(
+                result['entry'], result['parsed'],
+                new_tab=bool(result.get('new_tab', False)),
+            )
             self._update_edit_ui()
             self._set_status('Viewing ' + result['entry'].name)
 
@@ -849,6 +862,7 @@ class MainFrame(wx.Frame):
             self._rebuild_module_tree()
         elif event.kind in ('dirty_changed', 'saved', 'reverted', 'cleared'):
             self.resource_list.Refresh()
+            self.doc_tabs.refresh_tab_titles(self.library.workspace.is_dirty)
 
     def _update_edit_ui(self):
         ws = self.library.workspace
@@ -1064,6 +1078,14 @@ class MainFrame(wx.Frame):
             return
         self._context_entry = entry
         menu = wx.Menu()
+        if entry is not None:
+            open_tab_item = menu.Append(wx.ID_ANY, 'Open in New Tab')
+            menu.Bind(
+                wx.EVT_MENU,
+                lambda _e, ent=entry: self._open_resource_entry(ent, new_tab=True),
+                open_tab_item,
+            )
+            menu.AppendSeparator()
         menu.Append(self.new_resource_menu_id, 'New Resource...')
         if entry is not None:
             is_area_pair = str(getattr(entry, 'ext', '')).upper() in ('ARE', 'GIT')
@@ -1326,7 +1348,7 @@ class MainFrame(wx.Frame):
         except Exception as exc:
             wx.MessageBox(str(exc), 'Rename Error', wx.OK | wx.ICON_ERROR, self)
             return
-        self.viewers.clear()
+        self.doc_tabs.close_tab_by_key(entry.key)
         self._set_status('Renamed to ' + renamed.name)
 
     def on_delete_resource(self, event):
@@ -1346,7 +1368,7 @@ class MainFrame(wx.Frame):
         except Exception as exc:
             wx.MessageBox(str(exc), 'Delete Error', wx.OK | wx.ICON_ERROR, self)
             return
-        self.viewers.clear()
+        self.doc_tabs.close_tab_by_key(entry.key)
         self._set_status('Deleted ' + entry.name)
 
     def on_import_erf(self, event):
@@ -1485,12 +1507,12 @@ class MainFrame(wx.Frame):
             self,
         )
 
-    def _open_resource_entry(self, entry):
+    def _open_resource_entry(self, entry, new_tab=False):
         if entry is None:
             return
         parsed = self.library.parse_entry(entry)
-        self.viewers.set_strrefs(self.library.strrefs)
-        self.viewers.show_entry(entry, parsed)
+        self.doc_tabs.set_strrefs(self.library.strrefs)
+        self.doc_tabs.open_entry(entry, parsed, new_tab=new_tab)
         self._update_edit_ui()
         self._set_status('Viewing ' + entry.name)
 
