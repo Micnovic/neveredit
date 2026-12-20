@@ -335,6 +335,15 @@ class ConversationEditorPanel(wx.Panel):
         self.tree.AppendColumn('Speaker', width=140)
         self.tree.AppendColumn('Script', width=140)
         self.tree.AppendColumn('Comment', width=180)
+        self._dragged_node = None
+        if self.editable and hasattr(wx.dataview, 'EVT_DATAVIEW_ITEM_BEGIN_DRAG'):
+            try:
+                self.tree.EnableDragSource(wx.DataFormat(wx.DF_UNICODETEXT))
+                self.tree.EnableDropTarget(wx.DataFormat(wx.DF_UNICODETEXT))
+                self.tree.Bind(wx.dataview.EVT_DATAVIEW_ITEM_BEGIN_DRAG, self._on_tree_begin_drag)
+                self.tree.Bind(wx.dataview.EVT_DATAVIEW_ITEM_DROP, self._on_tree_drop)
+            except Exception:
+                pass
         self._populate_tree(model)
 
         outer = wx.BoxSizer(wx.VERTICAL)
@@ -872,6 +881,23 @@ class ConversationEditorPanel(wx.Panel):
             return
         if self.workspace.redo(self.entry.key, source=self):
             self.reload_tree()
+
+    def _on_tree_begin_drag(self, event):
+        item = event.GetItem()
+        node = self.tree.GetItemData(item) if item and item.IsOk() else None
+        if node is None:
+            event.Veto()
+            return
+        self._dragged_node = node
+        event.SetDataObject(wx.TextDataObject(node.label))
+
+    def _on_tree_drop(self, event):
+        item = event.GetItem()
+        target = self.tree.GetItemData(item) if item and item.IsOk() else None
+        src = getattr(self, '_dragged_node', None)
+        self._dragged_node = None
+        if src is not None and target is not None:
+            self.drop_node_on(src, target)
 
     def drop_node_on(self, source_node, target_node):
         """Reorder sibling nodes or link *source_node* under opposite-role *target_node*."""

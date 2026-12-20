@@ -214,6 +214,9 @@ class SceneModelInstance:
     palette: Optional[Tuple[int, ...]] = None
     door_state: int = 0
     is_door: bool = False
+    vt_scale: Tuple[float, float, float] = (1.0, 1.0, 1.0)
+    vt_rotate: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    vt_translate: Tuple[float, float, float] = (0.0, 0.0, 0.0)
 
     @property
     def position(self):
@@ -399,6 +402,9 @@ def build_area_scene_model(area):
                 object_index=index,
                 door_state=anim_state if kind_str == 'door' else 0,
                 is_door=(kind_str == 'door'),
+                vt_scale=getattr(obj, 'vt_scale', (1.0, 1.0, 1.0)),
+                vt_rotate=getattr(obj, 'vt_rotate', (0.0, 0.0, 0.0)),
+                vt_translate=getattr(obj, 'vt_translate', (0.0, 0.0, 0.0)),
             ))
 
     return AreaSceneModel(

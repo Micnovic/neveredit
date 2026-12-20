@@ -1930,10 +1930,58 @@ class Area3DViewer(wx.Panel):
             factor = max(0.1, 1.0 + (dx - dy) * 0.005)
             drag['live_scale'] = factor
 
+    def _apply_visual_transform_gizmo(self, drag, dx, dy):
+        from neveredit.edit.area_commands import EditVisualTransformCommand, read_visual_transform
+        if not self.can_edit_git:
+            return
+        indices = self._active_object_indices()
+        if not indices:
+            return
+        mode = drag['mode']
+        axis = drag.get('axis') or 'z'
+        cmds = []
+        for idx in indices:
+            obj = self.area_model.objects[idx]
+            path = GFFPath((FieldStep(obj.list_name), ListItemStep(obj.list_index)))
+            struct = resolve_node(self.git_gff, path).value
+            vt = read_visual_transform(struct)
+            if mode == 'rotate':
+                delta_deg = dx * 0.6
+                if axis == 'rx':
+                    vt['rotate_x'] = (vt['rotate_x'] + delta_deg) % 360.0
+                elif axis == 'ry':
+                    vt['rotate_y'] = (vt['rotate_y'] + delta_deg) % 360.0
+                else:
+                    vt['rotate_z'] = (vt['rotate_z'] + delta_deg) % 360.0
+            elif mode == 'scale':
+                factor = max(0.1, 1.0 + (dx - dy) * 0.005)
+                if axis == 'x':
+                    vt['scale_x'] = max(0.05, min(20.0, vt['scale_x'] * factor))
+                elif axis == 'y':
+                    vt['scale_y'] = max(0.05, min(20.0, vt['scale_y'] * factor))
+                else:
+                    vt['scale_z'] = max(0.05, min(20.0, vt['scale_z'] * factor))
+            elif mode == 'move':
+                step = (dx - dy) * 0.02
+                if axis == 'x':
+                    vt['translate_x'] += step
+                elif axis == 'y':
+                    vt['translate_y'] += step
+                else:
+                    vt['translate_z'] += step
+            cmds.append(EditVisualTransformCommand(self.git_gff, obj.list_name, obj.list_index, vt))
+        if cmds:
+            cmd = cmds[0] if len(cmds) == 1 else CompoundCommand(cmds, label='Visual Transform')
+            self.workspace.execute_command(self.git_key, cmd, source=self)
+            self.refresh_from_models(preserve_camera=True)
+
     def _commit_gizmo_drag(self, drag, end_x, end_y):
         dx = end_x - drag['start'][0]
         dy = end_y - drag['start'][1]
         if abs(dx) <= 2 and abs(dy) <= 2:
+            return
+        if self._gizmo_style == 'visual_transform':
+            self._apply_visual_transform_gizmo(drag, dx, dy)
             return
         mode = drag['mode']
         if mode == 'move':

@@ -33,7 +33,7 @@ from OpenGL.GL import (
     glEnableClientState, glEnd, glFogf, glFogfv, glFogi, glGenBuffers, glGenTextures, glGetBoolean,
     glInitNames, glIsEnabled, glLightf, glLightfv, glLineWidth, glLoadIdentity, glLoadName, glMatrixMode,
     glNormalPointer, glOrtho, glPixelStorei, glPopMatrix, glPushMatrix, glPushName,
-    glRenderMode, glRotatef, glSelectBuffer, glTexCoord2f, glTexCoordPointer,
+    glRenderMode, glRotatef, glScalef, glSelectBuffer, glTexCoord2f, glTexCoordPointer,
     glTexImage2D, glTexParameteri, glTranslatef, glVertex3f, glVertexPointer,
     glViewport,
 )
@@ -418,6 +418,34 @@ class GLRenderer:
             glVertex3f(tri.v1[0], tri.v1[1], tri.v1[2] + z_off)
             glVertex3f(tri.v2[0], tri.v2[1], tri.v2[2] + z_off)
         glEnd()
+        glDepthMask(GL_TRUE)
+        glDisable(GL_BLEND)
+
+    @staticmethod
+    def _draw_projected_shadows(instances, atmosphere=None):
+        """Render soft translucent ground shadow discs under placed scene objects."""
+        if not instances:
+            return
+        is_night = bool(atmosphere and atmosphere.get('lighting_mode') == 'night')
+        ox_off, oy_off = (0.35, 0.35) if is_night else (-0.30, -0.25)
+        alpha = 0.22 if is_night else 0.30
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        glDepthMask(GL_FALSE)
+        glColor4f(0.02, 0.02, 0.05, alpha)
+        segs = 14
+        for inst in instances:
+            if inst.object_index is None:
+                continue
+            sx = float(getattr(inst, 'vt_scale', (1.0, 1.0, 1.0))[0] or 1.0)
+            r = 0.65 * max(0.3, sx)
+            cx, cy, cz = inst.x + ox_off, inst.y + oy_off, inst.z + 0.04
+            glBegin(GL_TRIANGLE_FAN)
+            glVertex3f(cx, cy, cz)
+            for i in range(segs + 1):
+                a = 2.0 * math.pi * i / segs
+                glVertex3f(cx + r * math.cos(a), cy + r * math.sin(a), cz)
+            glEnd()
         glDepthMask(GL_TRUE)
         glDisable(GL_BLEND)
 
@@ -1379,10 +1407,19 @@ class GLRenderer:
             ]
             if opaque:
                 glPushMatrix()
-                glTranslatef(instance.x, instance.y, instance.z)
+                vtx, vty, vtz = getattr(instance, 'vt_translate', (0.0, 0.0, 0.0))
+                glTranslatef(instance.x + vtx, instance.y + vty, instance.z + vtz)
                 door_state = int(getattr(instance, 'door_state', 0) or 0)
                 door_angle = 85.0 if door_state == 1 else (-85.0 if door_state == 2 else 0.0)
-                glRotatef(instance.bearing + door_angle, 0.0, 0.0, 1.0)
+                vrx, vry, vrz = getattr(instance, 'vt_rotate', (0.0, 0.0, 0.0))
+                glRotatef(instance.bearing + door_angle + vrz, 0.0, 0.0, 1.0)
+                if abs(vry) > 1e-4:
+                    glRotatef(vry, 0.0, 1.0, 0.0)
+                if abs(vrx) > 1e-4:
+                    glRotatef(vrx, 1.0, 0.0, 0.0)
+                vsx, vsy, vsz = getattr(instance, 'vt_scale', (1.0, 1.0, 1.0))
+                if abs(vsx - 1.0) > 1e-4 or abs(vsy - 1.0) > 1e-4 or abs(vsz - 1.0) > 1e-4:
+                    glScalef(vsx, vsy, vsz)
                 if picking and object_index is not None:
                     glLoadName(encode_pick_name(
                         'object', object_index, tile_count,

@@ -72,6 +72,9 @@ class MapObject:
     list_name: str = ''
     list_index: int = -1
     animation_state: int = 0
+    vt_scale: Tuple[float, float, float] = (1.0, 1.0, 1.0)
+    vt_rotate: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    vt_translate: Tuple[float, float, float] = (0.0, 0.0, 0.0)
 
     @property
     def model_resref(self):
@@ -333,8 +336,19 @@ def _map_objects(root, width, height, resolver, object_models=None):
                 list_name=label,
                 list_index=list_index,
                 animation_state=anim_state,
+                **_extract_vt_kwargs(struct),
             ))
     return objects
+
+
+def _extract_vt_kwargs(struct):
+    from neveredit.edit.area_commands import read_visual_transform
+    vt = read_visual_transform(struct)
+    return {
+        'vt_scale': (vt['scale_x'], vt['scale_y'], vt['scale_z']),
+        'vt_rotate': (vt['rotate_x'], vt['rotate_y'], vt['rotate_z']),
+        'vt_translate': (vt['translate_x'], vt['translate_y'], vt['translate_z']),
+    }
 
 
 def _clamp_tile(position, size):

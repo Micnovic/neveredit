@@ -500,7 +500,29 @@ class InventoryPanel(wx.Panel):
             w, h = resolve_item_grid_size(res, resources=self.resources)
             model.add_item(res, w=w, h=h, page=0, x=px, y=py)
         dlg = wx.Dialog(self, -1, '2D Inventory Grid (10x6)', size=(380, 310))
-        canvas = InventoryGridCanvas(dlg, model, editable=self.editable)
+
+        def _on_item_moved(idx, grid_item):
+            if not self.editable or not (0 <= idx < len(structs)):
+                return
+            import copy
+            new_structs = copy.deepcopy(structs)
+            st = new_structs[idx]
+            if 'Repos_PosX' in st.entries:
+                st.entries['Repos_PosX'] = (int(grid_item.x), st.entries['Repos_PosX'][1])
+            else:
+                st.add('Repos_PosX', int(grid_item.x), 'WORD')
+            if 'Repos_PosY' in st.entries:
+                st.entries['Repos_PosY'] = (int(grid_item.y), st.entries['Repos_PosY'][1])
+            else:
+                st.add('Repos_PosY', int(grid_item.y), 'WORD')
+            structs[:] = new_structs
+            execute_gff_updates(
+                self.gff, [(self.list_field, 'List', new_structs)],
+                entry=self.entry, workspace=self.workspace, source=self,
+                label='Move Inventory Grid Item',
+            )
+
+        canvas = InventoryGridCanvas(dlg, model, editable=self.editable, on_moved=_on_item_moved)
         s = wx.BoxSizer(wx.VERTICAL)
         s.Add(canvas, 1, wx.EXPAND | wx.ALL, 6)
         s.Add(dlg.CreateButtonSizer(wx.CLOSE), 0, wx.ALIGN_RIGHT | wx.ALL, 6)
