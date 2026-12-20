@@ -167,7 +167,7 @@ class GLRenderer:
 
     def render(self, scene, camera, width, height, textures=True, models=False,
                draft_polygon=None, walkmesh=None, overlays=None, atmosphere=None,
-               hidden_categories=None, tilefade=False, anim_time=0.0):
+               hidden_categories=None, tilefade=False, anim_time=0.0, shadows=False):
         """Draw *scene* from *camera* into the current GL context."""
         self._anim_time = float(anim_time or 0.0)
         hidden_cats = set(hidden_categories or ())
@@ -212,6 +212,8 @@ class GLRenderer:
         if walkmesh:
             self._draw_walkmesh(walkmesh)
         aspect = max(1, width) / max(1, height)
+        if shadows:
+            self._draw_projected_shadows(scene.model_instances, atmosphere=atmosphere)
         self._draw_objects(
             scene, skip=model_backed_objects, camera=camera, aspect=aspect,
             hidden_categories=hidden_cats,
@@ -775,6 +777,8 @@ class GLRenderer:
                 hidden_categories=hidden_cats, tilefade=tilefade,
             )
         aspect = max(1, width) / max(1, height)
+        if shadows:
+            self._draw_projected_shadows(scene.model_instances, atmosphere=atmosphere)
         self._draw_objects(
             scene, picking=True, skip=model_backed_objects,
             camera=camera, aspect=aspect,

@@ -631,3 +631,80 @@ class CreatureWizardDialog(wx.Dialog):
             appearance=self.app_ctrl.GetValue(),
             faction_id=self.fac_ctrl.GetValue(),
         )
+
+
+def collect_area_transition_targets(library):
+    """Return ``[(area_resref, list_name, idx, tag, label), ...]`` for module doors/triggers/waypoints."""
+    out = []
+    if library is None:
+        return out
+    kind_labels = (
+        ('Door List', 'Door'),
+        ('TriggerList', 'Trigger'),
+        ('WaypointList', 'Waypoint'),
+    )
+    for git_entry in library.list_entries(extension='GIT', source='module'):
+        area = git_entry.resref.lower()
+        doc = library.workspace.get_document(git_entry.key) if hasattr(library, 'workspace') else None
+        gff = doc.model if doc is not None else library.parse_entry(git_entry)
+        if gff is None or gff.getRoot() is None:
+            continue
+        root = gff.getRoot()
+        for lname, klabel in kind_labels:
+            items = root.entries.get(lname, ([],))[0] or []
+            for idx, st in enumerate(items):
+                if not isinstance(st, GFFStruct):
+                    continue
+                tag = str(st.entries.get('Tag', ('',))[0] or '').strip()
+                if tag:
+                    label = '{} — {} #{} ({})'.format(area, klabel, idx, tag)
+                    out.append((area, lname, idx, tag, label))
+    return out
+
+
+class AreaTransitionWizardDialog(wx.Dialog):
+    """Aurora-style Area Transition Wizard linking two doors/triggers/waypoints."""
+
+    def __init__(self, parent, library):
+        super().__init__(parent, title='Area Transition Wizard', size=(500, 230))
+        self.library = library
+        all_targets = collect_area_transition_targets(library)
+        self._src_targets = [t for t in all_targets if t[1] in ('Door List', 'TriggerList')]
+        self._dst_targets = list(all_targets)
+
+        grid = wx.FlexGridSizer(cols=2, vgap=8, hgap=8)
+        grid.AddGrowableCol(1, 1)
+
+        self.src_choice = wx.Choice(self, -1, choices=[t[4] for t in self._src_targets])
+        self.dst_choice = wx.Choice(self, -1, choices=[t[4] for t in self._dst_targets])
+        if self._src_targets:
+            self.src_choice.SetSelection(0)
+        if self._dst_targets:
+            self.dst_choice.SetSelection(min(1, len(self._dst_targets) - 1))
+        self.bidir_cb = wx.CheckBox(self, -1, 'Bidirectional link (when destination is Door/Trigger)')
+        self.bidir_cb.SetValue(True)
+
+        grid.Add(wx.StaticText(self, -1, 'Source (Door/Trigger):'), 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(self.src_choice, 1, wx.EXPAND)
+        grid.Add(wx.StaticText(self, -1, 'Destination:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        grid.Add(self.dst_choice, 1, wx.EXPAND)
+        grid.Add(wx.StaticText(self, -1, ''), 0)
+        grid.Add(self.bidir_cb, 0)
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(grid, 1, wx.EXPAND | wx.ALL, 12)
+        sizer.Add(self.CreateButtonSizer(wx.OK | wx.CANCEL), 0, wx.ALIGN_RIGHT | wx.ALL, 10)
+        self.SetSizer(sizer)
+        self.CentreOnParent()
+
+    def apply_link(self, source=None):
+        si = self.src_choice.GetSelection()
+        di = self.dst_choice.GetSelection()
+        if not (0 <= si < len(self._src_targets)) or not (0 <= di < len(self._dst_targets)):
+            raise ValueError('Select both source and destination objects.')
+        sa, sl, sidx, _, _ = self._src_targets[si]
+        da, dl, didx, _, _ = self._dst_targets[di]
+        return link_area_transition(
+            self.library, sa, sl, sidx, da, dl, didx,
+            bidirectional=self.bidir_cb.GetValue(), source=source,
+        )

@@ -112,6 +112,7 @@ class Area3DViewer(wx.Panel):
         self._grid_enabled = False
         self._hidden_categories = set()
         self._tilefade_enabled = False
+        self._shadows_enabled = False
         self._walkmesh_tris = None
         self._selection = None
         self._selected_objects = set()
@@ -873,6 +874,9 @@ class Area3DViewer(wx.Panel):
         if event.ControlDown() and code in (ord('D'), ord('d')):
             self.duplicate_selected_objects()
             return
+        if event.ControlDown() and code in (ord('X'), ord('x')):
+            self.cut_selected_objects()
+            return
         if code == wx.WXK_DELETE:
             self._on_delete_selected_object(None)
             return
@@ -1149,6 +1153,7 @@ class Area3DViewer(wx.Panel):
                 atmosphere=self._build_atmosphere() if self._atmosphere_enabled else None,
                 hidden_categories=self._hidden_categories,
                 tilefade=self._tilefade_enabled,
+                shadows=self._shadows_enabled,
             )
             self.canvas.SwapBuffers()
         event.Skip()
@@ -2351,6 +2356,17 @@ class Area3DViewer(wx.Panel):
             self._hidden_categories.add(category)
         self.canvas.Refresh()
 
+    def _toggle_shadows(self):
+        self._shadows_enabled = not self._shadows_enabled
+        self.canvas.Refresh()
+
+    def cut_selected_objects(self):
+        """Copy selected objects to the shared cross-area clipboard and delete them."""
+        if not self.can_edit_git:
+            return
+        self._on_copy_selected_object(None)
+        self._on_delete_selected_object(None)
+
     def set_tilefade(self, enabled):
         self._tilefade_enabled = bool(enabled)
         self.canvas.Refresh()
@@ -2363,6 +2379,13 @@ class Area3DViewer(wx.Panel):
             wx.EVT_MENU,
             lambda _e: self.set_tilefade(not self._tilefade_enabled),
             tf_item,
+        )
+        sh_item = menu.AppendCheckItem(wx.ID_ANY, 'Projected Shadows')
+        sh_item.Check(self._shadows_enabled)
+        menu.Bind(
+            wx.EVT_MENU,
+            lambda _e: self._toggle_shadows(),
+            sh_item,
         )
         for env_cat, env_lbl in (
             ('weather', 'Weather (Rain/Snow)'),
@@ -2604,7 +2627,17 @@ class Area3DViewer(wx.Panel):
                 mi_sp = menu.Append(wx.ID_ANY, 'Add Spawn Point Here')
                 menu.Bind(wx.EVT_MENU, lambda _e: self._on_add_spawn_point_at(obj, x, y), mi_sp)
 
+            if getattr(obj, 'footprint', None) and self.can_edit_git:
+                mi_av = menu.Append(wx.ID_ANY, 'Add Polygon Vertex')
+                menu.Bind(wx.EVT_MENU, lambda _e, oi=obj_idx: self.insert_polygon_vertex(oi), mi_av)
+                mi_dv = menu.Append(wx.ID_ANY, 'Delete Last Polygon Vertex')
+                menu.Bind(wx.EVT_MENU, lambda _e, oi=obj_idx: self.delete_polygon_vertex(oi), mi_dv)
+
             menu.AppendSeparator()
+            mi_cut = menu.Append(wx.ID_ANY, 'Cut\tCtrl+X')
+            menu.Bind(wx.EVT_MENU, lambda _e: self.cut_selected_objects(), mi_cut)
+            if not self.can_edit_git:
+                mi_cut.Enable(False)
             mi_copy = menu.Append(wx.ID_ANY, 'Copy')
             menu.Bind(wx.EVT_MENU, self._on_copy_selected_object, mi_copy)
             mi_del = menu.Append(wx.ID_ANY, 'Delete')

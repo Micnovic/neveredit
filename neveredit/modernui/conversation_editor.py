@@ -994,6 +994,13 @@ class ConversationEditorPanel(wx.Panel):
                 mdl = resolve_creature_model_resref(gff, self.resources)
                 if mdl:
                     self._speaker_preview.set_model(mdl)
+                    anim_kw = {
+                        28: 'talk', 29: 'talk', 30: 'talk', 31: 'talk',
+                        32: 'taunt', 33: 'greet', 34: 'listen', 35: 'bow',
+                        36: 'salute', 37: 'vict', 38: 'drink', 39: 'read',
+                    }.get(int(getattr(node, 'animation', 0) or 0))
+                    if anim_kw and hasattr(self._speaker_preview, 'select_animation_by_keyword'):
+                        self._speaker_preview.select_animation_by_keyword(anim_kw)
 
     def _on_export_text(self, _event=None):
         if self.gff is None:

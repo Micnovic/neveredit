@@ -378,14 +378,17 @@ class MainFrame(wx.Frame):
         self.plot_wiz_menu_id = wx.NewIdRef()
         self.item_wiz_menu_id = wx.NewIdRef()
         self.creature_wiz_menu_id = wx.NewIdRef()
+        self.transition_wiz_menu_id = wx.NewIdRef()
         self.Bind(wx.EVT_MENU, self.on_module_wizard, id=self.module_wiz_menu_id)
         self.Bind(wx.EVT_MENU, self.on_plot_wizard, id=self.plot_wiz_menu_id)
         self.Bind(wx.EVT_MENU, self.on_item_wizard, id=self.item_wiz_menu_id)
         self.Bind(wx.EVT_MENU, self.on_creature_wizard, id=self.creature_wiz_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_area_transition_wizard, id=self.transition_wiz_menu_id)
         module_menu.Append(self.module_wiz_menu_id, 'Module Wizard...')
         module_menu.Append(self.plot_wiz_menu_id, 'Plot Wizard...')
         module_menu.Append(self.item_wiz_menu_id, 'Item Wizard...')
         module_menu.Append(self.creature_wiz_menu_id, 'Creature Wizard...')
+        module_menu.Append(self.transition_wiz_menu_id, 'Area Transition Wizard...')
         self.find_refs_menu_item = module_menu.Append(self.find_refs_menu_id, 'Find References...')
         self.find_orphans_menu_item = module_menu.Append(self.find_orphans_menu_id, 'Find Unused Resources...')
         module_menu.AppendSeparator()
@@ -1889,6 +1892,21 @@ class MainFrame(wx.Frame):
         self._rebuild_module_tree()
         self._open_resource_entry(entry)
         self._set_status('Created creature ' + entry.name)
+
+    def on_area_transition_wizard(self, event):
+        if self.library.erf is None:
+            return
+        from .aurora_wizards import AreaTransitionWizardDialog
+        dlg = AreaTransitionWizardDialog(self, self.library)
+        try:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            dlg.apply_link(source=self)
+            self._set_status('Linked area transition.')
+        except Exception as exc:
+            wx.MessageBox(str(exc), 'Area Transition Wizard', wx.OK | wx.ICON_ERROR, self)
+        finally:
+            dlg.Destroy()
 
     def on_build_module(self, event):
         if self.library.erf is None:

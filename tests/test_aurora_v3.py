@@ -130,3 +130,9 @@ def test_multi_document_undo_transaction_and_area_transition_and_creature_wizard
     npc = create_creature_from_wizard('town_guard', first_name='Captain', target_level=5)
     assert npc.getRoot().entries['TemplateResRef'][0] == 'town_guard'
     assert npc.getRoot().entries['ClassList'][0][0].entries['ClassLevel'][0] == 5
+
+    # Area Transition targets collector
+    from neveredit.modernui.aurora_wizards import collect_area_transition_targets
+    targets = collect_area_transition_targets(lib)
+    tags = {t[3] for t in targets}
+    assert 'DOOR_A' in tags and 'DOOR_B' in tags

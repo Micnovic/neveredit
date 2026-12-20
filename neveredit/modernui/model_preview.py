@@ -117,6 +117,22 @@ class ModelPreview3D(wx.Panel):
         if self.canvas is not None:
             self.canvas.Refresh()
 
+    def select_animation_by_keyword(self, keyword):
+        """Select the first animation whose name contains *keyword* (case-insensitive)."""
+        if self.anim_choice is None or not keyword:
+            return False
+        needle = str(keyword).strip().lower()
+        for idx in range(1, self.anim_choice.GetCount()):
+            name = self.anim_choice.GetString(idx)
+            if needle in name.lower():
+                self.anim_choice.SetSelection(idx)
+                self._anim_name = name
+                self._anim_time = 0.0
+                if self.canvas is not None:
+                    self.canvas.Refresh()
+                return True
+        return False
+
     def _on_anim_selected(self, _event=None):
         if self.anim_choice is None:
             return
