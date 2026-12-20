@@ -15,6 +15,49 @@ from .preview_widgets import (
 from .twoda_resolver import TwoDAResolver
 
 
+ARMOR_PART_FIELDS = (
+    ('ArmorPart_Neck', 'Neck'),
+    ('ArmorPart_Torso', 'Torso'),
+    ('ArmorPart_Belt', 'Belt'),
+    ('ArmorPart_Pelvis', 'Pelvis'),
+    ('ArmorPart_Robe', 'Robe'),
+    ('ArmorPart_LShoul', 'L Shoulder'),
+    ('ArmorPart_RShoul', 'R Shoulder'),
+    ('ArmorPart_LBicep', 'L Bicep'),
+    ('ArmorPart_RBicep', 'R Bicep'),
+    ('ArmorPart_LFArm', 'L Forearm'),
+    ('ArmorPart_RFArm', 'R Forearm'),
+    ('ArmorPart_LHand', 'L Hand'),
+    ('ArmorPart_RHand', 'R Hand'),
+    ('ArmorPart_LThigh', 'L Thigh'),
+    ('ArmorPart_RThigh', 'R Thigh'),
+    ('ArmorPart_LShin', 'L Shin'),
+    ('ArmorPart_RShin', 'R Shin'),
+    ('ArmorPart_LFoot', 'L Foot'),
+    ('ArmorPart_RFoot', 'R Foot'),
+)
+
+_MODEL_TYPE_LABELS = {
+    'simple': 'Simple (1-Part)',
+    'layered': 'Layered',
+    'composite': 'Composite (3-Part)',
+    'armor': 'Armor (19-Part)',
+}
+
+
+def classify_item_model_type(twoda, base_item_id):
+    """Return ``'simple'``, ``'layered'``, ``'composite'``, or ``'armor'`` from ``baseitems.2da``."""
+    bid = int(base_item_id or 0)
+    if twoda is not None:
+        try:
+            raw = str(twoda.cell('baseitems', bid, 'ModelType') or '').strip()
+            if raw in ('0', '1', '2', '3'):
+                return ('simple', 'layered', 'composite', 'armor')[int(raw)]
+        except Exception:
+            pass
+    return 'armor' if bid == 16 else 'composite'
+
+
 def estimate_item_cost(base_cost, props, add_cost=0):
     """Estimate NWN item GP cost from base cost, property count/cost values, and add_cost."""
     prop_bonus = sum(max(1, int(p[3]) + 1) * 250 for p in (props or ()))
@@ -277,6 +320,10 @@ class ItemEditorPanel(wx.Panel):
 
     def _build_appearance_tab(self, nb):
         panel = wx.Panel(nb)
+        self.model_type_label = wx.StaticText(panel, -1, 'Model Type: Composite (3-Part)')
+        self.model_type_label.SetFont(self.model_type_label.GetFont().Bold())
+
+        self.model_parts_panel = wx.Panel(panel)
         grid = wx.FlexGridSizer(cols=2, vgap=6, hgap=10)
         self.app_ctrls = {}
         for field, label in (
@@ -284,12 +331,32 @@ class ItemEditorPanel(wx.Panel):
             ('ModelPart2', 'Model Part 2 (Middle):'),
             ('ModelPart3', 'Model Part 3 (Bottom):'),
         ):
-            grid.Add(wx.StaticText(panel, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
-            ctrl = wx.SpinCtrl(panel, -1, min=0, max=255, initial=max(0, min(255, int(self._val(field, 0) or 0))))
+            grid.Add(wx.StaticText(self.model_parts_panel, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
+            ctrl = wx.SpinCtrl(
+                self.model_parts_panel, -1, min=0, max=255,
+                initial=max(0, min(255, int(self._val(field, 0) or 0))),
+            )
             ctrl.Enable(self.editable)
             ctrl.Bind(wx.EVT_SPINCTRL, lambda _e: self._refresh_previews())
             grid.Add(ctrl, 0)
             self.app_ctrls[field] = ctrl
+        self.model_parts_panel.SetSizer(grid)
+
+        self.armor_panel = wx.ScrolledWindow(panel, size=(-1, 210))
+        self.armor_panel.SetScrollRate(0, 12)
+        agrid = wx.FlexGridSizer(cols=4, vgap=4, hgap=8)
+        self.armor_ctrls = {}
+        for field, label in ARMOR_PART_FIELDS:
+            agrid.Add(wx.StaticText(self.armor_panel, -1, label + ':'), 0, wx.ALIGN_CENTER_VERTICAL)
+            ctrl = wx.SpinCtrl(
+                self.armor_panel, -1, min=0, max=255,
+                initial=max(0, min(255, int(self._val(field, 0) or 0))),
+                size=(60, -1),
+            )
+            ctrl.Enable(self.editable)
+            agrid.Add(ctrl, 0)
+            self.armor_ctrls[field] = ctrl
+        self.armor_panel.SetSizer(agrid)
 
         plt_initial = {fn: int(self._val(fn, 0) or 0) for fn, _, _ in ITEM_PLT_FIELDS}
         self.plt_picker = PLTColorPickerPanel(
@@ -300,21 +367,32 @@ class ItemEditorPanel(wx.Panel):
             self.app_ctrls[fn] = self.plt_picker.get_ctrl(fn)
 
         left_col = wx.BoxSizer(wx.VERTICAL)
-        left_col.Add(grid, 0, wx.ALL, 8)
+        left_col.Add(self.model_type_label, 0, wx.LEFT | wx.TOP, 8)
+        left_col.Add(self.model_parts_panel, 0, wx.ALL, 8)
+        left_col.Add(self.armor_panel, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
         left_col.Add(wx.StaticText(panel, -1, 'PLT Colors:'), 0, wx.LEFT | wx.TOP, 8)
         left_col.Add(self.plt_picker, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
 
         self.model_preview = create_model_preview(panel, resources=self.resources, size=(220, 220))
 
         body = wx.BoxSizer(wx.HORIZONTAL)
-        body.Add(left_col, 0, wx.EXPAND)
-        body.Add(self.model_preview, 1, wx.EXPAND | wx.ALL, 8)
+        body.Add(left_col, 1, wx.EXPAND)
+        body.Add(self.model_preview, 0, wx.EXPAND | wx.ALL, 8)
         panel.SetSizer(body)
         nb.AddPage(panel, 'Appearance')
         self._refresh_previews()
 
     def _refresh_previews(self):
         base_id = max(0, self._parse_id(self.base_item_ctrl, 0))
+        mtype = classify_item_model_type(self.twoda, base_id)
+        has_armor_fields = any(f in self._root.entries for f, _ in ARMOR_PART_FIELDS)
+        is_armor = (mtype == 'armor') or has_armor_fields
+        if hasattr(self, 'model_type_label'):
+            self.model_type_label.SetLabel('Model Type: {}'.format(_MODEL_TYPE_LABELS.get(mtype, mtype)))
+        if hasattr(self, 'armor_panel') and hasattr(self, 'model_parts_panel'):
+            self.armor_panel.Show(is_armor)
+            self.model_parts_panel.Show(not is_armor)
+            self.armor_panel.GetParent().Layout()
         part1 = int(self.app_ctrls['ModelPart1'].GetValue()) if 'ModelPart1' in self.app_ctrls else int(self._val('ModelPart1', 1) or 1)
         if hasattr(self, 'icon_preview'):
             item_cls = self.twoda.cell('baseitems', base_id, 'ItemClass')
@@ -355,6 +433,9 @@ class ItemEditorPanel(wx.Panel):
             ('PropertiesList', 'List', prop_structs),
         ]
         for field, ctrl in self.app_ctrls.items():
+            if field in self._root.entries or int(ctrl.GetValue()) != 0:
+                updates.append((field, 'BYTE', int(ctrl.GetValue())))
+        for field, ctrl in getattr(self, 'armor_ctrls', {}).items():
             if field in self._root.entries or int(ctrl.GetValue()) != 0:
                 updates.append((field, 'BYTE', int(ctrl.GetValue())))
         return execute_gff_updates(
