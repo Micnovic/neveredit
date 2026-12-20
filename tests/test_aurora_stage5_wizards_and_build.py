@@ -42,3 +42,35 @@ def test_script_wizard_conditional_and_action_builders():
     assert 'GiveXPToCreature(oPC, 300);' in act
     assert 'AddJournalQuestEntry("q_goblin", 100, oPC);' in act
     assert 'ActionPlayAnimation(ANIMATION_FIREFORGET_VICTORY1);' in act
+
+
+def test_plot_wizard_quest_types_and_journal_sync():
+    from neveredit.modernui.aurora_wizards import (
+        append_plot_to_journal_gff,
+        build_plot_resources,
+    )
+
+    fetch_res = build_plot_resources('q_fetch', 'Lost Crown', quest_type='fetch')
+    assert len(fetch_res) == 5
+
+    kill_res = build_plot_resources('q_kill', 'Slay Boss', quest_type='kill', target_name='Orc Chief')
+    assert len(kill_res) == 7
+    assert any(r.endswith('_tg') and ext == 'UTC' for r, ext, _ in kill_res)
+    assert any(r.endswith('_kd') and ext == 'NSS' for r, ext, _ in kill_res)
+
+    deliv_res = build_plot_resources('q_deliv', 'Secret Letter', quest_type='deliver', target_name='Captain')
+    assert len(deliv_res) == 6
+    assert any(r.endswith('_rc') and ext == 'UTC' for r, ext, _ in deliv_res)
+
+    jrl = GFFFile()
+    jrl.rootStructure = GFFStruct(0xFFFFFFFF)
+    jrl.rootStructure.add('Categories', [], 'List')
+
+    assert append_plot_to_journal_gff(jrl, 'q_kill', 'Slay Boss', quest_type='kill', xp_reward=300) is True
+    assert append_plot_to_journal_gff(jrl, 'q_kill', 'Slay Boss', quest_type='kill', xp_reward=300) is False
+    cats = jrl.getRoot().entries['Categories'][0]
+    assert len(cats) == 1
+    assert cats[0].entries['Tag'][0] == 'q_kill'
+    assert cats[0].entries['XP'][0] == 300
+    entries = cats[0].entries['EntryList'][0]
+    assert [e.entries['ID'][0] for e in entries] == [10, 100]

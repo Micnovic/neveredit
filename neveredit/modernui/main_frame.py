@@ -1959,18 +1959,37 @@ class MainFrame(wx.Frame):
         if self.library.erf is None:
             wx.MessageBox('Open a module first.', 'Plot Wizard', wx.OK | wx.ICON_INFORMATION, self)
             return
-        from .aurora_wizards import PlotWizardDialog
+        from .aurora_wizards import (
+            PlotWizardDialog,
+            _gff_to_bytes,
+            _make_gff,
+            append_plot_to_journal_gff,
+        )
         dlg = PlotWizardDialog(self)
         try:
             if dlg.ShowModal() != wx.ID_OK:
                 return
             items = dlg.build_resources()
+            qparams = dlg.quest_params()
         finally:
             dlg.Destroy()
         for resref, ext, raw in items:
             self.library.add_module_resource(resref, ext, raw)
-        self._refresh_tree_and_list()
-        self._set_status('Plot Wizard created {} resource(s).'.format(len(items)))
+        jrl_entry = self.library.find_entry('module', 'JRL')
+        jrl_gff = self.library.parse_entry(jrl_entry) if jrl_entry is not None else _make_gff('JRL ', {'Categories': ([], 'List')})
+        if jrl_gff is not None and append_plot_to_journal_gff(
+            jrl_gff,
+            quest_tag=qparams['quest_tag'],
+            quest_name=qparams['quest_name'],
+            quest_type=qparams['quest_type'],
+            item_name=qparams['item_name'],
+            target_name=qparams['target_name'],
+            xp_reward=qparams['xp_reward'],
+        ):
+            self.library.add_module_resource('module', 'JRL', _gff_to_bytes(jrl_gff))
+        self._request_filter(select_first=False)
+        self._rebuild_module_tree()
+        self._set_status('Plot Wizard created {} resource(s) and updated module.jrl.'.format(len(items)))
 
     def on_item_wizard(self, _event):
         if self.library.erf is None:
