@@ -132,6 +132,9 @@ class EditAreaTileCommand(Command):
         main_light2=None,
         src_light1=None,
         src_light2=None,
+        anim_loop1=None,
+        anim_loop2=None,
+        anim_loop3=None,
     ):
         self._gff = are_gff
         self._path = GFFPath((FieldStep('Tile_List'), ListItemStep(int(tile_index))))
@@ -145,6 +148,9 @@ class EditAreaTileCommand(Command):
             ('Tile_MainLight2', main_light2),
             ('Tile_SrcLight1', src_light1),
             ('Tile_SrcLight2', src_light2),
+            ('Tile_AnimLoop1', anim_loop1),
+            ('Tile_AnimLoop2', anim_loop2),
+            ('Tile_AnimLoop3', anim_loop3),
         ):
             if new_val is not None and field_name in struct.entries:
                 old_val, type_id = struct.entries[field_name]
@@ -153,6 +159,8 @@ class EditAreaTileCommand(Command):
                     iv = iv % 4
                 elif 'Light' in field_name:
                     iv = max(0, min(255, iv))
+                elif 'AnimLoop' in field_name:
+                    iv = 1 if iv else 0
                 if iv != old_val:
                     self._changes.append((field_name, old_val, iv, type_id))
         self.affected_path = self._path

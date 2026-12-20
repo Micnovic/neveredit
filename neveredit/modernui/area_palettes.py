@@ -68,7 +68,13 @@ class TilePalettePanel(wx.Panel):
         opts_sizer.Add(wx.StaticText(self, -1, 'H:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
         self.height_spin = wx.SpinCtrl(self, -1, value='0', min=0, max=5, size=(56, -1))
         self.height_spin.Bind(wx.EVT_SPINCTRL, self._on_option_changed)
-        opts_sizer.Add(self.height_spin, 0)
+        opts_sizer.Add(self.height_spin, 0, wx.RIGHT, 8)
+
+        opts_sizer.Add(wx.StaticText(self, -1, 'Size:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        self.brush_size_choice = wx.Choice(self, -1, choices=['1x1', '2x2', '3x3'])
+        self.brush_size_choice.SetSelection(0)
+        self.brush_size_choice.Bind(wx.EVT_CHOICE, self._on_option_changed)
+        opts_sizer.Add(self.brush_size_choice, 0)
 
         self.light_slot_row = wx.Panel(self)
         ls_sizer = wx.BoxSizer(wx.HORIZONTAL)
@@ -126,6 +132,10 @@ class TilePalettePanel(wx.Panel):
     @property
     def current_height(self):
         return int(self.height_spin.GetValue())
+
+    @property
+    def current_brush_size(self):
+        return max(1, min(3, self.brush_size_choice.GetSelection() + 1))
 
     def _on_search_cancel(self, _event):
         self.search.SetValue('')
@@ -339,7 +349,7 @@ class AreaPalettePanel(wx.Panel):
 
     def __init__(self, parent, catalog=None, resources=None, resolver=None,
                  on_select_tile=None, on_select_object=None, on_select_mode=None,
-                 git_gff=None, workspace=None, git_key=None):
+                 on_blueprint_action=None, git_gff=None, workspace=None, git_key=None):
         super().__init__(parent)
         self._on_select_mode = on_select_mode
 
@@ -360,7 +370,7 @@ class AreaPalettePanel(wx.Panel):
         )
         self.object_palette = ObjectPalettePanel(
             self.notebook, resources=resources, resolver=resolver,
-            on_select=on_select_object,
+            on_select=on_select_object, on_blueprint_action=on_blueprint_action,
         )
         self.inspector = ObjectInspectorPanel(
             self.notebook, git_gff=git_gff, workspace=workspace, git_key=git_key,

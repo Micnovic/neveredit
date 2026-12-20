@@ -111,10 +111,23 @@ class TileLightsDialog(wx.Dialog):
             grid.Add(ctrl, 1, wx.EXPAND)
             self.ctrls[field] = ctrl
 
+        self.anim_cbs = {}
+        anim_row = wx.BoxSizer(wx.HORIZONTAL)
+        for field, label in (
+            ('Tile_AnimLoop1', 'Anim Loop 1'),
+            ('Tile_AnimLoop2', 'Anim Loop 2'),
+            ('Tile_AnimLoop3', 'Anim Loop 3'),
+        ):
+            cb = wx.CheckBox(self, -1, label)
+            cb.SetValue(bool(int(st.entries.get(field, (1,))[0] or 0)))
+            anim_row.Add(cb, 0, wx.RIGHT, 10)
+            self.anim_cbs[field] = cb
+
         btns = self.CreateButtonSizer(wx.OK | wx.CANCEL)
         self.Bind(wx.EVT_BUTTON, self._on_ok, id=wx.ID_OK)
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(grid, 1, wx.EXPAND | wx.ALL, 12)
+        sizer.Add(anim_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 12)
         sizer.Add(btns, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
         self.SetSizer(sizer)
         self.CentreOnParent()
@@ -133,6 +146,9 @@ class TileLightsDialog(wx.Dialog):
             main_light2=self._selected_color_id('Tile_MainLight2'),
             src_light1=self._selected_color_id('Tile_SrcLight1'),
             src_light2=self._selected_color_id('Tile_SrcLight2'),
+            anim_loop1=1 if self.anim_cbs['Tile_AnimLoop1'].GetValue() else 0,
+            anim_loop2=1 if self.anim_cbs['Tile_AnimLoop2'].GetValue() else 0,
+            anim_loop3=1 if self.anim_cbs['Tile_AnimLoop3'].GetValue() else 0,
         )
         if not cmd._changes:
             return None

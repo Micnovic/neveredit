@@ -331,3 +331,18 @@ def paint_raw_tile(area_model, x, y, tile_id, orientation=0, tile_height=None):
     gidx = _grid_index(area_model.width, x, y)
     h = int(tile_height) if tile_height is not None else int(area_model.tiles[gidx].height)
     return [TileEdit(gidx, int(tile_id), int(orientation) % 4, h)]
+
+
+def expand_brush_footprint(gx, gy, brush_size, width, height):
+    """Return all valid ``(tx, ty)`` tile coordinates for a ``brush_size x brush_size`` brush."""
+    size = max(1, min(3, int(brush_size or 1)))
+    if size == 1:
+        coords = [(int(gx), int(gy))]
+    elif size == 2:
+        coords = [(int(gx) + dx, int(gy) + dy) for dy in (0, 1) for dx in (0, 1)]
+    else:
+        coords = [(int(gx) + dx, int(gy) + dy) for dy in (-1, 0, 1) for dx in (-1, 0, 1)]
+    return [
+        (tx, ty) for tx, ty in coords
+        if 0 <= tx < int(width) and 0 <= ty < int(height)
+    ]

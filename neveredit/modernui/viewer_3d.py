@@ -278,6 +278,7 @@ class Area3DViewer(wx.Panel):
                 on_select_tile=self._on_palette_tile_selected,
                 on_select_object=self._on_palette_object_selected,
                 on_select_mode=self.set_select_mode,
+                on_blueprint_action=self._on_palette_blueprint_action,
                 git_gff=self.git_gff,
                 workspace=self.workspace,
                 git_key=self.git_key,
@@ -663,16 +664,79 @@ class Area3DViewer(wx.Panel):
         else:
             self.palette_panel.set_tool_label('Place: {}'.format(label))
 
-    def paint_tile_at(self, gx, gy, brush_kind, brush_obj, orientation=0, height=None):
+    def _on_palette_blueprint_action(self, action, category_key, resref):
+        spec = CATEGORY_BY_KEY.get(category_key)
+        if spec is None or self.resources is None:
+            return
+        top = self.GetTopLevelParent()
+        open_fn = getattr(top, '_open_resource_entry', None)
+        if action == 'new':
+            dlg = wx.TextEntryDialog(self, 'New {} ResRef (<=16 chars):'.format(spec.label), 'New Blueprint', 'new_' + spec.key)
+            if dlg.ShowModal() == wx.ID_OK:
+                from neveredit.edit import create_template_resource, validate_resref
+                try:
+                    clean = validate_resref(dlg.GetValue())
+                    raw = create_template_resource(clean, spec.blueprint_ext)
+                    entry = self.resources.add_module_resource(clean, spec.blueprint_ext, raw)
+                    if self.palette_panel is not None:
+                        self.palette_panel.object_palette.set_resources(self.resources, self.resolver)
+                    if callable(open_fn) and entry is not None:
+                        open_fn(entry)
+                except Exception as exc:
+                    wx.MessageBox(str(exc), 'New Blueprint Error', wx.OK | wx.ICON_ERROR, self)
+            dlg.Destroy()
+            return
+        if not resref:
+            return
+        entry = self.resources.find_entry(resref, spec.blueprint_ext)
+        if entry is None:
+            return
+        if action == 'edit':
+            if callable(open_fn):
+                open_fn(entry)
+        elif action == 'copy':
+            dlg = wx.TextEntryDialog(self, 'New ResRef for copy of {}:'.format(entry.name), 'Edit Copy', (entry.resref[:12] + '_cpy')[:16])
+            if dlg.ShowModal() == wx.ID_OK:
+                try:
+                    created = self.resources.duplicate_module_resource(entry, dlg.GetValue())
+                    if self.palette_panel is not None:
+                        self.palette_panel.object_palette.set_resources(self.resources, self.resolver)
+                    if callable(open_fn) and created is not None:
+                        open_fn(created)
+                except Exception as exc:
+                    wx.MessageBox(str(exc), 'Edit Copy Error', wx.OK | wx.ICON_ERROR, self)
+            dlg.Destroy()
+        elif action == 'delete' and getattr(entry, 'source', None) == 'module':
+            if wx.MessageBox('Delete blueprint {}?'.format(entry.name), 'Delete Blueprint', wx.YES_NO | wx.ICON_WARNING, self) == wx.YES:
+                try:
+                    self.resources.delete_module_resource(entry)
+                    if self.palette_panel is not None:
+                        self.palette_panel.object_palette.set_resources(self.resources, self.resolver)
+                except Exception as exc:
+                    wx.MessageBox(str(exc), 'Delete Blueprint Error', wx.OK | wx.ICON_ERROR, self)
+
+    def paint_tile_at(self, gx, gy, brush_kind, brush_obj, orientation=0, height=None, brush_size=1):
         """Apply a tile brush at grid cell ``(gx, gy)`` via ``BatchEditAreaTilesCommand``."""
         if not self.can_edit_are:
             return False
         catalog = self._tileset_catalog
         if brush_kind == 'terrain':
-            edits = paint_terrain(
-                self.area_model, catalog, gx, gy, brush_obj.name,
-                tile_height=height, rng=random,
-            )
+            from .autotile import expand_brush_footprint
+            bsize = int(brush_size or 1)
+            if bsize > 1:
+                w = int(self.area_model.width or 0)
+                h_map = int(self.area_model.height or 0)
+                edits = []
+                for tx, ty in expand_brush_footprint(gx, gy, bsize, w, h_map):
+                    edits.extend(paint_terrain(
+                        self.area_model, catalog, tx, ty, brush_obj.name,
+                        tile_height=height, rng=random,
+                    ))
+            else:
+                edits = paint_terrain(
+                    self.area_model, catalog, gx, gy, brush_obj.name,
+                    tile_height=height, rng=random,
+                )
             label = 'Paint terrain {}'.format(brush_obj.label or brush_obj.name)
         elif brush_kind == 'crosser':
             edits = paint_crosser(
@@ -2167,7 +2231,11 @@ class Area3DViewer(wx.Panel):
                 if hit is not None and hit[0] == 'tile':
                     tile = self.scene.tiles[hit[1]]
                     kind, brush_obj, ori, h = self._active_tile_brush
-                    self.paint_tile_at(tile.x, tile.y, kind, brush_obj, orientation=ori, height=h)
+                    bsize = (
+                        self.palette_panel.tile_palette.current_brush_size
+                        if self.palette_panel is not None else 1
+                    )
+                    self.paint_tile_at(tile.x, tile.y, kind, brush_obj, orientation=ori, height=h, brush_size=bsize)
                 return
             if self._tool_mode == 'draw_polygon' and self._active_object_brush is not None:
                 plane_z = 0.0
