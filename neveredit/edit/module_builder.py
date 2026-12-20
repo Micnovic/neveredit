@@ -100,6 +100,8 @@ def build_module_report(
                     ))
 
     # Validate module.ifo
+    entry_area = ''
+    listed_areas = []
     ifo_entry = library.find_entry('module', 'IFO')
     if ifo_entry is None:
         report.issues.append(BuildIssue('error', 'module.ifo', 'Missing module.ifo'))
@@ -107,7 +109,7 @@ def build_module_report(
         ifo_gff = library.parse_entry(ifo_entry)
         if isinstance(ifo_gff, GFFFile) and ifo_gff.getRoot() is not None:
             root = ifo_gff.getRoot()
-            entry_area = str(root.entries.get('Mod_Entry_Area', ('',))[0] or '').strip()
+            entry_area = str(root.entries.get('Mod_Entry_Area', ('',))[0] or '').strip().lower()
             if not entry_area:
                 report.issues.append(BuildIssue('warning', 'module.ifo', 'Mod_Entry_Area is empty'))
             elif library.find_entry(entry_area, 'ARE') is None:
@@ -124,30 +126,17 @@ def build_module_report(
 
             for item in (root.entries.get('Mod_Area_list', ([],))[0] or []):
                 if isinstance(item, GFFStruct):
-                    aname = str(item.entries.get('Area_Name', ('',))[0] or '').strip()
-                    if aname and library.find_entry(aname, 'ARE') is None:
-                        report.issues.append(BuildIssue(
-                            'error', 'module.ifo', 'Listed area {!r} is missing .are'.format(aname),
-                        ))
+                    aname = str(item.entries.get('Area_Name', ('',))[0] or '').strip().lower()
+                    if aname:
+                        listed_areas.append(aname)
+                        if library.find_entry(aname, 'ARE') is None:
+                            report.issues.append(BuildIssue(
+                                'error', 'module.ifo', 'Listed area {!r} is missing .are'.format(aname),
+                            ))
 
-    # Validate GIT conversation references
-    for git_entry in library.list_entries(extension='GIT', source='module'):
-        git_gff = library.parse_entry(git_entry)
-        if not isinstance(git_gff, GFFFile) or git_gff.getRoot() is None:
-            continue
-        root = git_gff.getRoot()
-        for list_name in ('Creature List', 'Placeable List', 'Door List'):
-            for inst in (root.entries.get(list_name, ([],))[0] or []):
-                if not isinstance(inst, GFFStruct):
-                    continue
-                conv = str(inst.entries.get('Conversation', ('',))[0] or '').strip()
-                if conv and library.find_entry(conv, 'DLG') is None:
-                    report.issues.append(BuildIssue(
-                        'warning', git_entry.name,
-                        'Object {!r} references missing dialogue {!r}'.format(
-                            inst.entries.get('Tag', ('?',))[0], conv,
-                        ),
-                    ))
+    # Validate GIT conversation references, transitions, scripts, inventory/encounter refs & reachability
+    _check_transitions_and_reachability(library, report, entry_area, listed_areas)
+    _check_object_scripts_and_refs(library, report)
 
     # Check duplicate tags
     for tag, names in find_duplicate_tags(library).items():
@@ -157,6 +146,140 @@ def build_module_report(
         ))
 
     return report
+
+
+def _script_exists(library, script_ref):
+    ref = str(script_ref or '').strip().lower()
+    if not ref:
+        return True
+    return (
+        library.find_entry(ref, 'NCS') is not None
+        or library.find_entry(ref, 'NSS') is not None
+    )
+
+
+def _check_struct_scripts_and_refs(library, report, resource_name, struct, ext_hint=''):
+    entries = getattr(struct, 'entries', None) or {}
+    tag = str(entries.get('Tag', ('?',))[0] or '?')
+    for fname, (val, _ftype) in entries.items():
+        if isinstance(val, str) and (fname.startswith('Script') or fname.startswith('On')):
+            sref = val.strip()
+            if sref and not _script_exists(library, sref):
+                report.issues.append(BuildIssue(
+                    'warning', resource_name,
+                    'Object {!r} ({}) references missing script {!r}'.format(tag, fname, sref),
+                ))
+    # Inventory items (UTC / UTP / UTM)
+    for item in (entries.get('ItemList', ([],))[0] or []):
+        if isinstance(item, GFFStruct):
+            ires = str(item.entries.get('InventoryRes', ('',))[0] or '').strip().lower()
+            if ires and library.find_entry(ires, 'UTI') is None:
+                report.issues.append(BuildIssue(
+                    'warning', resource_name,
+                    'Object {!r} inventory references missing item {!r}'.format(tag, ires),
+                ))
+    # Encounter creatures (UTE)
+    if ext_hint == 'UTE' or 'CreatureList' in entries:
+        for cre in (entries.get('CreatureList', ([],))[0] or []):
+            if isinstance(cre, GFFStruct):
+                cres = str(cre.entries.get('ResRef', ('',))[0] or '').strip().lower()
+                if cres and library.find_entry(cres, 'UTC') is None:
+                    report.issues.append(BuildIssue(
+                        'warning', resource_name,
+                        'Encounter {!r} references missing creature {!r}'.format(tag, cres),
+                    ))
+
+
+def _check_transitions_and_reachability(library, report, entry_area, listed_areas):
+    target_tag_to_areas = {}
+    transitions = []  # (src_area, git_name, obj_tag, target_tag)
+
+    for git_entry in library.list_entries(extension='GIT', source='module'):
+        git_gff = library.parse_entry(git_entry)
+        if not isinstance(git_gff, GFFFile) or git_gff.getRoot() is None:
+            continue
+        root = git_gff.getRoot()
+        area_ref = git_entry.resref.lower()
+
+        for list_name in ('Door List', 'WaypointList'):
+            for inst in (root.entries.get(list_name, ([],))[0] or []):
+                if isinstance(inst, GFFStruct):
+                    t = str(inst.entries.get('Tag', ('',))[0] or '').strip()
+                    if t:
+                        target_tag_to_areas.setdefault(t, set()).add(area_ref)
+
+        for list_name in ('Door List', 'TriggerList'):
+            for inst in (root.entries.get(list_name, ([],))[0] or []):
+                if isinstance(inst, GFFStruct):
+                    linked = str(inst.entries.get('LinkedTo', ('',))[0] or '').strip()
+                    if linked:
+                        otag = str(inst.entries.get('Tag', ('?',))[0] or '?')
+                        transitions.append((area_ref, git_entry.name, otag, linked))
+
+    graph = {}
+    for src_area, git_name, otag, target_tag in transitions:
+        dst_areas = target_tag_to_areas.get(target_tag)
+        if not dst_areas:
+            report.issues.append(BuildIssue(
+                'warning', git_name,
+                'Transition {!r} links to missing target tag {!r}'.format(otag, target_tag),
+            ))
+        else:
+            graph.setdefault(src_area, set()).update(dst_areas)
+
+    if entry_area and len(listed_areas) > 1:
+        visited = {entry_area}
+        queue = [entry_area]
+        while queue:
+            cur = queue.pop(0)
+            for nxt in graph.get(cur, ()):
+                if nxt not in visited:
+                    visited.add(nxt)
+                    queue.append(nxt)
+        for area_ref in listed_areas:
+            if area_ref not in visited:
+                report.issues.append(BuildIssue(
+                    'warning', '{}.are'.format(area_ref),
+                    'Area {!r} is unreachable from entry area {!r}'.format(area_ref, entry_area),
+                ))
+
+
+def _check_object_scripts_and_refs(library, report):
+    # Placed GIT instances (conversations + scripts + inventories)
+    for git_entry in library.list_entries(extension='GIT', source='module'):
+        git_gff = library.parse_entry(git_entry)
+        if not isinstance(git_gff, GFFFile) or git_gff.getRoot() is None:
+            continue
+        root = git_gff.getRoot()
+        for list_name in (
+            'Creature List', 'Placeable List', 'Door List',
+            'TriggerList', 'Encounter List', 'StoreList',
+        ):
+            for inst in (root.entries.get(list_name, ([],))[0] or []):
+                if not isinstance(inst, GFFStruct):
+                    continue
+                if list_name in ('Creature List', 'Placeable List', 'Door List'):
+                    conv = str(inst.entries.get('Conversation', ('',))[0] or '').strip()
+                    if conv and library.find_entry(conv, 'DLG') is None:
+                        report.issues.append(BuildIssue(
+                            'warning', git_entry.name,
+                            'Object {!r} references missing dialogue {!r}'.format(
+                                inst.entries.get('Tag', ('?',))[0], conv,
+                            ),
+                        ))
+                _check_struct_scripts_and_refs(library, report, git_entry.name, inst)
+
+    # Module blueprints & area scripts
+    for entry in library.list_entries(source='module'):
+        ext = entry.ext.upper()
+        if ext not in ('ARE', 'UTC', 'UTP', 'UTD', 'UTT', 'UTE', 'UTM'):
+            continue
+        try:
+            gff = library.parse_entry(entry)
+        except Exception:
+            continue
+        if isinstance(gff, GFFFile) and gff.getRoot() is not None:
+            _check_struct_scripts_and_refs(library, report, entry.name, gff.getRoot(), ext_hint=ext)
 
 
 def find_nwn_executable(nwn_dir=None) -> Optional[str]:

@@ -74,3 +74,70 @@ def test_plot_wizard_quest_types_and_journal_sync():
     assert cats[0].entries['XP'][0] == 300
     entries = cats[0].entries['EntryList'][0]
     assert [e.entries['ID'][0] for e in entries] == [10, 100]
+
+
+def test_build_module_aurora_validations():
+    from neveredit.edit.module_builder import build_module_report
+
+    def _gff(fields):
+        g = GFFFile()
+        r = GFFStruct(0xFFFFFFFF)
+        for k, (v, t) in fields.items():
+            r.add(k, v, t)
+        g.rootStructure = r
+        return g
+
+    a1_ref = GFFStruct(6); a1_ref.add('Area_Name', 'area_start', 'ResRef')
+    a2_ref = GFFStruct(6); a2_ref.add('Area_Name', 'area_cave', 'ResRef')
+    a3_ref = GFFStruct(6); a3_ref.add('Area_Name', 'area_island', 'ResRef')
+    ifo = _gff({
+        'Mod_Entry_Area': ('area_start', 'ResRef'),
+        'Mod_Area_list': ([a1_ref, a2_ref, a3_ref], 'List'),
+    })
+
+    # area_start has a valid door to area_cave, a broken door, and a creature with missing script & item
+    d_ok = GFFStruct(8); d_ok.add('Tag', 'D_TO_CAVE', 'CExoString'); d_ok.add('LinkedTo', 'WP_CAVE_IN', 'CExoString')
+    d_bad = GFFStruct(8); d_bad.add('Tag', 'D_BROKEN', 'CExoString'); d_bad.add('LinkedTo', 'WP_NOWHERE', 'CExoString')
+    inv = GFFStruct(0); inv.add('InventoryRes', 'missing_sword', 'ResRef')
+    cre = GFFStruct(4); cre.add('Tag', 'GUARD', 'CExoString'); cre.add('ScriptHeartbeat', 'missing_hb', 'ResRef'); cre.add('ItemList', [inv], 'List')
+    git_start = _gff({'Door List': ([d_ok, d_bad], 'List'), 'Creature List': ([cre], 'List')})
+
+    wp_in = GFFStruct(5); wp_in.add('Tag', 'WP_CAVE_IN', 'CExoString')
+    git_cave = _gff({'WaypointList': ([wp_in], 'List')})
+    git_island = _gff({})
+
+    enc_c = GFFStruct(0); enc_c.add('ResRef', 'missing_orc', 'ResRef')
+    ute = _gff({'Tag': ('ENC_1', 'CExoString'), 'CreatureList': ([enc_c], 'List')})
+
+    store = {
+        ('module', 'IFO'): ifo,
+        ('area_start', 'ARE'): _gff({}),
+        ('area_cave', 'ARE'): _gff({}),
+        ('area_island', 'ARE'): _gff({}),
+        ('area_start', 'GIT'): git_start,
+        ('area_cave', 'GIT'): git_cave,
+        ('area_island', 'GIT'): git_island,
+        ('enc_1', 'UTE'): ute,
+    }
+
+    def _entry(r, e):
+        return SimpleNamespace(resref=r, ext=e, name='{}.{}'.format(r, e.lower()), source='module')
+
+    entries = [_entry(r, e) for (r, e) in store]
+    lib = SimpleNamespace(
+        erf=object(),
+        find_entry=lambda r, e: _entry(r.lower(), e.upper()) if (r.lower(), e.upper()) in store else None,
+        list_entries=lambda extension=None, source=None: [
+            ent for ent in entries if (extension is None or ent.ext == extension.upper())
+        ],
+        parse_entry=lambda ent: store[(ent.resref, ent.ext)],
+    )
+
+    report = build_module_report(lib, compile_scripts=False)
+    msgs = [i.message for i in report.issues]
+    assert any('WP_NOWHERE' in m for m in msgs)
+    assert any('area_island' in m and 'unreachable' in m for m in msgs)
+    assert not any('area_cave' in m and 'unreachable' in m for m in msgs)
+    assert any('missing_hb' in m for m in msgs)
+    assert any('missing_sword' in m for m in msgs)
+    assert any('missing_orc' in m for m in msgs)
