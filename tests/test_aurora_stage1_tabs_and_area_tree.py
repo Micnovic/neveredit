@@ -97,6 +97,67 @@ def test_document_tabs_active_area_tracking():
 def test_main_frame_and_document_tabs_import():
     import neveredit.modernui.document_tabs as dt
     import neveredit.modernui.main_frame as mf
+    import neveredit.modernui.viewer_3d as v3d
 
     assert hasattr(dt, 'DocumentTabsPanel')
     assert hasattr(mf, 'MainFrame')
+    assert hasattr(v3d.Area3DViewer, 'focus_object')
+    assert hasattr(v3d.Area3DViewer, 'open_object_properties')
+
+
+def test_extract_area_contents_and_find_object_index():
+    from neveredit.file.GFFFile import GFFFile, GFFStruct
+    from neveredit.modernui.area_contents_model import (
+        extract_area_contents,
+        find_object_index,
+    )
+    from neveredit.modernui.area_map_model import MapObject
+
+    git = GFFFile()
+    root = GFFStruct(0xFFFFFFFF)
+    git.rootStructure = root
+
+    cre = GFFStruct(4)
+    cre.add('TemplateResRef', 'nw_goblin', 'ResRef')
+    cre.add('Tag', 'GOBLIN_BOSS', 'CExoString')
+    cre.add('FirstName', (-1, [(0, 'Grik')]), 'CExoLocString')
+    cre.add('LastName', (-1, [(0, 'Chief')]), 'CExoLocString')
+    root.add('Creature List', [cre], 'List')
+
+    door = GFFStruct(8)
+    door.add('TemplateResRef', 'nw_door_normal', 'ResRef')
+    door.add('Tag', 'TAVERN_DOOR', 'CExoString')
+    door.add('LocName', (-1, [(0, 'Tavern Door')]), 'CExoLocString')
+    root.add('Door List', [door], 'List')
+
+    wp = GFFStruct(5)
+    wp.add('TemplateResRef', 'nw_waypoint001', 'ResRef')
+    wp.add('Tag', 'WP_START', 'CExoString')
+    root.add('WaypointList', [wp], 'List')
+
+    cats = extract_area_contents(git, 'tavern_01')
+    assert [c[0] for c in cats] == ['Creatures', 'Doors', 'Waypoints']
+
+    cre_ref = cats[0][1][0]
+    assert cre_ref.area_resref == 'tavern_01'
+    assert cre_ref.list_name == 'Creature List'
+    assert cre_ref.list_index == 0
+    assert cre_ref.blueprint_ext == 'UTC'
+    assert cre_ref.template_resref == 'nw_goblin'
+    assert cre_ref.display_text == 'Grik Chief [GOBLIN_BOSS]'
+
+    door_ref = cats[1][1][0]
+    assert door_ref.display_text == 'Tavern Door [TAVERN_DOOR]'
+
+    wp_ref = cats[2][1][0]
+    assert wp_ref.display_text == 'nw_waypoint001 [WP_START]'
+
+    map_objs = [
+        MapObject(kind='creature', label='Grik Chief', tag='GOBLIN_BOSS', template='nw_goblin',
+                  x=1.0, y=2.0, list_name='Creature List', list_index=0),
+        MapObject(kind='door', label='Tavern Door', tag='TAVERN_DOOR', template='nw_door_normal',
+                  x=3.0, y=4.0, list_name='Door List', list_index=0),
+    ]
+    assert find_object_index(map_objs, 'Creature List', 0) == 0
+    assert find_object_index(map_objs, 'Door List', 0) == 1
+    assert find_object_index(map_objs, 'WaypointList', 0) == -1

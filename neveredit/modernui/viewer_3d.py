@@ -2398,6 +2398,27 @@ class Area3DViewer(wx.Panel):
         self._update_edit_buttons()
         self.canvas.Refresh()
 
+    def focus_object(self, list_name, list_index):
+        """Select and center the 3D camera on the GIT object ``(list_name, list_index)``."""
+        from .area_contents_model import find_object_index
+
+        idx = find_object_index(self.area_model.objects, list_name, list_index)
+        if idx < 0 or idx >= len(self.scene.objects):
+            return False
+        self._select_object_index(idx, shift=False)
+        sobj = self.scene.objects[idx]
+        self.camera.target = (float(sobj.x), float(sobj.y), float(sobj.z))
+        self.canvas.Refresh()
+        return True
+
+    def open_object_properties(self, list_name, list_index):
+        """Focus ``(list_name, list_index)`` and open its Instance Properties dialog."""
+        if not self.focus_object(list_name, list_index):
+            return False
+        if self.can_edit_git:
+            self._on_edit_selected_object_props(None)
+        return True
+
     def _show_overlap_pick_menu(self, x, y, candidates, shift=False):
         menu = wx.Menu()
         for _dist, idx, obj in candidates:

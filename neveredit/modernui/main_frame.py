@@ -24,6 +24,7 @@ from neveredit.util import Preferences
 from neveredit.util.nwn_paths import configured_nwn_dir, find_nwn_key
 
 from .archive import supported_extensions_label
+from .area_contents_model import AreaObjectRef, extract_area_contents
 from .area_wizard_dialog import AreaWizardDialog, ResizeAreaDialog
 from .document_tabs import DocumentTabsPanel
 from .drop_target import ModuleDropTarget
@@ -193,13 +194,31 @@ class MainFrame(wx.Frame):
             tree_tab, -1, style=wx.TR_DEFAULT_STYLE | wx.TR_HIDE_ROOT,
         )
         self.module_tree.Bind(wx.EVT_TREE_SEL_CHANGED, self._on_module_tree_select)
+        self.module_tree.Bind(wx.EVT_TREE_ITEM_ACTIVATED, self._on_module_tree_activated)
+        self.module_tree.Bind(wx.EVT_TREE_ITEM_EXPANDING, self._on_module_tree_expanding)
         self.module_tree.Bind(wx.EVT_TREE_ITEM_RIGHT_CLICK, self._on_module_tree_right_click)
         tree_tab_sizer = wx.BoxSizer(wx.VERTICAL)
         tree_tab_sizer.Add(self.module_tree, 1, wx.EXPAND)
         tree_tab.SetSizer(tree_tab_sizer)
 
+        # Tab 3: Active Area Contents tree
+        area_tab = wx.Panel(left_nb)
+        self.area_tree_label = wx.StaticText(area_tab, -1, 'Area: (none)')
+        self.area_tree_label.SetFont(self.area_tree_label.GetFont().Bold())
+        self.area_tree = wx.TreeCtrl(
+            area_tab, -1, style=wx.TR_DEFAULT_STYLE | wx.TR_HIDE_ROOT,
+        )
+        self.area_tree.Bind(wx.EVT_TREE_SEL_CHANGED, self._on_area_tree_select)
+        self.area_tree.Bind(wx.EVT_TREE_ITEM_ACTIVATED, self._on_area_tree_activated)
+        self.area_tree.Bind(wx.EVT_TREE_ITEM_RIGHT_CLICK, self._on_area_tree_right_click)
+        area_tab_sizer = wx.BoxSizer(wx.VERTICAL)
+        area_tab_sizer.Add(self.area_tree_label, 0, wx.EXPAND | wx.ALL, 6)
+        area_tab_sizer.Add(self.area_tree, 1, wx.EXPAND)
+        area_tab.SetSizer(area_tab_sizer)
+
         left_nb.AddPage(res_tab, 'All Resources')
         left_nb.AddPage(tree_tab, 'Module Tree')
+        left_nb.AddPage(area_tab, 'Area')
 
         left_sizer = wx.BoxSizer(wx.VERTICAL)
         left_sizer.Add(left_nb, 1, wx.EXPAND)
@@ -238,6 +257,8 @@ class MainFrame(wx.Frame):
             return
         if hasattr(self, 'save_menu_item'):
             self._update_edit_ui()
+        if hasattr(self, 'area_tree'):
+            self._refresh_area_tab()
 
     def _build_menu_bar(self):
         menubar = wx.MenuBar()
@@ -860,9 +881,16 @@ class MainFrame(wx.Frame):
         if event.kind in ('resource_added', 'resource_deleted'):
             self._request_filter(select_first=False)
             self._rebuild_module_tree()
-        elif event.kind in ('dirty_changed', 'saved', 'reverted', 'cleared'):
+            self._refresh_area_tab()
+        elif event.kind in ('document_changed', 'reverted'):
+            active_area = self.doc_tabs.active_area_resref()
+            if active_area and event.key == (active_area, 'GIT'):
+                self._refresh_area_tab()
+        elif event.kind in ('dirty_changed', 'saved', 'cleared'):
             self.resource_list.Refresh()
             self.doc_tabs.refresh_tab_titles(self.library.workspace.is_dirty)
+            if event.kind == 'cleared':
+                self._refresh_area_tab()
 
     def _update_edit_ui(self):
         ws = self.library.workspace
@@ -1058,9 +1086,11 @@ class MainFrame(wx.Frame):
         item = event.GetItem()
         if item and item.IsOk():
             self.module_tree.SelectItem(item)
-            entry = self.module_tree.GetItemData(item)
-            if entry is not None:
-                self._show_entry_context_menu(entry)
+            data = self.module_tree.GetItemData(item)
+            if isinstance(data, AreaObjectRef):
+                self._show_area_object_context_menu(data)
+            elif data is not None and not (isinstance(data, tuple) and data and data[0] == '__lazy_area__'):
+                self._show_entry_context_menu(data)
 
     def on_entry_right_click(self, event):
         if self.library.erf is None:
@@ -1647,6 +1677,9 @@ class MainFrame(wx.Frame):
             for e in matched:
                 item = self.module_tree.AppendItem(cat, e.name)
                 self.module_tree.SetItemData(item, e)
+                if e.ext.upper() == 'ARE':
+                    placeholder = self.module_tree.AppendItem(item, 'Loading...')
+                    self.module_tree.SetItemData(placeholder, ('__lazy_area__', e.resref.lower()))
                 assigned.add(e.key)
         others = [e for e in mod_entries if e.key not in assigned]
         if others:
@@ -1655,13 +1688,136 @@ class MainFrame(wx.Frame):
                 item = self.module_tree.AppendItem(cat, e.name)
                 self.module_tree.SetItemData(item, e)
 
+    def _load_area_git_gff(self, area_resref):
+        git_entry = self.library.find_entry(area_resref, 'GIT')
+        if git_entry is None:
+            return None
+        doc = self.library.workspace.get_document(git_entry.key)
+        if doc is not None and doc.model is not None:
+            return doc.model
+        return self.library.parse_entry(git_entry)
+
+    def _populate_area_tree_items(self, tree_ctrl, parent_item, area_resref, expand_categories=False):
+        git_gff = self._load_area_git_gff(area_resref)
+        categories = extract_area_contents(git_gff, area_resref, resolver=self.library.strrefs)
+        if not categories:
+            empty = tree_ctrl.AppendItem(parent_item, '(no placed objects)')
+            tree_ctrl.SetItemData(empty, None)
+            return
+        for cat_label, refs in categories:
+            cat_item = tree_ctrl.AppendItem(parent_item, '{} ({})'.format(cat_label, len(refs)))
+            tree_ctrl.SetItemData(cat_item, None)
+            for ref in refs:
+                obj_item = tree_ctrl.AppendItem(cat_item, ref.display_text)
+                tree_ctrl.SetItemData(obj_item, ref)
+            if expand_categories:
+                tree_ctrl.Expand(cat_item)
+
+    def _refresh_area_tab(self):
+        if not hasattr(self, 'area_tree'):
+            return
+        self.area_tree.DeleteAllItems()
+        area_resref = self.doc_tabs.active_area_resref()
+        if not area_resref:
+            self.area_tree_label.SetLabel('Area: (none)')
+            return
+        self.area_tree_label.SetLabel('Area: {}'.format(area_resref))
+        root = self.area_tree.AddRoot(area_resref)
+        self._populate_area_tree_items(self.area_tree, root, area_resref, expand_categories=True)
+
+    def _on_module_tree_expanding(self, event):
+        item = event.GetItem()
+        if not item or not item.IsOk():
+            event.Skip()
+            return
+        child, _cookie = self.module_tree.GetFirstChild(item)
+        if child and child.IsOk():
+            data = self.module_tree.GetItemData(child)
+            if isinstance(data, tuple) and len(data) == 2 and data[0] == '__lazy_area__':
+                area_resref = data[1]
+                self.module_tree.DeleteChildren(item)
+                self._populate_area_tree_items(
+                    self.module_tree, item, area_resref, expand_categories=False,
+                )
+        event.Skip()
+
     def _on_module_tree_select(self, event):
         item = event.GetItem()
         if item and item.IsOk():
-            entry = self.module_tree.GetItemData(item)
-            if entry is not None:
-                self._open_resource_entry(entry)
+            data = self.module_tree.GetItemData(item)
+            if isinstance(data, AreaObjectRef):
+                self._focus_area_object(data, open_props=False)
+            elif data is not None and not (isinstance(data, tuple) and data and data[0] == '__lazy_area__'):
+                self._open_resource_entry(data)
         event.Skip()
+
+    def _on_module_tree_activated(self, event):
+        item = event.GetItem()
+        if item and item.IsOk():
+            data = self.module_tree.GetItemData(item)
+            if isinstance(data, AreaObjectRef):
+                self._focus_area_object(data, open_props=True)
+        event.Skip()
+
+    def _on_area_tree_select(self, event):
+        item = event.GetItem()
+        if item and item.IsOk():
+            data = self.area_tree.GetItemData(item)
+            if isinstance(data, AreaObjectRef):
+                self._focus_area_object(data, open_props=False)
+        event.Skip()
+
+    def _on_area_tree_activated(self, event):
+        item = event.GetItem()
+        if item and item.IsOk():
+            data = self.area_tree.GetItemData(item)
+            if isinstance(data, AreaObjectRef):
+                self._focus_area_object(data, open_props=True)
+        event.Skip()
+
+    def _on_area_tree_right_click(self, event):
+        item = event.GetItem()
+        if item and item.IsOk():
+            self.area_tree.SelectItem(item)
+            data = self.area_tree.GetItemData(item)
+            if isinstance(data, AreaObjectRef):
+                self._show_area_object_context_menu(data)
+
+    def _focus_area_object(self, ref, open_props=False):
+        if ref is None:
+            return
+        if self.doc_tabs.active_area_resref() != ref.area_resref:
+            are_entry = self.library.find_entry(ref.area_resref, 'ARE')
+            if are_entry is not None:
+                self._open_resource_entry(are_entry, new_tab=False)
+        viewer, nb, page_idx = self.doc_tabs.find_3d_viewer_for_area(ref.area_resref)
+        if viewer is None:
+            return
+        if nb is not None and page_idx >= 0 and nb.GetSelection() != page_idx:
+            nb.SetSelection(page_idx)
+        if open_props:
+            viewer.open_object_properties(ref.list_name, ref.list_index)
+        else:
+            viewer.focus_object(ref.list_name, ref.list_index)
+
+    def _show_area_object_context_menu(self, ref):
+        menu = wx.Menu()
+        focus_item = menu.Append(wx.ID_ANY, 'Focus in 3D')
+        menu.Bind(wx.EVT_MENU, lambda _e: self._focus_area_object(ref, open_props=False), focus_item)
+        props_item = menu.Append(wx.ID_ANY, 'Edit Instance Properties...')
+        menu.Bind(wx.EVT_MENU, lambda _e: self._focus_area_object(ref, open_props=True), props_item)
+        bp_entry = (
+            self.library.find_entry(ref.template_resref, ref.blueprint_ext)
+            if ref.template_resref else None
+        )
+        if bp_entry is not None:
+            menu.AppendSeparator()
+            open_bp = menu.Append(wx.ID_ANY, 'Open Blueprint ({})'.format(bp_entry.name))
+            menu.Bind(wx.EVT_MENU, lambda _e, ent=bp_entry: self._open_resource_entry(ent, new_tab=False), open_bp)
+            open_bp_tab = menu.Append(wx.ID_ANY, 'Open in New Tab')
+            menu.Bind(wx.EVT_MENU, lambda _e, ent=bp_entry: self._open_resource_entry(ent, new_tab=True), open_bp_tab)
+        self.PopupMenu(menu)
+        menu.Destroy()
 
     def on_find_in_module(self, event):
         if self.library.erf is None:
