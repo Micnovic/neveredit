@@ -177,8 +177,8 @@ def build_plot_resources(quest_tag, quest_name, npc_name='Quest Giver', item_nam
     ]
 
 
-def auto_level_creature_gff(gff, target_level, hit_die=8):
-    """Auto-level a UTC GFF to *target_level*, updating ClassList, HP, saves, and CR."""
+def auto_level_creature_gff(gff, target_level, hit_die=8, twoda=None):
+    """Auto-level a UTC GFF to *target_level*, updating ClassList, HP, saves, feats, skills, and CR."""
     lvl = max(1, min(40, int(target_level)))
     hd = max(4, min(12, int(hit_die)))
     root = gff.getRoot()
@@ -191,6 +191,60 @@ def auto_level_creature_gff(gff, target_level, hit_die=8):
     else:
         classes[0].entries['ClassLevel'] = (lvl, 'SHORT')
     root.entries['ClassList'] = (classes, 'List')
+
+    cid = int(classes[0].entries.get('Class', (4,))[0] or 4)
+    skill_base = 2
+    if twoda is not None:
+        try:
+            raw_hd = str(twoda.cell('classes', cid, 'HitDie') or '').strip()
+            if raw_hd and raw_hd != '****':
+                hd = max(4, min(12, int(raw_hd)))
+            raw_sk = str(twoda.cell('classes', cid, 'SkillPointBase') or '').strip()
+            if raw_sk and raw_sk != '****':
+                skill_base = max(1, int(raw_sk))
+            feat_tbl = str(twoda.cell('classes', cid, 'FeatsTable') or '').strip().lower()
+            if feat_tbl and feat_tbl != '****':
+                rows = twoda.get_table(feat_tbl) if hasattr(twoda, 'get_table') else None
+                if rows:
+                    existing_feats = set()
+                    feat_list = list(root.entries.get('FeatList', ([],))[0] or [])
+                    for f in feat_list:
+                        if isinstance(f, GFFStruct) and 'Feat' in f.entries:
+                            existing_feats.add(int(f.entries['Feat'][0]))
+                    for row in rows:
+                        if not isinstance(row, dict):
+                            continue
+                        try:
+                            lst = int(row.get('List') or 0)
+                            granted = int(row.get('GrantedOnLevel') or 99)
+                            fid = int(row.get('FeatIndex') or -1)
+                        except (TypeError, ValueError):
+                            continue
+                        if lst == 3 and 1 <= granted <= lvl and fid >= 0 and fid not in existing_feats:
+                            fs = GFFStruct(1)
+                            fs.add('Feat', fid, 'WORD')
+                            feat_list.append(fs)
+                            existing_feats.add(fid)
+                    root.entries['FeatList'] = (feat_list, 'List')
+        except Exception:
+            pass
+
+    int_score = int(root.entries.get('Int', (10,))[0] or 10)
+    int_mod = (int_score - 10) // 2
+    skill_budget = max(1, skill_base + int_mod) * (lvl + 3)
+    skill_list = list(root.entries.get('SkillList', ([],))[0] or [])
+    if skill_list:
+        cap = min(255, lvl + 3)
+        remaining = skill_budget
+        for sk in skill_list:
+            if remaining <= 0:
+                break
+            if isinstance(sk, GFFStruct) and 'Rank' in sk.entries:
+                add = min(cap, remaining)
+                sk.entries['Rank'] = (max(int(sk.entries['Rank'][0] or 0), add), 'BYTE')
+                remaining -= add
+        root.entries['SkillList'] = (skill_list, 'List')
+
     hp = max(1, hd + (lvl - 1) * (hd // 2 + 1))
     root.entries['HitPoints'] = (hp, 'SHORT')
     root.entries['CurrentHitPoints'] = (hp, 'SHORT')

@@ -4,6 +4,7 @@ import copy
 import wx
 
 from neveredit.file.GFFFile import GFFStruct
+from .creature_cr import compute_creature_derived_stats
 from .entity_widgets import (
     InventoryPanel,
     LocStringCtrl,
@@ -232,16 +233,73 @@ class CreatureEditorPanel(wx.Panel):
             ctrl.Enable(self.editable)
             grid.Add(ctrl, 1, wx.EXPAND)
 
-        flags = wx.BoxSizer(wx.HORIZONTAL)
+        grid.Add(wx.StaticText(panel, -1, 'Subrace:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.subrace_ctrl = wx.TextCtrl(panel, -1, str(self._val('Subrace', '') or ''))
+        self.subrace_ctrl.Enable(self.editable)
+        grid.Add(self.subrace_ctrl, 1, wx.EXPAND)
+
+        grid.Add(wx.StaticText(panel, -1, 'Deity:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.deity_ctrl = wx.TextCtrl(panel, -1, str(self._val('Deity', '') or ''))
+        self.deity_ctrl.Enable(self.editable)
+        grid.Add(self.deity_ctrl, 1, wx.EXPAND)
+
+        grid.Add(wx.StaticText(panel, -1, 'Perception Range:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.perception_ctrl = wx.ComboBox(
+            panel, -1, value=str(int(self._val('PerceptionRange', 11) or 11)),
+            choices=self.twoda.choices('ranges', ('Label', 'Name')) if self.twoda else [],
+        )
+        self.perception_ctrl.Enable(self.editable)
+        grid.Add(self.perception_ctrl, 1, wx.EXPAND)
+
+        grid.Add(wx.StaticText(panel, -1, 'Walk Rate:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.walkrate_ctrl = wx.ComboBox(
+            panel, -1, value=str(int(self._val('WalkRate', 0) or 0)),
+            choices=self.twoda.choices('creaturespeed', ('Name', 'Label')) if self.twoda else [],
+        )
+        self.walkrate_ctrl.Enable(self.editable)
+        grid.Add(self.walkrate_ctrl, 1, wx.EXPAND)
+
+        grid.Add(wx.StaticText(panel, -1, 'Starting Package:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.package_ctrl = wx.ComboBox(
+            panel, -1, value=str(int(self._val('StartingPackage', 0) or 0)),
+            choices=self.twoda.choices('packages', ('Label', 'Name')) if self.twoda else [],
+        )
+        self.package_ctrl.Enable(self.editable)
+        grid.Add(self.package_ctrl, 1, wx.EXPAND)
+
+        grid.Add(wx.StaticText(panel, -1, 'BodyBag / Decay (ms):'), 0, wx.ALIGN_CENTER_VERTICAL)
+        bag_row = wx.BoxSizer(wx.HORIZONTAL)
+        self.bodybag_ctrl = wx.SpinCtrl(
+            panel, -1, min=0, max=255,
+            initial=max(0, min(255, int(self._val('BodyBag', 0) or 0))), size=(65, -1),
+        )
+        self.decay_ctrl = wx.SpinCtrl(
+            panel, -1, min=0, max=3600000,
+            initial=max(0, min(3600000, int(self._val('DecayTime', 5000) or 5000))), size=(95, -1),
+        )
+        self.bodybag_ctrl.Enable(self.editable)
+        self.decay_ctrl.Enable(self.editable)
+        bag_row.Add(self.bodybag_ctrl, 0, wx.RIGHT, 6)
+        bag_row.Add(self.decay_ctrl, 0)
+        grid.Add(bag_row, 0)
+
+        flags = wx.WrapSizer(wx.HORIZONTAL)
         self.plot_cb = wx.CheckBox(panel, -1, 'Plot')
         self.plot_cb.SetValue(bool(int(self._val('Plot', 0) or 0)))
         self.immortal_cb = wx.CheckBox(panel, -1, 'Immortal')
         self.immortal_cb.SetValue(bool(int(self._val('IsImmortal', 0) or 0)))
         self.disarm_cb = wx.CheckBox(panel, -1, 'Disarmable')
         self.disarm_cb.SetValue(bool(int(self._val('Disarmable', 1) or 0)))
-        for cb in (self.plot_cb, self.immortal_cb, self.disarm_cb):
+        self.lootable_cb = wx.CheckBox(panel, -1, 'Lootable')
+        self.lootable_cb.SetValue(bool(int(self._val('Lootable', 0) or 0)))
+        self.noperm_cb = wx.CheckBox(panel, -1, 'No Perm Death')
+        self.noperm_cb.SetValue(bool(int(self._val('NoPermDeath', 0) or 0)))
+        self.interrupt_cb = wx.CheckBox(panel, -1, 'Interruptable')
+        self.interrupt_cb.SetValue(bool(int(self._val('Interruptable', 1) or 0)))
+        for cb in (self.plot_cb, self.immortal_cb, self.disarm_cb,
+                   self.lootable_cb, self.noperm_cb, self.interrupt_cb):
             cb.Enable(self.editable)
-            flags.Add(cb, 0, wx.RIGHT, 10)
+            flags.Add(cb, 0, wx.RIGHT | wx.BOTTOM, 10)
 
         plt_initial = {fn: int(self._val(fn, 0) or 0) for fn, _, _ in CREATURE_PLT_FIELDS}
         self.plt_picker = PLTColorPickerPanel(
@@ -344,9 +402,23 @@ class CreatureEditorPanel(wx.Panel):
             grid.Add(ctrl, 0)
             self.stat_ctrls[field] = ctrl
         sizer = wx.BoxSizer(wx.VERTICAL)
+        self.derived_stats_label = wx.StaticText(panel, -1, '')
+        self.derived_stats_label.SetFont(self.derived_stats_label.GetFont().Bold())
+        sizer.Add(self.derived_stats_label, 0, wx.LEFT | wx.TOP | wx.RIGHT, 10)
         sizer.Add(grid, 0, wx.ALL, 10)
         panel.SetSizer(sizer)
+        self._refresh_derived_stats()
         nb.AddPage(panel, 'Stats')
+
+    def _refresh_derived_stats(self):
+        if not hasattr(self, 'derived_stats_label'):
+            return
+        st = compute_creature_derived_stats(self.gff, twoda=self.twoda)
+        self.derived_stats_label.SetLabel(
+            '3e Derived:  AC {}  |  BAB +{}  |  Fort {:+d}  |  Ref {:+d}  |  Will {:+d}'.format(
+                st['ac'], st['bab'], st['fort'], st['ref'], st['will'],
+            )
+        )
 
     # ------------------------------------------------------------------
     # Classes, Feats, Skills, Equipment
@@ -864,6 +936,16 @@ class CreatureEditorPanel(wx.Panel):
             ('Plot', 'BYTE', 1 if self.plot_cb.GetValue() else 0),
             ('IsImmortal', 'BYTE', 1 if self.immortal_cb.GetValue() else 0),
             ('Disarmable', 'BYTE', 1 if self.disarm_cb.GetValue() else 0),
+            ('Lootable', 'BYTE', 1 if self.lootable_cb.GetValue() else 0),
+            ('NoPermDeath', 'BYTE', 1 if self.noperm_cb.GetValue() else 0),
+            ('Interruptable', 'BYTE', 1 if self.interrupt_cb.GetValue() else 0),
+            ('Subrace', 'CExoString', self.subrace_ctrl.GetValue().strip()),
+            ('Deity', 'CExoString', self.deity_ctrl.GetValue().strip()),
+            ('PerceptionRange', 'BYTE', max(0, min(255, _parse_id_combo(self.perception_ctrl, 11)))),
+            ('WalkRate', 'INT', _parse_id_combo(self.walkrate_ctrl, 0)),
+            ('StartingPackage', 'BYTE', max(0, min(255, _parse_id_combo(self.package_ctrl, 0)))),
+            ('BodyBag', 'BYTE', int(self.bodybag_ctrl.GetValue())),
+            ('DecayTime', 'DWORD', int(self.decay_ctrl.GetValue())),
             ('ClassList', 'List', class_structs),
             ('FeatList', 'List', feat_structs),
             ('Equip_ItemList', 'List', equip_structs),
