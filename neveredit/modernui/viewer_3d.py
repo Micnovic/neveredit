@@ -607,6 +607,20 @@ class Area3DViewer(wx.Panel):
     def _on_palette_tile_selected(self, kind, brush_obj, orientation, height):
         if not self._is_palette_open():
             return
+        if kind == 'tile_light':
+            slot_kwarg, color_id, color_name = brush_obj
+            self._tool_mode = 'tile_light'
+            self._active_tile_brush = ('tile_light', slot_kwarg, int(color_id), str(color_name))
+            self._active_object_brush = None
+            self._polygon_points = []
+            self._polygon_hover_point = None
+            self._start_preview_point = None
+            self._sync_tool_buttons()
+            if self.palette_panel is not None:
+                self.palette_panel.object_palette.clear_selection()
+                self.palette_panel.set_tool_label('Light: {} -> {}'.format(slot_kwarg, color_name))
+            self.canvas.Refresh()
+            return
         self._tool_mode = 'paint_tile'
         self._active_tile_brush = (kind, brush_obj, orientation, height)
         self._active_object_brush = None
@@ -1231,6 +1245,7 @@ class Area3DViewer(wx.Panel):
         tile_idx = self._selection[1]
         dlg = TileLightsDialog(
             self, self.are_gff, tile_idx, workspace=self.workspace, are_key=self.are_key,
+            resources=self.resources,
         )
         dlg.ShowModal()
         dlg.Destroy()
@@ -2119,6 +2134,21 @@ class Area3DViewer(wx.Panel):
                     self.edit_tile(tile_idx, height=self.area_model.tiles[tile_idx].height + delta)
             return
         if self._is_palette_open():
+            if self._tool_mode == 'tile_light' and self._active_tile_brush is not None:
+                if hit is not None and hit[0] == 'tile':
+                    tile_idx = hit[1]
+                    _k, slot_kwarg, color_id, _cname = self._active_tile_brush
+                    if 0 <= tile_idx < len(self.area_model.tiles):
+                        cmd = EditAreaTileCommand(
+                            self.are_gff, tile_idx, **{slot_kwarg: int(color_id)},
+                        )
+                        if cmd._changes:
+                            if self.workspace is not None and self.are_key is not None:
+                                self.workspace.execute_command(self.are_key, cmd, source=self)
+                            else:
+                                cmd.execute()
+                            self.rebuild_scene()
+                return
             if self._tool_mode == 'paint_tile' and self._active_tile_brush is not None:
                 if hit is not None and hit[0] == 'tile':
                     tile = self.scene.tiles[hit[1]]

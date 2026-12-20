@@ -12,19 +12,91 @@ from neveredit.edit import (
 )
 
 
+DEFAULT_TILE_LIGHT_COLORS = (
+    (0, 'Black (Off)', (0, 0, 0)),
+    (1, 'Dim White', (128, 128, 128)),
+    (2, 'White', (200, 200, 200)),
+    (3, 'Bright White', (255, 255, 255)),
+    (4, 'Pale Yellow', (255, 255, 192)),
+    (5, 'Yellow', (255, 255, 96)),
+    (6, 'Pale Dark Yellow', (192, 192, 96)),
+    (7, 'Dark Yellow', (160, 160, 48)),
+    (8, 'Pale Green', (160, 255, 160)),
+    (9, 'Green', (64, 224, 64)),
+    (10, 'Pale Dark Green', (96, 160, 96)),
+    (11, 'Dark Green', (32, 128, 32)),
+    (12, 'Pale Aqua', (160, 255, 255)),
+    (13, 'Aqua', (64, 224, 224)),
+    (14, 'Pale Dark Aqua', (96, 160, 160)),
+    (15, 'Dark Aqua', (32, 128, 128)),
+    (16, 'Pale Blue', (160, 192, 255)),
+    (17, 'Blue', (64, 128, 255)),
+    (18, 'Pale Dark Blue', (96, 112, 160)),
+    (19, 'Dark Blue', (32, 64, 160)),
+    (20, 'Pale Purple', (224, 160, 255)),
+    (21, 'Purple', (192, 64, 255)),
+    (22, 'Pale Dark Purple', (144, 96, 160)),
+    (23, 'Dark Purple', (112, 32, 160)),
+    (24, 'Pale Red', (255, 160, 160)),
+    (25, 'Red', (255, 64, 64)),
+    (26, 'Pale Dark Red', (160, 96, 96)),
+    (27, 'Dark Red', (160, 32, 32)),
+    (28, 'Pale Orange', (255, 208, 144)),
+    (29, 'Orange', (255, 144, 32)),
+    (30, 'Pale Dark Orange', (176, 128, 80)),
+    (31, 'Dark Orange', (160, 80, 16)),
+)
+
+
+def load_tile_light_colors(resources=None):
+    """Return ``[(id, name, (r, g, b)), ...]`` from ``lightcolor.2da`` or NWN defaults."""
+    if resources is not None:
+        try:
+            entry = resources.find_entry('lightcolor', '2DA')
+            if entry is not None:
+                tda = resources.parse_entry(entry)
+                rows = getattr(tda, 'rows', None) or []
+                cols = [str(c).casefold() for c in (getattr(tda, 'columns', None) or [])]
+                if rows and cols:
+                    out = []
+                    for idx, row in enumerate(rows):
+                        if not isinstance(row, (list, tuple)):
+                            continue
+                        rmap = {cols[i]: row[i] for i in range(min(len(cols), len(row)))}
+                        name = str(rmap.get('name') or rmap.get('label') or '').strip()
+                        if not name or name == '****':
+                            continue
+                        try:
+                            r = max(0, min(255, int(float(rmap.get('red', 0) or 0))))
+                            g = max(0, min(255, int(float(rmap.get('green', 0) or 0))))
+                            b = max(0, min(255, int(float(rmap.get('blue', 0) or 0))))
+                        except Exception:
+                            r, g, b = (200, 200, 200)
+                        out.append((idx, name, (r, g, b)))
+                    if out:
+                        return out
+        except Exception:
+            pass
+    return list(DEFAULT_TILE_LIGHT_COLORS)
+
+
 class TileLightsDialog(wx.Dialog):
     """Edit ``Tile_MainLight1/2`` and ``Tile_SrcLight1/2`` on a selected ARE tile."""
 
-    def __init__(self, parent, are_gff, tile_index, workspace=None, are_key=None):
-        super().__init__(parent, -1, 'Tile Lights (Tile #{})'.format(tile_index), size=(320, 220))
+    def __init__(self, parent, are_gff, tile_index, workspace=None, are_key=None, resources=None):
+        super().__init__(parent, -1, 'Tile Lights (Tile #{})'.format(tile_index), size=(360, 230))
         self.are_gff = are_gff
         self.tile_index = int(tile_index)
         self.workspace = workspace
         self.are_key = are_key
         path = GFFPath((FieldStep('Tile_List'), ListItemStep(self.tile_index)))
         st = resolve_node(are_gff, path).value
+        self._colors = load_tile_light_colors(resources)
+        self._id_to_idx = {cid: i for i, (cid, _nm, _rgb) in enumerate(self._colors)}
+        choices = ['#{:02d} {}'.format(cid, nm) for cid, nm, _rgb in self._colors]
 
         grid = wx.FlexGridSizer(cols=2, vgap=8, hgap=10)
+        grid.AddGrowableCol(1, 1)
         self.ctrls = {}
         for field, label in (
             ('Tile_MainLight1', 'Main Light 1:'),
@@ -34,26 +106,33 @@ class TileLightsDialog(wx.Dialog):
         ):
             grid.Add(wx.StaticText(self, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
             val = max(0, min(255, int(st.entries.get(field, (0,))[0] or 0)))
-            ctrl = wx.SpinCtrl(self, -1, min=0, max=255, initial=val)
-            grid.Add(ctrl, 0)
+            ctrl = wx.Choice(self, -1, choices=choices)
+            ctrl.SetSelection(self._id_to_idx.get(val, 0))
+            grid.Add(ctrl, 1, wx.EXPAND)
             self.ctrls[field] = ctrl
 
         btns = self.CreateButtonSizer(wx.OK | wx.CANCEL)
         self.Bind(wx.EVT_BUTTON, self._on_ok, id=wx.ID_OK)
         sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(grid, 1, wx.ALL, 12)
+        sizer.Add(grid, 1, wx.EXPAND | wx.ALL, 12)
         sizer.Add(btns, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
         self.SetSizer(sizer)
         self.CentreOnParent()
+
+    def _selected_color_id(self, field):
+        sel = self.ctrls[field].GetSelection()
+        if 0 <= sel < len(self._colors):
+            return int(self._colors[sel][0])
+        return 0
 
     def apply_changes(self):
         cmd = EditAreaTileCommand(
             self.are_gff,
             self.tile_index,
-            main_light1=self.ctrls['Tile_MainLight1'].GetValue(),
-            main_light2=self.ctrls['Tile_MainLight2'].GetValue(),
-            src_light1=self.ctrls['Tile_SrcLight1'].GetValue(),
-            src_light2=self.ctrls['Tile_SrcLight2'].GetValue(),
+            main_light1=self._selected_color_id('Tile_MainLight1'),
+            main_light2=self._selected_color_id('Tile_MainLight2'),
+            src_light1=self._selected_color_id('Tile_SrcLight1'),
+            src_light2=self._selected_color_id('Tile_SrcLight2'),
         )
         if not cmd._changes:
             return None

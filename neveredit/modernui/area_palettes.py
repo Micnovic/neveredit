@@ -8,6 +8,7 @@ from .object_palette_model import (
     build_object_palette,
     filter_palette_nodes,
 )
+from .tile_lights_dialog import load_tile_light_colors
 from .tileset_model import TilesetCatalog
 
 
@@ -16,16 +17,25 @@ TILE_MODES = (
     ('Crossers (Roads/Streams)', 'crosser'),
     ('Groups (Features)', 'group'),
     ('All Tiles (Raw)', 'raw'),
+    ('Tile Lights (Paint)', 'tile_light'),
+)
+
+TILE_LIGHT_SLOTS = (
+    ('Main Light 1', 'main_light1'),
+    ('Main Light 2', 'main_light2'),
+    ('Source Light 1', 'src_light1'),
+    ('Source Light 2', 'src_light2'),
 )
 
 
 class TilePalettePanel(wx.Panel):
-    """Palette of Terrains, Crossers, Groups, and Raw Tiles for the active tileset."""
+    """Palette of Terrains, Crossers, Groups, Raw Tiles, and Tile Lights."""
 
-    def __init__(self, parent, catalog=None, on_select=None):
+    def __init__(self, parent, catalog=None, on_select=None, resources=None):
         super().__init__(parent)
         self._catalog = catalog
         self._on_select = on_select
+        self._resources = resources
         self._items = []
 
         self.tileset_label = wx.StaticText(self, -1, 'Tileset: (none)')
@@ -59,9 +69,22 @@ class TilePalettePanel(wx.Panel):
         self.height_spin.Bind(wx.EVT_SPINCTRL, self._on_option_changed)
         opts_sizer.Add(self.height_spin, 0)
 
+        self.light_slot_row = wx.Panel(self)
+        ls_sizer = wx.BoxSizer(wx.HORIZONTAL)
+        ls_sizer.Add(wx.StaticText(self.light_slot_row, -1, 'Slot:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        self.light_slot_choice = wx.Choice(
+            self.light_slot_row, -1, choices=[lbl for lbl, _ in TILE_LIGHT_SLOTS],
+        )
+        self.light_slot_choice.SetSelection(0)
+        self.light_slot_choice.Bind(wx.EVT_CHOICE, self._on_option_changed)
+        ls_sizer.Add(self.light_slot_choice, 1, wx.EXPAND)
+        self.light_slot_row.SetSizer(ls_sizer)
+        self.light_slot_row.Hide()
+
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(self.tileset_label, 0, wx.EXPAND | wx.ALL, 6)
         sizer.Add(self.mode_choice, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
+        sizer.Add(self.light_slot_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
         sizer.Add(self.search, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
         sizer.Add(self.list_box, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 4)
         sizer.Add(opts_sizer, 0, wx.EXPAND | wx.ALL, 6)
@@ -116,12 +139,20 @@ class TilePalettePanel(wx.Panel):
     def _rebuild_list(self):
         self.list_box.Clear()
         self._items = []
-        if self._catalog is None:
-            return
         mode = self.current_mode
         query = self.search.GetValue().strip().casefold()
+        self.light_slot_row.Show(mode == 'tile_light')
+        self.Layout()
 
-        if mode == 'terrain':
+        if mode == 'tile_light':
+            colors = load_tile_light_colors(self._resources)
+            source = [
+                ('#{:02d} {}'.format(cid, name), ('tile_light', (cid, name)))
+                for cid, name, _rgb in colors
+            ]
+        elif self._catalog is None:
+            return
+        elif mode == 'terrain':
             source = [
                 (b.label or b.name, ('terrain', b))
                 for b in self._catalog.terrains
@@ -157,6 +188,12 @@ class TilePalettePanel(wx.Panel):
         idx = self.list_box.GetSelection()
         if 0 <= idx < len(self._items):
             kind, obj = self._items[idx]
+            if kind == 'tile_light':
+                slot_idx = max(0, min(self.light_slot_choice.GetSelection(), len(TILE_LIGHT_SLOTS) - 1))
+                slot_kwarg = TILE_LIGHT_SLOTS[slot_idx][1]
+                cid, cname = obj
+                self._on_select('tile_light', (slot_kwarg, cid, cname), 0, 0)
+                return
             self._on_select(kind, obj, self.current_orientation, self.current_height)
 
 
@@ -283,7 +320,7 @@ class AreaPalettePanel(wx.Panel):
 
         self.notebook = wx.Notebook(self, -1)
         self.tile_palette = TilePalettePanel(
-            self.notebook, catalog=catalog, on_select=on_select_tile,
+            self.notebook, catalog=catalog, on_select=on_select_tile, resources=resources,
         )
         self.object_palette = ObjectPalettePanel(
             self.notebook, resources=resources, resolver=resolver,

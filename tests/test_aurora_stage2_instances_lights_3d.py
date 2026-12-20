@@ -51,3 +51,50 @@ def test_instance_script_hooks_and_inventory_roundtrip():
     assert cre.entries['Plot'][0] == 0
     assert 'ScriptHeartbeat' not in cre.entries
     assert read_instance_inventory(cre) == []
+
+
+def test_tile_light_paint_colors_and_undo():
+    from types import SimpleNamespace
+    from neveredit.edit import EditAreaTileCommand
+    from neveredit.modernui.area_palettes import TILE_LIGHT_SLOTS, TILE_MODES
+    from neveredit.modernui.tile_lights_dialog import load_tile_light_colors
+
+    assert any(mode == 'tile_light' for _lbl, mode in TILE_MODES)
+    assert len(TILE_LIGHT_SLOTS) == 4
+
+    # Default fallback palette
+    defaults = load_tile_light_colors(None)
+    assert len(defaults) == 32
+    assert defaults[0][0] == 0 and 'Black' in defaults[0][1]
+
+    # Custom lightcolor.2da override
+    fake_2da = SimpleNamespace(
+        columns=['Name', 'Red', 'Green', 'Blue'],
+        rows=[
+            ['Black', '0', '0', '0'],
+            ['TorchOrange', '255', '128', '32'],
+        ],
+    )
+    fake_res = SimpleNamespace(
+        find_entry=lambda r, e: object() if (r, e) == ('lightcolor', '2DA') else None,
+        parse_entry=lambda _ent: fake_2da,
+    )
+    custom = load_tile_light_colors(fake_res)
+    assert custom == [(0, 'Black', (0, 0, 0)), (1, 'TorchOrange', (255, 128, 32))]
+
+    # Painting a tile light via EditAreaTileCommand supports execute + undo
+    are = GFFFile()
+    root = GFFStruct(0xFFFFFFFF)
+    are.rootStructure = root
+    t0 = GFFStruct(1)
+    t0.add('Tile_MainLight1', 0, 'BYTE')
+    t0.add('Tile_SrcLight2', 0, 'BYTE')
+    root.add('Tile_List', [t0], 'List')
+
+    cmd = EditAreaTileCommand(are, 0, main_light1=5, src_light2=29)
+    cmd.execute()
+    assert t0.entries['Tile_MainLight1'][0] == 5
+    assert t0.entries['Tile_SrcLight2'][0] == 29
+    cmd.undo()
+    assert t0.entries['Tile_MainLight1'][0] == 0
+    assert t0.entries['Tile_SrcLight2'][0] == 0
