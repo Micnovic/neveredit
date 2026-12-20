@@ -1,11 +1,55 @@
 """Tabbed Module Properties dialog for editing module.ifo via EditWorkspace."""
 
 import copy
+import os
 import wx
 
 from neveredit.edit import Command, normalize_loc_string
 from neveredit.edit.module_factory import MODULE_EVENT_FIELDS
 from neveredit.file.GFFFile import GFFStruct
+
+
+def encode_expansion_pack(sou=False, hotu=False):
+    """Encode SoU (bit 0) and HotU (bit 1) flags into ``Expansion_Pack`` WORD mask."""
+    return (1 if sou else 0) | (2 if hotu else 0)
+
+
+def decode_expansion_pack(mask):
+    """Decode ``Expansion_Pack`` WORD mask into ``(sou, hotu)`` booleans."""
+    val = int(mask or 0)
+    return (bool(val & 1), bool(val & 2))
+
+
+def discover_nwn_files(ext, nwn_dir=None, archive_path=None):
+    """Scan standard NWN ``hak/`` or ``tlk/`` directories and return sorted unique stems."""
+    ext_clean = str(ext or '').lstrip('.').lower()
+    if not ext_clean:
+        return []
+    sub = 'hak' if ext_clean == 'hak' else ('tlk' if ext_clean == 'tlk' else ext_clean)
+    roots = []
+    if nwn_dir:
+        roots.append(os.path.join(os.path.expanduser(str(nwn_dir)), sub))
+    if archive_path:
+        arch_dir = os.path.dirname(os.path.abspath(os.fspath(archive_path)))
+        roots.append(os.path.join(arch_dir, sub))
+        roots.append(os.path.join(os.path.dirname(arch_dir), sub))
+    user_docs = os.path.expanduser('~/Documents/Neverwinter Nights')
+    roots.append(os.path.join(user_docs, sub))
+
+    stems = set()
+    suffix = '.' + ext_clean
+    for folder in roots:
+        if not folder or not os.path.isdir(folder):
+            continue
+        try:
+            for name in os.listdir(folder):
+                if name.lower().endswith(suffix):
+                    stem = name[:-len(suffix)].strip()
+                    if stem:
+                        stems.add(stem)
+        except OSError:
+            continue
+    return sorted(stems, key=str.casefold)
 
 
 _VAR_TYPE_LABELS = {1: 'Int', 2: 'Float', 3: 'String'}
@@ -137,15 +181,16 @@ def _build_var_table(rows):
 class ModulePropertiesDialog(wx.Dialog):
     """Aurora-style tabbed dialog for editing ``module.ifo``."""
 
-    def __init__(self, parent, library, ifo_entry, ifo_gff):
+    def __init__(self, parent, library, ifo_entry, ifo_gff, on_open_script=None):
         super().__init__(
             parent, -1, 'Module Properties',
-            size=(620, 500),
+            size=(660, 540),
             style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
         )
         self.library = library
         self.ifo_entry = ifo_entry
         self.ifo_gff = ifo_gff
+        self._on_open_script = on_open_script
         self._root = ifo_gff.getRoot()
         self._var_rows = _read_var_table(self._root)
 
@@ -213,6 +258,35 @@ class ModulePropertiesDialog(wx.Dialog):
         self.min_ver_ctrl = wx.TextCtrl(panel, -1, str(self._field_val('Mod_MinGameVer', '1.69')))
         grid.Add(self.min_ver_ctrl, 1, wx.EXPAND)
 
+        grid.Add(wx.StaticText(panel, -1, 'Start Movie (ResRef):'), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.start_movie_ctrl = wx.TextCtrl(panel, -1, str(self._field_val('Mod_StartMovie', '') or ''))
+        grid.Add(self.start_movie_ctrl, 1, wx.EXPAND)
+
+        grid.Add(wx.StaticText(panel, -1, 'Entry Pos (X, Y, Z):'), 0, wx.ALIGN_CENTER_VERTICAL)
+        pos_row = wx.BoxSizer(wx.HORIZONTAL)
+        self.entry_x_ctrl = wx.TextCtrl(panel, -1, '{:.2f}'.format(float(self._field_val('Mod_Entry_X', 0.0) or 0.0)), size=(72, -1))
+        self.entry_y_ctrl = wx.TextCtrl(panel, -1, '{:.2f}'.format(float(self._field_val('Mod_Entry_Y', 0.0) or 0.0)), size=(72, -1))
+        self.entry_z_ctrl = wx.TextCtrl(panel, -1, '{:.2f}'.format(float(self._field_val('Mod_Entry_Z', 0.0) or 0.0)), size=(72, -1))
+        self.entry_dx_ctrl = wx.TextCtrl(panel, -1, '{:.2f}'.format(float(self._field_val('Mod_Entry_Dir_X', 0.0) or 0.0)), size=(60, -1))
+        self.entry_dy_ctrl = wx.TextCtrl(panel, -1, '{:.2f}'.format(float(self._field_val('Mod_Entry_Dir_Y', 1.0) or 1.0)), size=(60, -1))
+        for c in (self.entry_x_ctrl, self.entry_y_ctrl, self.entry_z_ctrl):
+            pos_row.Add(c, 0, wx.RIGHT, 4)
+        pos_row.Add(wx.StaticText(panel, -1, 'Dir:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        pos_row.Add(self.entry_dx_ctrl, 0, wx.RIGHT, 4)
+        pos_row.Add(self.entry_dy_ctrl, 0)
+        grid.Add(pos_row, 1, wx.EXPAND)
+
+        sou, hotu = decode_expansion_pack(self._field_val('Expansion_Pack', 0))
+        grid.Add(wx.StaticText(panel, -1, 'Expansion Packs:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        exp_row = wx.BoxSizer(wx.HORIZONTAL)
+        self.sou_cb = wx.CheckBox(panel, -1, 'Shadows of Undrentide (SoU)')
+        self.sou_cb.SetValue(sou)
+        self.hotu_cb = wx.CheckBox(panel, -1, 'Hordes of the Underdark (HotU)')
+        self.hotu_cb.SetValue(hotu)
+        exp_row.Add(self.sou_cb, 0, wx.RIGHT, 12)
+        exp_row.Add(self.hotu_cb, 0)
+        grid.Add(exp_row, 1, wx.EXPAND)
+
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(grid, 1, wx.EXPAND | wx.ALL, 10)
         panel.SetSizer(sizer)
@@ -224,7 +298,7 @@ class ModulePropertiesDialog(wx.Dialog):
         scripts = sorted({
             e.resref for e in (self.library.list_entries(extension='NSS', source='module') if self.library else [])
         })
-        grid = wx.FlexGridSizer(cols=2, vgap=6, hgap=10)
+        grid = wx.FlexGridSizer(cols=4, vgap=6, hgap=6)
         grid.AddGrowableCol(1, 1)
         self.event_ctrls = {}
         for field in MODULE_EVENT_FIELDS:
@@ -234,6 +308,12 @@ class ModulePropertiesDialog(wx.Dialog):
                 panel, -1, value=str(self._field_val(field, '')), choices=scripts,
             )
             grid.Add(ctrl, 1, wx.EXPAND)
+            edit_btn = wx.Button(panel, -1, 'Edit', style=wx.BU_EXACTFIT)
+            wiz_btn = wx.Button(panel, -1, 'Wizard', style=wx.BU_EXACTFIT)
+            edit_btn.Bind(wx.EVT_BUTTON, lambda _e, c=ctrl: self._on_edit_event_script(c))
+            wiz_btn.Bind(wx.EVT_BUTTON, lambda _e, c=ctrl: self._on_wizard_event_script(c))
+            grid.Add(edit_btn, 0)
+            grid.Add(wiz_btn, 0)
             self.event_ctrls[field] = ctrl
 
         sizer = wx.BoxSizer(wx.VERTICAL)
@@ -245,10 +325,19 @@ class ModulePropertiesDialog(wx.Dialog):
         panel = wx.Panel(self.notebook)
         sizer = wx.BoxSizer(wx.VERTICAL)
 
+        nwn_dir = getattr(self.library, 'game_dir', None) if self.library else None
+        arch_path = getattr(self.library, 'archive_path', None) if self.library else None
+        tlk_choices = discover_nwn_files('tlk', nwn_dir=nwn_dir, archive_path=arch_path)
+
         tlk_row = wx.BoxSizer(wx.HORIZONTAL)
         tlk_row.Add(wx.StaticText(panel, -1, 'Custom TLK:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 8)
-        self.custom_tlk_ctrl = wx.TextCtrl(panel, -1, str(self._field_val('Mod_CustomTlk', '')))
-        tlk_row.Add(self.custom_tlk_ctrl, 1, wx.EXPAND)
+        self.custom_tlk_ctrl = wx.ComboBox(
+            panel, -1, value=str(self._field_val('Mod_CustomTlk', '')), choices=tlk_choices,
+        )
+        tlk_browse = wx.Button(panel, -1, 'Browse...', style=wx.BU_EXACTFIT)
+        tlk_browse.Bind(wx.EVT_BUTTON, self._on_tlk_browse)
+        tlk_row.Add(self.custom_tlk_ctrl, 1, wx.EXPAND | wx.RIGHT, 6)
+        tlk_row.Add(tlk_browse, 0)
         sizer.Add(tlk_row, 0, wx.EXPAND | wx.ALL, 10)
 
         sizer.Add(wx.StaticText(panel, -1, 'HAK Packs (in load order):'), 0, wx.LEFT | wx.RIGHT, 10)
@@ -259,6 +348,7 @@ class ModulePropertiesDialog(wx.Dialog):
         btn_col = wx.BoxSizer(wx.VERTICAL)
         for label, handler in (
             ('Add...', self._on_hak_add),
+            ('Browse .hak...', self._on_hak_browse),
             ('Remove', self._on_hak_remove),
             ('Move Up', lambda _e: self._on_hak_move(-1)),
             ('Move Down', lambda _e: self._on_hak_move(1)),
@@ -335,7 +425,64 @@ class ModulePropertiesDialog(wx.Dialog):
     # ------------------------------------------------------------------
     # HAK & Variable handlers
     # ------------------------------------------------------------------
+    def _on_edit_event_script(self, ctrl):
+        if self._on_open_script is None or self.library is None:
+            return
+        res = ctrl.GetValue().strip().lower()
+        if not res:
+            return
+        entry = self.library.find_entry(res, 'NSS')
+        if entry is not None:
+            self._on_open_script(entry)
+
+    def _on_wizard_event_script(self, ctrl):
+        from .script_wizard import ScriptWizardDialog
+        dlg = ScriptWizardDialog(self)
+        if dlg.ShowModal() == wx.ID_OK and dlg.result:
+            resref, code = dlg.result
+            if self.library is not None:
+                self.library.add_module_resource(
+                    resref, 'NSS', code.encode('latin1', errors='replace'),
+                )
+            ctrl.SetValue(resref)
+        dlg.Destroy()
+
+    def _on_tlk_browse(self, _event):
+        dlg = wx.FileDialog(
+            self, 'Select Custom TLK', wildcard='NWN Talk Table (*.tlk)|*.tlk|All files|*.*',
+            style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
+        )
+        if dlg.ShowModal() == wx.ID_OK:
+            stem = os.path.splitext(os.path.basename(dlg.GetPath()))[0]
+            if stem:
+                self.custom_tlk_ctrl.SetValue(stem)
+        dlg.Destroy()
+
+    def _on_hak_browse(self, _event):
+        dlg = wx.FileDialog(
+            self, 'Select HAK Pack', wildcard='NWN HAK (*.hak)|*.hak|All files|*.*',
+            style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
+        )
+        if dlg.ShowModal() == wx.ID_OK:
+            stem = os.path.splitext(os.path.basename(dlg.GetPath()))[0]
+            if stem:
+                self.hak_list.Append(stem)
+        dlg.Destroy()
+
     def _on_hak_add(self, _event):
+        nwn_dir = getattr(self.library, 'game_dir', None) if self.library else None
+        arch_path = getattr(self.library, 'archive_path', None) if self.library else None
+        discovered = discover_nwn_files('hak', nwn_dir=nwn_dir, archive_path=arch_path)
+        if discovered:
+            dlg = wx.SingleChoiceDialog(
+                self, 'Select a HAK pack from your NWN hak/ folder:', 'Add HAK Pack', discovered,
+            )
+            if dlg.ShowModal() == wx.ID_OK:
+                name = dlg.GetStringSelection().strip()
+                if name:
+                    self.hak_list.Append(name)
+            dlg.Destroy()
+            return
         dlg = wx.TextEntryDialog(self, 'Enter HAK pack name (without .hak):', 'Add HAK Pack')
         if dlg.ShowModal() == wx.ID_OK:
             name = dlg.GetValue().strip()
@@ -410,6 +557,13 @@ class ModulePropertiesDialog(wx.Dialog):
             ('Mod_Entry_Area', 'ResRef', self.entry_area_ctrl.GetValue().strip()),
             ('Mod_XPScale', 'BYTE', int(self.xp_scale_ctrl.GetValue())),
             ('Mod_MinGameVer', 'CExoString', self.min_ver_ctrl.GetValue().strip()),
+            ('Mod_StartMovie', 'ResRef', self.start_movie_ctrl.GetValue().strip()[:16]),
+            ('Mod_Entry_X', 'FLOAT', float(self.entry_x_ctrl.GetValue() or 0.0)),
+            ('Mod_Entry_Y', 'FLOAT', float(self.entry_y_ctrl.GetValue() or 0.0)),
+            ('Mod_Entry_Z', 'FLOAT', float(self.entry_z_ctrl.GetValue() or 0.0)),
+            ('Mod_Entry_Dir_X', 'FLOAT', float(self.entry_dx_ctrl.GetValue() or 0.0)),
+            ('Mod_Entry_Dir_Y', 'FLOAT', float(self.entry_dy_ctrl.GetValue() or 1.0)),
+            ('Expansion_Pack', 'WORD', encode_expansion_pack(self.sou_cb.GetValue(), self.hotu_cb.GetValue())),
             ('Mod_CustomTlk', 'CExoString', self.custom_tlk_ctrl.GetValue().strip()),
             ('Mod_HakList', 'List', _build_hak_list(self.hak_list.GetStrings())),
             ('VarTable', 'List', _build_var_table(self._var_rows)),

@@ -1486,7 +1486,10 @@ class MainFrame(wx.Frame):
             doc = self.library.workspace.open_document(ifo_entry, raw)
         if doc is None:
             return
-        dlg = ModulePropertiesDialog(self, self.library, ifo_entry, doc.model)
+        dlg = ModulePropertiesDialog(
+            self, self.library, ifo_entry, doc.model,
+            on_open_script=self._open_resource_entry,
+        )
         if dlg.ShowModal() == wx.ID_OK:
             root = doc.model.getRoot()
             hak_structs = root.entries.get('Mod_HakList', ([],))[0] or []

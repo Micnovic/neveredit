@@ -80,3 +80,53 @@ def test_area_props_2da_entries_and_command_undo():
     assert root.entries['PlayerVsPlayer'][0] == 0
     assert 'MoonFogColor' not in root.entries
     assert 'Comments' not in root.entries
+
+
+def test_module_props_discovery_expansions_and_command_undo(tmp_path):
+    from neveredit.modernui.module_props_dialog import (
+        ApplyModulePropertiesCommand,
+        decode_expansion_pack,
+        discover_nwn_files,
+        encode_expansion_pack,
+    )
+
+    assert encode_expansion_pack(False, False) == 0
+    assert encode_expansion_pack(True, False) == 1
+    assert encode_expansion_pack(False, True) == 2
+    assert encode_expansion_pack(True, True) == 3
+    assert decode_expansion_pack(3) == (True, True)
+    assert decode_expansion_pack(1) == (True, False)
+
+    hak_dir = tmp_path / 'hak'
+    tlk_dir = tmp_path / 'tlk'
+    hak_dir.mkdir()
+    tlk_dir.mkdir()
+    (hak_dir / 'cep2_top.hak').write_bytes(b'')
+    (hak_dir / 'my_tiles.HAK').write_bytes(b'')
+    (tlk_dir / 'cep2_custom.tlk').write_bytes(b'')
+
+    haks = discover_nwn_files('hak', nwn_dir=str(tmp_path))
+    assert 'cep2_top' in haks and 'my_tiles' in haks
+    tlks = discover_nwn_files('tlk', nwn_dir=str(tmp_path))
+    assert 'cep2_custom' in tlks
+
+    ifo = GFFFile()
+    root = GFFStruct(0xFFFFFFFF)
+    ifo.rootStructure = root
+    root.add('Expansion_Pack', 0, 'WORD')
+
+    cmd = ApplyModulePropertiesCommand(ifo, [
+        ('Expansion_Pack', 'WORD', 3),
+        ('Mod_StartMovie', 'ResRef', 'intro_bik'),
+        ('Mod_Entry_X', 'FLOAT', 12.5),
+        ('Mod_Entry_Y', 'FLOAT', 24.0),
+        ('Mod_Entry_Z', 'FLOAT', 1.0),
+    ])
+    cmd.execute()
+    assert root.entries['Expansion_Pack'][0] == 3
+    assert root.entries['Mod_StartMovie'][0] == 'intro_bik'
+    assert abs(root.entries['Mod_Entry_X'][0] - 12.5) < 1e-4
+
+    cmd.undo()
+    assert root.entries['Expansion_Pack'][0] == 0
+    assert 'Mod_StartMovie' not in root.entries
