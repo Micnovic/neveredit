@@ -1645,6 +1645,7 @@ class Area3DViewer(wx.Panel):
             self, self.are_gff, self.git_gff,
             workspace=self.workspace, are_key=self.are_key, git_key=self.git_key,
             on_live_preview=self._on_live_area_preview,
+            resources=self.resources,
         )
         try:
             dlg.ShowModal()
