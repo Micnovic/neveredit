@@ -2,18 +2,21 @@
 
 import logging
 
+import numpy as np
 import wx
 import wx.glcanvas
 from OpenGL.GL import (
     GL_BACK, GL_CCW, GL_COLOR_BUFFER_BIT, GL_CULL_FACE, GL_DEPTH_BUFFER_BIT,
     GL_DEPTH_TEST, GL_LESS, GL_TRUE, glClear, glClearColor, glClearDepth,
     glCullFace, glDepthFunc, glDepthMask, glDisable, glEnable, glFrontFace,
-    glViewport,
+    glMultMatrixf, glPopMatrix, glPushMatrix, glViewport,
 )
 
 from .area_scene_model import SceneCamera
 from .gl_renderer import GLRenderer
+from .model_animation import animated_node_world_matrices
 from .model_loader import ModelLoader
+from .model_scene import node_world_matrices
 from .tile_textures import TileTextureCache
 
 logger = logging.getLogger('neveredit.modernui')
@@ -42,6 +45,9 @@ class ModelPreview3D(wx.Panel):
         self._gl_ready = False
         self._drag = None
         self._anim_name = None
+        self._anim_obj = None
+        self._anim_base_mdl = None
+        self._anim_bind_inv = {}
         self._anim_time = 0.0
         self._anim_timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self._on_anim_tick, self._anim_timer)
@@ -122,6 +128,9 @@ class ModelPreview3D(wx.Panel):
         self._instances = None
         self._framed_resref = None
         self._anim_name = None
+        self._anim_obj = None
+        self._anim_base_mdl = None
+        self._anim_bind_inv = {}
         self._anim_time = 0.0
         if self._anim_timer.IsRunning():
             self._anim_timer.Stop()
@@ -144,6 +153,9 @@ class ModelPreview3D(wx.Panel):
         self._resref = items[0].base_resref or items[0].resref
         self._framed_resref = None
         self._anim_name = None
+        self._anim_obj = None
+        self._anim_base_mdl = None
+        self._anim_bind_inv = {}
         self._anim_time = 0.0
         if self._anim_timer.IsRunning():
             self._anim_timer.Stop()
@@ -172,12 +184,60 @@ class ModelPreview3D(wx.Panel):
                 return True
         return False
 
+    def _find_animation(self, resref, anim_name):
+        """Return ``(base_model, anim_obj)`` for *anim_name* along the super_model chain."""
+        if not resref or not anim_name or self.models is None:
+            return (None, None)
+        needle = str(anim_name).strip().casefold()
+        base_mdl = None
+        seen = set()
+        cur = str(resref).strip().casefold()
+        for _ in range(8):
+            if not cur or cur == 'null' or cur in seen:
+                break
+            seen.add(cur)
+            try:
+                mdl = self.models.get(cur)
+            except Exception:
+                break
+            if mdl is None:
+                break
+            if base_mdl is None:
+                base_mdl = mdl
+            for anim in (getattr(mdl, 'animations', None) or ()):
+                if str(getattr(anim, 'name', '') or '').strip().casefold() == needle:
+                    return (base_mdl, anim)
+            sup = getattr(mdl, 'super_model', None) or getattr(mdl, 'supermodel', None) or ''
+            cur = str(sup).strip().casefold()
+        return (base_mdl, None)
+
+    def _prepare_animation(self, anim_name):
+        self._anim_name = anim_name
+        self._anim_time = 0.0
+        self._anim_obj = None
+        self._anim_base_mdl = None
+        self._anim_bind_inv = {}
+        if not anim_name or not self._resref:
+            return
+        base_mdl, anim_obj = self._find_animation(self._resref, anim_name)
+        if base_mdl is not None and anim_obj is not None:
+            self._anim_base_mdl = base_mdl
+            self._anim_obj = anim_obj
+            bind_mats = node_world_matrices(base_mdl)
+            inv_map = {}
+            for k, mat in bind_mats.items():
+                try:
+                    inv_map[k] = np.linalg.inv(mat)
+                except Exception:
+                    pass
+            self._anim_bind_inv = inv_map
+
     def _on_anim_selected(self, _event=None):
         if self.anim_choice is None:
             return
         sel = self.anim_choice.GetSelection()
-        self._anim_name = None if sel <= 0 else self.anim_choice.GetString(sel)
-        self._anim_time = 0.0
+        name = None if sel <= 0 else self.anim_choice.GetString(sel)
+        self._prepare_animation(name)
         if self.canvas is not None:
             self.canvas.Refresh()
 
@@ -245,12 +305,13 @@ class ModelPreview3D(wx.Panel):
             glClearDepth(1.0)
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
             if self._instances:
-                uploaded_list = []
+                uploaded_pairs = []
                 for inst in self._instances:
                     up = self.renderer._uploaded_instance_model(inst)
                     if up is not None and up.meshes:
-                        uploaded_list.append(up)
-                if uploaded_list:
+                        uploaded_pairs.append((inst, up))
+                if uploaded_pairs:
+                    uploaded_list = [up for _i, up in uploaded_pairs]
                     frame_key = ('parts', tuple(getattr(i, 'resref', '') for i in self._instances))
                     if self._framed_resref != frame_key:
                         self._framed_resref = frame_key
@@ -275,13 +336,25 @@ class ModelPreview3D(wx.Panel):
                             self.camera.min_distance, min(self.camera.max_distance, radius * 2.4),
                         )
                     self.renderer._setup_camera(self.camera, w, h)
-                    draws = []
-                    for up in uploaded_list:
+                    anim_mats = (
+                        animated_node_world_matrices(self._anim_base_mdl, self._anim_obj, self._anim_time)
+                        if (self._anim_base_mdl is not None and self._anim_obj is not None) else None
+                    )
+                    for inst, up in uploaded_pairs:
+                        draws = []
                         for item in up.meshes:
                             _tex_trans, texture = self.renderer._mesh_transparency(item, textures=True)
                             draws.append((item.mesh.alpha < 1.0, item, texture))
-                    draws.sort(key=lambda draw: draw[0])
-                    self.renderer._draw_uploaded_meshes(draws)
+                        draws.sort(key=lambda draw: draw[0])
+                        node_key = str(getattr(inst, 'attach_node', '') or '').strip().casefold()
+                        if anim_mats and node_key in anim_mats and node_key in self._anim_bind_inv:
+                            delta = anim_mats[node_key] @ self._anim_bind_inv[node_key]
+                            glPushMatrix()
+                            glMultMatrixf(delta.T.astype(np.float32))
+                            self.renderer._draw_uploaded_meshes(draws)
+                            glPopMatrix()
+                        else:
+                            self.renderer._draw_uploaded_meshes(draws)
             elif self._resref:
                 uploaded = self.renderer._uploaded_model(self._resref)
                 if uploaded is not None:
