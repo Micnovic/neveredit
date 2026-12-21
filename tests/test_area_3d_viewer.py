@@ -191,3 +191,55 @@ def test_3d_viewer_focus_object_and_f_hotkey():
         assert viewer.camera.target_z == pytest.approx(1.5)
     finally:
         frame.Destroy()
+
+
+def test_visual_transform_gizmo_live_preview():
+    from neveredit.modernui.area_scene_model import SceneModelInstance
+
+    app, frame, viewer = _viewer()
+    try:
+        orig_mi = SceneModelInstance(
+            resref='plc_chair', x=5.0, y=6.0, z=0.0, bearing=45.0, object_index=0,
+            vt_scale=(1.0, 1.0, 1.0), vt_rotate=(10.0, 20.0, 30.0), vt_translate=(0.0, 0.0, 0.0),
+        )
+        viewer.scene.models.append(orig_mi)
+        mi_idx = len(viewer.scene.models) - 1
+        viewer._gizmo_style = 'visual_transform'
+
+        # Rotate around X (rx): must update vt_rotate[0], NOT bearing
+        drag = {
+            'mode': 'rotate', 'axis': 'rx', 'start': (100, 100),
+            'orig_scene_objects': {}, 'orig_model_instances': [(mi_idx, orig_mi)],
+        }
+        viewer._update_live_gizmo_drag(drag, 150, 100)  # dx=50 -> +30 deg
+        cur = viewer.scene.models[mi_idx]
+        assert cur.bearing == pytest.approx(45.0)
+        assert cur.vt_rotate == pytest.approx((40.0, 20.0, 30.0))
+
+        # Rotate around Y (ry): must update vt_rotate[1], NOT bearing
+        drag['axis'] = 'ry'
+        viewer._update_live_gizmo_drag(drag, 150, 100)
+        cur = viewer.scene.models[mi_idx]
+        assert cur.bearing == pytest.approx(45.0)
+        assert cur.vt_rotate == pytest.approx((10.0, 50.0, 30.0))
+
+        # Scale along Y: must update vt_scale[1]
+        drag_s = {
+            'mode': 'scale', 'axis': 'y', 'start': (100, 100),
+            'orig_scene_objects': {}, 'orig_model_instances': [(mi_idx, orig_mi)],
+        }
+        viewer._update_live_gizmo_drag(drag_s, 200, 100)  # dx=100 -> factor=1.5
+        cur = viewer.scene.models[mi_idx]
+        assert cur.vt_scale == pytest.approx((1.0, 1.5, 1.0))
+
+        # Translate along Z: must update vt_translate[2], NOT world z
+        drag_m = {
+            'mode': 'move', 'axis': 'z', 'start': (100, 100),
+            'orig_scene_objects': {}, 'orig_model_instances': [(mi_idx, orig_mi)],
+        }
+        viewer._update_live_gizmo_drag(drag_m, 150, 100)  # dx=50 -> +1.0
+        cur = viewer.scene.models[mi_idx]
+        assert cur.z == pytest.approx(0.0)
+        assert cur.vt_translate == pytest.approx((0.0, 0.0, 1.0))
+    finally:
+        frame.Destroy()

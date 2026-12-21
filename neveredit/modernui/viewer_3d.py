@@ -1992,6 +1992,51 @@ class Area3DViewer(wx.Panel):
     def _update_live_gizmo_drag(self, drag, cur_x, cur_y):
         from dataclasses import replace
         mode = drag['mode']
+        if self._gizmo_style == 'visual_transform':
+            dx = cur_x - drag['start'][0]
+            dy = cur_y - drag['start'][1]
+            axis = drag.get('axis') or 'z'
+            if mode == 'rotate':
+                delta_deg = dx * 0.6
+                drag['live_rot'] = delta_deg
+                for mi_idx, orig_mi in drag['orig_model_instances']:
+                    vrx, vry, vrz = orig_mi.vt_rotate
+                    if axis == 'rx':
+                        vrx = (vrx + delta_deg) % 360.0
+                    elif axis == 'ry':
+                        vry = (vry + delta_deg) % 360.0
+                    else:
+                        vrz = (vrz + delta_deg) % 360.0
+                    self.scene.models[mi_idx] = replace(orig_mi, vt_rotate=(vrx, vry, vrz))
+            elif mode == 'scale':
+                factor = max(0.1, 1.0 + (dx - dy) * 0.005)
+                drag['live_scale'] = factor
+                for mi_idx, orig_mi in drag['orig_model_instances']:
+                    vsx, vsy, vsz = orig_mi.vt_scale
+                    if axis == 'x':
+                        vsx = max(0.05, min(20.0, vsx * factor))
+                    elif axis == 'y':
+                        vsy = max(0.05, min(20.0, vsy * factor))
+                    else:
+                        vsz = max(0.05, min(20.0, vsz * factor))
+                    self.scene.models[mi_idx] = replace(orig_mi, vt_scale=(vsx, vsy, vsz))
+            elif mode == 'move':
+                step = (dx - dy) * 0.02
+                drag['live_move'] = (
+                    step if axis == 'x' else 0.0,
+                    step if axis == 'y' else 0.0,
+                    step if axis == 'z' else 0.0,
+                )
+                for mi_idx, orig_mi in drag['orig_model_instances']:
+                    vtx, vty, vtz = orig_mi.vt_translate
+                    if axis == 'x':
+                        vtx += step
+                    elif axis == 'y':
+                        vty += step
+                    else:
+                        vtz += step
+                    self.scene.models[mi_idx] = replace(orig_mi, vt_translate=(vtx, vty, vtz))
+            return
         if mode == 'move':
             mx, my, mz = self._compute_gizmo_move_delta(drag, cur_x, cur_y)
             drag['live_move'] = (mx, my, mz)
