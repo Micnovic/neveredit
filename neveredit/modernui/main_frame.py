@@ -1109,7 +1109,11 @@ class MainFrame(wx.Frame):
     def _on_module_tree_right_click(self, event):
         item = event.GetItem()
         if item and item.IsOk():
-            self.module_tree.SelectItem(item)
+            self._suppress_tree_select = True
+            try:
+                self.module_tree.SelectItem(item)
+            finally:
+                self._suppress_tree_select = False
             data = self.module_tree.GetItemData(item)
             if isinstance(data, AreaObjectRef):
                 self._show_area_object_context_menu(data)
@@ -1889,6 +1893,9 @@ class MainFrame(wx.Frame):
         event.Skip()
 
     def _on_module_tree_select(self, event):
+        if getattr(self, '_suppress_tree_select', False):
+            event.Skip()
+            return
         item = event.GetItem()
         if item and item.IsOk():
             data = self.module_tree.GetItemData(item)
