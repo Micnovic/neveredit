@@ -247,6 +247,23 @@ class TextEditorPanel(wx.Panel):
         if show and self.find_ctrl is not None:
             self.find_ctrl.SetFocus()
 
+    def open_find(self, query=''):
+        """Show the Find/Replace bar, populate *query*, and highlight the first match."""
+        if self.find_bar is not None:
+            if getattr(self, 'find_toggle_btn', None) is not None:
+                self.find_toggle_btn.SetValue(True)
+            self.find_bar.Show(True)
+            if getattr(self, '_find_sizer_item', None) is not None:
+                self._find_sizer_item.Show(True)
+            self.Layout()
+        if self.find_ctrl is not None:
+            self.find_ctrl.SetValue(str(query or ''))
+        if query:
+            if stc is not None and isinstance(self.editor, stc.StyledTextCtrl):
+                self.editor.SetSelection(0, 0)
+            return self.find_next(query)
+        return -1
+
     def find_next(self, needle=None):
         query = (needle if needle is not None else (self.find_ctrl.GetValue() if self.find_ctrl else '')).strip()
         if not query:

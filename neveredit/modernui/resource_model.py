@@ -288,11 +288,13 @@ class ResourceLibrary:
         text = str(resref).rstrip('\0').strip().casefold()
         return text[:-4] if text.endswith('.tga') else text
 
-    def find_entry(self, resref, ext):
+    def find_entry(self, resref, ext, source=None):
         """Find a resource by resref and extension in the open libraries."""
         wanted = self._normalise_resref(resref)
         wanted_ext = str(ext).upper()
         for entry in self._entries:
+            if source is not None and entry.source != source:
+                continue
             if (self._normalise_resref(entry.resref) == wanted
                     and entry.ext.upper() == wanted_ext):
                 return entry

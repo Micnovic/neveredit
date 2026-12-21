@@ -2027,9 +2027,23 @@ class MainFrame(wx.Frame):
             return
         cur = self.viewers.current_entry
         initial = getattr(cur, 'resref', '') if cur is not None else ''
+        dlg = None
+
+        def _open_ref(entry):
+            self._open_resource_entry(entry)
+            target = dlg.query_ctrl.GetValue().strip() if dlg is not None else ''
+            if target:
+                nb = self.doc_tabs.active_notebook
+                if nb is not None:
+                    for i in range(nb.GetPageCount()):
+                        page = nb.GetPage(i)
+                        if hasattr(page, 'open_find'):
+                            page.open_find(target)
+                            break
+
         dlg = FindReferencesDialog(
             self, self.library, initial_target=initial,
-            on_open_entry=self._open_resource_entry,
+            on_open_entry=_open_ref,
         )
         dlg.ShowModal()
         dlg.Destroy()
