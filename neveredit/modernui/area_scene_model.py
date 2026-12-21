@@ -489,6 +489,15 @@ class SceneCamera:
         self.target_z = 0.0
         self.distance = self.fit_distance
 
+    def focus_point(self, x, y, z=0.0, distance=None):
+        """Center the camera target on ``(x, y, z)`` and optionally zoom closer."""
+        self.target_x = float(x)
+        self.target_y = float(y)
+        self.target_z = float(z)
+        self._clamp_target()
+        if distance is not None:
+            self.distance = _clamp(float(distance), self.min_distance, self.max_distance)
+
     def orbit(self, dx, dy):
         """Rotate by *dx*/*dy* degrees and clamp the elevation."""
         self.yaw = (self.yaw + float(dx)) % 360.0

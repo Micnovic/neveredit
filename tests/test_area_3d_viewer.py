@@ -154,3 +154,40 @@ def test_3d_viewer_detail_and_resize_preserve_camera():
         assert not viewer.detail.IsShown()
     finally:
         frame.Destroy()
+
+
+def test_3d_viewer_focus_object_and_f_hotkey():
+    from neveredit.modernui.area_map_model import MapObject
+
+    tiles = [TileCell(index % 8) for index in range(16)]
+    objs = [
+        MapObject(
+            kind='creature', label='Goblin', tag='GOBLIN_1', template='nw_goblin',
+            x=12.5, y=27.5, z=1.5, list_name='Creature List', list_index=0,
+        ),
+    ]
+    model = AreaMapModel(name='focus_demo', width=4, height=4, tiles=tiles, objects=objs)
+    app = wx.GetApp() or wx.App(False)
+    frame = wx.Frame(None, size=(320, 240))
+    viewer = Area3DViewer(frame, model)
+    frame.Show()
+    wx.Yield()
+    try:
+        # Focus via Focus in 3D API
+        assert viewer.focus_object('Creature List', 0) is True
+        assert viewer.camera.target_x == pytest.approx(12.5)
+        assert viewer.camera.target_y == pytest.approx(27.5)
+        assert viewer.camera.target_z == pytest.approx(1.5)
+        assert viewer.camera.distance <= 18.0
+
+        # Pan away, then press F to refocus on selected object
+        viewer.camera.fit()
+        assert viewer.camera.target_x != pytest.approx(12.5)
+        evt = wx.KeyEvent(wx.wxEVT_KEY_DOWN)
+        evt.KeyCode = ord('F')
+        viewer.on_key_down(evt)
+        assert viewer.camera.target_x == pytest.approx(12.5)
+        assert viewer.camera.target_y == pytest.approx(27.5)
+        assert viewer.camera.target_z == pytest.approx(1.5)
+    finally:
+        frame.Destroy()

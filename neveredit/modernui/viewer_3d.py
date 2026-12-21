@@ -896,6 +896,9 @@ class Area3DViewer(wx.Panel):
             if top is not None and hasattr(top, 'on_test_module'):
                 top.on_test_module(None)
             return
+        if code in (ord('F'), ord('f')) and not event.ControlDown() and not event.AltDown():
+            if self.focus_selected_object():
+                return
         # WASD / Arrow camera pan
         step = max(0.5, self.camera.distance * 0.08)
         if code in (ord('W'), ord('w'), wx.WXK_UP):
@@ -2533,6 +2536,26 @@ class Area3DViewer(wx.Panel):
         self._update_edit_buttons()
         self.canvas.Refresh()
 
+    def focus_selected_object(self):
+        """Center the 3D camera on the currently selected object(s)."""
+        indices = sorted(
+            i for i in self._selected_objects
+            if 0 <= i < len(self.scene.objects)
+        )
+        if not indices and self._selection and self._selection[0] == 'object':
+            idx = self._selection[1]
+            if 0 <= idx < len(self.scene.objects):
+                indices = [idx]
+        if not indices:
+            return False
+        cx = sum(float(self.scene.objects[i].x) for i in indices) / len(indices)
+        cy = sum(float(self.scene.objects[i].y) for i in indices) / len(indices)
+        cz = sum(float(self.scene.objects[i].z) for i in indices) / len(indices)
+        focus_dist = min(self.camera.distance, max(self.camera.min_distance, 18.0))
+        self.camera.focus_point(cx, cy, cz, distance=focus_dist)
+        self.canvas.Refresh()
+        return True
+
     def focus_object(self, list_name, list_index):
         """Select and center the 3D camera on the GIT object ``(list_name, list_index)``."""
         from .area_contents_model import find_object_index
@@ -2541,9 +2564,8 @@ class Area3DViewer(wx.Panel):
         if idx < 0 or idx >= len(self.scene.objects):
             return False
         self._select_object_index(idx, shift=False)
-        sobj = self.scene.objects[idx]
-        self.camera.target = (float(sobj.x), float(sobj.y), float(sobj.z))
-        self.canvas.Refresh()
+        self.focus_selected_object()
+        self.canvas.SetFocus()
         return True
 
     def open_object_properties(self, list_name, list_index):
