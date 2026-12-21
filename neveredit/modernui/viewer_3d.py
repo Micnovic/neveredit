@@ -117,6 +117,7 @@ class Area3DViewer(wx.Panel):
         self._hidden_categories = set()
         self._tilefade_enabled = False
         self._shadows_enabled = False
+        self._light_markers_enabled = False
         self._tile_light_palette = None
         self._walkmesh_tris = None
         self._selection = None
@@ -1523,7 +1524,7 @@ class Area3DViewer(wx.Panel):
             }
 
         tile_light_markers = []
-        if self._overlays_enabled and self._atmosphere_enabled:
+        if self._light_markers_enabled:
             tile_light_markers = [
                 (lx, ly, lz, lr, lg, lb, 4.5)
                 for (lx, ly, lz, lr, lg, lb) in self._collect_tile_lights()
@@ -2596,6 +2597,10 @@ class Area3DViewer(wx.Panel):
         self._shadows_enabled = not self._shadows_enabled
         self.canvas.Refresh()
 
+    def _toggle_light_markers(self):
+        self._light_markers_enabled = not self._light_markers_enabled
+        self.canvas.Refresh()
+
     def cut_selected_objects(self):
         """Copy selected objects to the shared cross-area clipboard and delete them."""
         if not self.can_edit_git:
@@ -2622,6 +2627,13 @@ class Area3DViewer(wx.Panel):
             wx.EVT_MENU,
             lambda _e: self._toggle_shadows(),
             sh_item,
+        )
+        lm_item = menu.AppendCheckItem(wx.ID_ANY, 'Lights markers')
+        lm_item.Check(self._light_markers_enabled)
+        menu.Bind(
+            wx.EVT_MENU,
+            lambda _e: self._toggle_light_markers(),
+            lm_item,
         )
         for env_cat, env_lbl in (
             ('weather', 'Weather (Rain/Snow)'),

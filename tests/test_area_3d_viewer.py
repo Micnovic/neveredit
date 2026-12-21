@@ -376,6 +376,9 @@ def test_tile_lights_use_real_lightcolor_rgb():
         _x, _y, _z, r2, g2, b2 = atmo_blue['tile_lights'][0]
         assert b2 > 0.8 and r2 < 0.45
 
+        # Light markers layer is off by default
+        assert viewer._build_overlays()['tile_lights'] == []
+        viewer._light_markers_enabled = True
         overlays = viewer._build_overlays()
         assert len(overlays['tile_lights']) == 1
         assert overlays['tile_lights'][0][5] > 0.8
