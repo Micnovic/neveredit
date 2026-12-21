@@ -3,6 +3,8 @@
 import wx
 
 from .dockable_inspector import ObjectInspectorPanel
+from .model_preview import ModelPreview3D
+from .object_models import ObjectModelResolver
 from .object_palette_model import (
     CORE_OBJECT_CATEGORIES,
     build_object_palette,
@@ -219,6 +221,7 @@ class ObjectPalettePanel(wx.Panel):
         self._on_select = on_select
         self._on_blueprint_action = on_blueprint_action
         self._cache = {}
+        self._model_resolver = ObjectModelResolver(resources) if resources is not None else None
 
         self.category_choice = wx.Choice(
             self, -1, choices=[spec.label for spec in CORE_OBJECT_CATEGORIES],
@@ -246,6 +249,12 @@ class ObjectPalettePanel(wx.Panel):
         self.tree.Bind(wx.EVT_TREE_SEL_CHANGED, self._on_tree_selected)
         self.tree.Bind(wx.EVT_TREE_ITEM_RIGHT_CLICK, self._on_tree_right_click)
 
+        self.preview_label = wx.StaticText(self, -1, 'Preview')
+        self.preview = ModelPreview3D(
+            self, resources=resources, size=(-1, 160), show_anim_controls=False,
+        )
+        self.preview.SetMinSize((-1, 160))
+
         top_row = wx.BoxSizer(wx.HORIZONTAL)
         top_row.Add(self.category_choice, 1, wx.RIGHT, 4)
         top_row.Add(self.source_choice, 0)
@@ -254,6 +263,8 @@ class ObjectPalettePanel(wx.Panel):
         sizer.Add(top_row, 0, wx.EXPAND | wx.ALL, 4)
         sizer.Add(self.search, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
         sizer.Add(self.tree, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
+        sizer.Add(self.preview_label, 0, wx.LEFT | wx.RIGHT, 4)
+        sizer.Add(self.preview, 0, wx.EXPAND | wx.ALL, 4)
         self.SetSizer(sizer)
 
         self._rebuild_tree()
@@ -268,11 +279,16 @@ class ObjectPalettePanel(wx.Panel):
     def set_resources(self, resources, resolver=None):
         self._resources = resources
         self._resolver = resolver
+        self._model_resolver = ObjectModelResolver(resources) if resources is not None else None
         self._cache.clear()
+        self.preview.set_resources(resources)
+        self.preview_label.SetLabel('Preview')
         self._rebuild_tree()
 
     def clear_selection(self):
         self.tree.Unselect()
+        self.preview.set_model(None)
+        self.preview_label.SetLabel('Preview')
 
     def _on_category_changed(self, _event):
         self._rebuild_tree()
@@ -313,13 +329,39 @@ class ObjectPalettePanel(wx.Panel):
             if node.children:
                 self._populate(item, node.children)
 
-    def _on_tree_selected(self, event):
-        if self._on_select is None:
+    def _update_preview(self, node):
+        if node is None or not node.is_blueprint:
+            self.preview.set_model(None)
+            self.preview_label.SetLabel('Preview')
             return
+        self.preview_label.SetLabel('Preview: {}'.format(node.name or node.resref))
+        if self._model_resolver is None:
+            self.preview.set_model(None)
+            return
+        try:
+            models = self._model_resolver.resolve_models(
+                node.category_key, template=node.resref,
+            )
+        except Exception:
+            models = ()
+        if not models:
+            self.preview.set_model(None)
+            return
+        if len(models) == 1 and isinstance(models[0], str):
+            self.preview.set_model(models[0])
+        elif all(isinstance(m, str) for m in models):
+            self.preview.set_model(models[0])
+        else:
+            self.preview.set_model_instances(models)
+
+    def _on_tree_selected(self, event):
         item = event.GetItem()
         if not item.IsOk():
             return
         node = self.tree.GetItemData(item)
+        self._update_preview(node)
+        if self._on_select is None:
+            return
         if node is not None and node.is_blueprint:
             self._on_select(node.category_key, node.resref, node.name)
 

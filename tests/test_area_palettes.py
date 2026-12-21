@@ -272,6 +272,24 @@ def test_object_palette_and_blueprint_to_git_struct():
     assert nodes[0].name == 'Monsters'
     assert nodes[0].children[0].resref == 'nw_goblin'
 
+    # STRREF-only category/leaf names must resolve through StrRefResolver.lookup
+    from neveredit.modernui.strrefs import StrRefResolver
+    fake_tlk = SimpleNamespace(getString=lambda sid: {100: 'Undead', 101: 'Ghoul'}.get(sid))
+    resolver = StrRefResolver(main_tlk=fake_tlk)
+    itp_sr = GFFFile()
+    root_sr = GFFStruct(0xFFFFFFFF)
+    itp_sr.rootStructure = root_sr
+    leaf_sr = GFFStruct(2)
+    leaf_sr.add('STRREF', 101, 'DWORD')
+    leaf_sr.add('RESREF', 'nw_ghoul', 'ResRef')
+    folder_sr = GFFStruct(1)
+    folder_sr.add('STRREF', 100, 'DWORD')
+    folder_sr.add('LIST', [leaf_sr], 'List')
+    root_sr.add('MAIN', [folder_sr], 'List')
+    sr_nodes = parse_itp_palette(itp_sr, 'creature', resolver=resolver)
+    assert sr_nodes[0].name == 'Undead'
+    assert sr_nodes[0].children[0].name == 'Ghoul'
+
     fake_resources = SimpleNamespace(
         entries=[
             SimpleNamespace(resref='custom_boss', ext='UTC', source='module'),
@@ -452,3 +470,27 @@ def test_autotile_terrain_randomizes_target_but_preserves_compatible_neighbors()
     after = (area.tiles[4].tile_id, area.tiles[4].orientation)
     assert after != before
     assert after[0] in (0, 9)
+
+
+def test_cursor_mode_enum_and_mapping():
+    import wx
+    from neveredit.modernui.viewer_3d import (
+        CURSOR_MODE_STOCK_MAP,
+        CursorMode,
+        cursor_mode_for_tool,
+    )
+
+    assert cursor_mode_for_tool('select') is CursorMode.SELECT
+    assert cursor_mode_for_tool('paint_object') is CursorMode.PLACE_OBJECT
+    assert cursor_mode_for_tool('marquee') is CursorMode.BOX_SELECT
+    assert cursor_mode_for_tool('select', drag_kind='pan') is CursorMode.PAN
+    assert cursor_mode_for_tool('select', drag_kind='rmb_pan') is CursorMode.PAN
+    assert cursor_mode_for_tool('select', drag_kind='orbit') is CursorMode.ORBIT
+    assert cursor_mode_for_tool('draw_polygon') is CursorMode.DRAW_POLYGON
+    assert cursor_mode_for_tool('paint_tile') is CursorMode.PAINT_TILE
+    assert cursor_mode_for_tool('eyedropper') is CursorMode.EYEDROPPER
+    assert cursor_mode_for_tool('unknown') is CursorMode.SELECT
+    assert CURSOR_MODE_STOCK_MAP[CursorMode.PAN] == wx.CURSOR_HAND
+    assert CURSOR_MODE_STOCK_MAP[CursorMode.ORBIT] == wx.CURSOR_SIZING
+    assert CURSOR_MODE_STOCK_MAP[CursorMode.BOX_SELECT] == wx.CURSOR_CROSS
+    assert CURSOR_MODE_STOCK_MAP[CursorMode.PLACE_OBJECT] == getattr(wx, 'CURSOR_COPY_ARROW', wx.CURSOR_ARROW)

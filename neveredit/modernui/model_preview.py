@@ -36,7 +36,8 @@ def list_model_animation_names(mdl):
 class ModelPreview3D(wx.Panel):
     """Compact interactive OpenGL viewport for previewing a single MDL resource."""
 
-    def __init__(self, parent, resources=None, resref=None, size=(240, 240)):
+    def __init__(self, parent, resources=None, resref=None, size=(240, 240),
+                 show_anim_controls=True):
         super().__init__(parent, size=size)
         self.resources = resources
         self._resref = None
@@ -82,15 +83,19 @@ class ModelPreview3D(wx.Panel):
         sizer = wx.BoxSizer(wx.VERTICAL)
         if self.canvas is not None:
             sizer.Add(self.canvas, 1, wx.EXPAND)
-            ctrl_row = wx.BoxSizer(wx.HORIZONTAL)
-            self.anim_choice = wx.Choice(self, -1, choices=['(Bind Pose)'])
-            self.anim_choice.SetSelection(0)
-            self.anim_choice.Bind(wx.EVT_CHOICE, self._on_anim_selected)
-            self.play_btn = wx.ToggleButton(self, -1, 'Play', style=wx.BU_EXACTFIT)
-            self.play_btn.Bind(wx.EVT_TOGGLEBUTTON, self._on_toggle_play)
-            ctrl_row.Add(self.anim_choice, 1, wx.EXPAND | wx.RIGHT, 4)
-            ctrl_row.Add(self.play_btn, 0)
-            sizer.Add(ctrl_row, 0, wx.EXPAND | wx.ALL, 2)
+            if show_anim_controls:
+                ctrl_row = wx.BoxSizer(wx.HORIZONTAL)
+                self.anim_choice = wx.Choice(self, -1, choices=['(Bind Pose)'])
+                self.anim_choice.SetSelection(0)
+                self.anim_choice.Bind(wx.EVT_CHOICE, self._on_anim_selected)
+                self.play_btn = wx.ToggleButton(self, -1, 'Play', style=wx.BU_EXACTFIT)
+                self.play_btn.Bind(wx.EVT_TOGGLEBUTTON, self._on_toggle_play)
+                ctrl_row.Add(self.anim_choice, 1, wx.EXPAND | wx.RIGHT, 4)
+                ctrl_row.Add(self.play_btn, 0)
+                sizer.Add(ctrl_row, 0, wx.EXPAND | wx.ALL, 2)
+            else:
+                self.anim_choice = None
+                self.play_btn = None
         else:
             self.anim_choice = None
             self.play_btn = None
@@ -121,6 +126,14 @@ class ModelPreview3D(wx.Panel):
             sup = getattr(mdl, 'super_model', None) or getattr(mdl, 'supermodel', None) or ''
             cur = str(sup).strip().casefold()
         return sorted(names)
+
+    def set_resources(self, resources):
+        """Attach a new :class:`ResourceLibrary` and reset caches."""
+        self.resources = resources
+        self.textures = TileTextureCache(resources)
+        self.models = ModelLoader(resources)
+        self.renderer = GLRenderer(self.textures, self.models)
+        self.set_model(None)
 
     def set_model(self, resref):
         """Switch the displayed MDL resref and re-frame the camera."""

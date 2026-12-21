@@ -1,6 +1,7 @@
 """Read-only wx widget for the 3D area map."""
 
 import copy
+from enum import Enum
 import logging
 import math
 import os
@@ -82,6 +83,134 @@ def select_nearest_tile_lights(tile_lights, cx, cy, limit=7):
 
 MIN_DETAIL_HEIGHT = 80
 MAX_DETAIL_HEIGHT = 180
+ORBIT_CURSOR_DELAY_MS = 120
+
+
+class CursorMode(Enum):
+    """Canvas cursor states for the 3D area editor."""
+
+    SELECT = 'select'
+    PLACE_OBJECT = 'place_object'
+    BOX_SELECT = 'box_select'
+    PAN = 'pan'
+    ORBIT = 'orbit'
+    DRAW_POLYGON = 'draw_polygon'
+    PAINT_TILE = 'paint_tile'
+    EYEDROPPER = 'eyedropper'
+
+
+CURSOR_MODE_STOCK_MAP = {
+    CursorMode.SELECT: wx.CURSOR_ARROW,
+    CursorMode.PLACE_OBJECT: getattr(wx, 'CURSOR_COPY_ARROW', wx.CURSOR_ARROW),
+    CursorMode.BOX_SELECT: wx.CURSOR_CROSS,
+    CursorMode.PAN: wx.CURSOR_HAND,
+    CursorMode.ORBIT: wx.CURSOR_SIZING,
+    CursorMode.DRAW_POLYGON: wx.CURSOR_PENCIL,
+    CursorMode.PAINT_TILE: wx.CURSOR_PAINT_BRUSH,
+    CursorMode.EYEDROPPER: wx.CURSOR_MAGNIFIER,
+}
+
+
+def cursor_mode_for_tool(tool_mode, drag_kind=None):
+    """Map an :class:`Area3DViewer` tool/drag state to a :class:`CursorMode`."""
+    if drag_kind in ('pan', 'rmb_pan'):
+        return CursorMode.PAN
+    if drag_kind == 'orbit':
+        return CursorMode.ORBIT
+    if tool_mode == 'paint_object':
+        return CursorMode.PLACE_OBJECT
+    if tool_mode == 'marquee':
+        return CursorMode.BOX_SELECT
+    if tool_mode == 'draw_polygon':
+        return CursorMode.DRAW_POLYGON
+    if tool_mode in ('paint_tile', 'tile_light', 'tile_raise', 'tile_lower', 'set_start'):
+        return CursorMode.PAINT_TILE
+    if tool_mode == 'eyedropper':
+        return CursorMode.EYEDROPPER
+    return CursorMode.SELECT
+
+
+_CUSTOM_CURSOR_CACHE = {}
+
+
+def _pil_to_wx_cursor(pil_img, hotspot_x, hotspot_y):
+    """Convert an RGBA PIL image to a ``wx.Cursor`` with the given hotspot."""
+    rgba = pil_img.convert('RGBA')
+    w, h = rgba.size
+    rgb_bytes = rgba.convert('RGB').tobytes()
+    alpha_bytes = rgba.getchannel('A').tobytes()
+    wx_img = wx.Image(w, h, rgb_bytes)
+    wx_img.SetAlpha(alpha_bytes)
+    wx_img.SetOption(wx.IMAGE_OPTION_CUR_HOTSPOT_X, int(hotspot_x))
+    wx_img.SetOption(wx.IMAGE_OPTION_CUR_HOTSPOT_Y, int(hotspot_y))
+    cursor = wx.Cursor(wx_img)
+    return cursor if (cursor is not None and cursor.IsOk()) else None
+
+
+def _build_open_hand_cursor():
+    """Build a crisp 24x24 open-hand (grab/pan) cursor."""
+    from PIL import Image, ImageDraw
+
+    img = Image.new('RGBA', (24, 24), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    outline = (20, 20, 20, 255)
+    fill = (255, 255, 255, 255)
+    # Palm
+    draw.rounded_rectangle((7, 10, 18, 21), radius=4, fill=fill, outline=outline, width=1)
+    # Four fingers (index, middle, ring, pinky)
+    fingers = (
+        (7, 3, 10, 12),
+        (10, 2, 13, 12),
+        (13, 3, 16, 12),
+        (16, 5, 19, 13),
+    )
+    for box in fingers:
+        draw.rounded_rectangle(box, radius=1, fill=fill, outline=outline, width=1)
+    # Thumb on the left
+    draw.polygon([(4, 11), (7, 10), (8, 16), (5, 15)], fill=fill, outline=outline)
+    # Cover inner seams on the palm for a clean silhouette
+    draw.rectangle((8, 11, 17, 19), fill=fill)
+    return _pil_to_wx_cursor(img, 12, 12)
+
+
+def _build_copy_arrow_cursor():
+    """Build a crisp 24x24 pointer arrow with a green '+' badge (copy/add cursor)."""
+    from PIL import Image, ImageDraw
+
+    img = Image.new('RGBA', (24, 24), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    # Standard pointer arrow
+    arrow = [(2, 2), (2, 16), (6, 12), (9, 18), (11, 17), (8, 11), (13, 11)]
+    draw.polygon(arrow, fill=(255, 255, 255, 255), outline=(20, 20, 20, 255))
+    # Green '+' badge in bottom-right
+    draw.ellipse((12, 12, 22, 22), fill=(46, 170, 70, 255), outline=(255, 255, 255, 255), width=1)
+    draw.line((17, 14, 17, 20), fill=(255, 255, 255, 255), width=2)
+    draw.line((14, 17, 20, 17), fill=(255, 255, 255, 255), width=2)
+    return _pil_to_wx_cursor(img, 2, 2)
+
+
+def _make_cursor(mode):
+    """Create a wx.Cursor for *mode*, falling back to the standard arrow."""
+    if mode in (CursorMode.PAN, CursorMode.PLACE_OBJECT):
+        cached = _CUSTOM_CURSOR_CACHE.get(mode)
+        if cached is not None and cached.IsOk():
+            return cached
+        try:
+            builder = _build_open_hand_cursor if mode is CursorMode.PAN else _build_copy_arrow_cursor
+            custom = builder()
+            if custom is not None and custom.IsOk():
+                _CUSTOM_CURSOR_CACHE[mode] = custom
+                return custom
+        except Exception:
+            pass
+    stock_id = CURSOR_MODE_STOCK_MAP.get(mode, wx.CURSOR_ARROW)
+    try:
+        cursor = wx.Cursor(stock_id)
+        if cursor is not None and cursor.IsOk():
+            return cursor
+    except Exception:
+        pass
+    return wx.Cursor(wx.CURSOR_ARROW)
 
 
 class Area3DViewer(wx.Panel):
@@ -128,6 +257,10 @@ class Area3DViewer(wx.Panel):
         self._gl_ready = False
         self._fallback = None
         self._tool_mode = 'select'
+        self._cursor_mode = CursorMode.SELECT
+        self._orbit_cursor_ready = False
+        self._orbit_cursor_timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self._on_orbit_cursor_timer, self._orbit_cursor_timer)
         self._gizmo_mode = None  # None | 'move' | 'rotate' | 'scale'
         self._gizmo_style = 'classic'  # 'classic' | 'visual_transform'
         self._gizmo_space = 'local'  # 'local' | 'global'
@@ -527,6 +660,31 @@ class Area3DViewer(wx.Panel):
     def _sync_tool_buttons(self):
         for key, btn in self._tool_toggle_buttons.items():
             btn.SetValue(self._tool_mode == key)
+        self._update_canvas_cursor()
+
+    @property
+    def cursor_mode(self):
+        return self._cursor_mode
+
+    def _on_orbit_cursor_timer(self, _event=None):
+        drag = getattr(self, '_drag', None)
+        if isinstance(drag, dict) and drag.get('kind') == 'orbit':
+            self._orbit_cursor_ready = True
+            self._update_canvas_cursor()
+
+    def _update_canvas_cursor(self):
+        drag = getattr(self, '_drag', None)
+        drag_kind = drag.get('kind') if isinstance(drag, dict) else None
+        if drag_kind == 'orbit' and not getattr(self, '_orbit_cursor_ready', False):
+            drag_kind = None
+        self._cursor_mode = cursor_mode_for_tool(self._tool_mode, drag_kind=drag_kind)
+        canvas = getattr(self, 'canvas', None)
+        if canvas is None:
+            return
+        try:
+            canvas.SetCursor(_make_cursor(self._cursor_mode))
+        except Exception:
+            pass
 
     def _on_toggle_grid(self, event):
         self._grid_enabled = bool(event.IsChecked())
@@ -624,6 +782,10 @@ class Area3DViewer(wx.Panel):
 
     def set_select_mode(self):
         self._tool_mode = 'select'
+        self._cursor_mode = CursorMode.SELECT
+        self._orbit_cursor_ready = False
+        self._orbit_cursor_timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self._on_orbit_cursor_timer, self._orbit_cursor_timer)
         self._active_tile_brush = None
         self._active_object_brush = None
         self._polygon_points = []
@@ -677,6 +839,7 @@ class Area3DViewer(wx.Panel):
             self._tool_mode = 'draw_polygon'
         else:
             self._tool_mode = 'paint_object'
+        self._sync_tool_buttons()
         if self.palette_panel is not None:
             self.palette_panel.tile_palette.clear_selection()
             self._update_polygon_label()
@@ -906,7 +1069,7 @@ class Area3DViewer(wx.Panel):
         if event.ControlDown() and code in (ord('X'), ord('x')):
             self.cut_selected_objects()
             return
-        if code == wx.WXK_DELETE:
+        if code in (wx.WXK_DELETE, wx.WXK_BACK):
             self._on_delete_selected_object(None)
             return
         if code == wx.WXK_PAGEUP and self.can_edit_git:
@@ -1926,6 +2089,12 @@ class Area3DViewer(wx.Panel):
                 'moved': False,
                 'shift': shift_down,
             }
+            if kind == 'orbit':
+                self._orbit_cursor_ready = False
+                if self._orbit_cursor_timer.IsRunning():
+                    self._orbit_cursor_timer.Stop()
+                self._orbit_cursor_timer.StartOnce(ORBIT_CURSOR_DELAY_MS)
+        self._update_canvas_cursor()
         if (
             self.canvas.IsShownOnScreen()
             and not os.environ.get('NEVEREDIT_NO_MOUSE_CAPTURE')
@@ -1943,6 +2112,7 @@ class Area3DViewer(wx.Panel):
             'last': (event.GetX(), event.GetY()),
             'moved': False,
         }
+        self._update_canvas_cursor()
         if (
             self.canvas.IsShownOnScreen()
             and not os.environ.get('NEVEREDIT_NO_MOUSE_CAPTURE')
@@ -1959,6 +2129,7 @@ class Area3DViewer(wx.Panel):
             'last': (event.GetX(), event.GetY()),
             'moved': False,
         }
+        self._update_canvas_cursor()
         if (
             self.canvas.IsShownOnScreen()
             and not os.environ.get('NEVEREDIT_NO_MOUSE_CAPTURE')
@@ -2425,10 +2596,15 @@ class Area3DViewer(wx.Panel):
         event.Skip()
 
     def _finish_drag(self):
+        timer = getattr(self, '_orbit_cursor_timer', None)
+        if timer is not None and timer.IsRunning():
+            timer.Stop()
+        self._orbit_cursor_ready = False
         if self._drag is not None:
             self._drag = None
         if self.canvas.HasCapture():
             self.canvas.ReleaseMouse()
+        self._update_canvas_cursor()
 
     def _pick_at(self, x, y, shift=False):
         if not self._ensure_context():
@@ -2846,15 +3022,19 @@ class Area3DViewer(wx.Panel):
             if self._selection is None or self._selection[0] != 'object':
                 return None, None
             idx = self._selection[1]
-            if not (0 <= idx < len(self.scene.objects)):
+            if not (0 <= idx < len(self.area_model.objects)):
                 return None, None
-            obj = self.scene.objects[idx]
+            obj = self.area_model.objects[idx]
         if self.git_gff is None:
             return obj, None
+        list_name = getattr(obj, 'list_name', None)
+        list_index = getattr(obj, 'list_index', -1)
+        if not list_name:
+            return obj, None
         root = self.git_gff.getRoot()
-        lst = root.entries.get(obj.list_name, ([],))[0] or []
-        if 0 <= obj.list_index < len(lst):
-            return obj, lst[obj.list_index]
+        lst = root.entries.get(list_name, ([],))[0] or []
+        if 0 <= list_index < len(lst):
+            return obj, lst[list_index]
         return obj, None
 
     def _show_context_menu(self, x, y):
@@ -3131,6 +3311,7 @@ class Area3DViewer(wx.Panel):
 
     def _activate_eyedropper(self):
         self._tool_mode = 'eyedropper'
+        self._update_canvas_cursor()
 
     def pick_tile_eyedropper(self, tile_index):
         """Capture tile_id, orientation, and height from *tile_index* into the active tile brush."""
@@ -3145,6 +3326,7 @@ class Area3DViewer(wx.Panel):
         h = int(st.entries.get('Tile_Height', (0,))[0] or 0)
         self._active_tile_brush = ('tile', tid, ori, h)
         self._tool_mode = 'paint_tile'
+        self._update_canvas_cursor()
         return {'tile_id': tid, 'orientation': ori, 'height': h}
 
     def copy_tile_fragment(self, gx0, gy0, gx1, gy1):

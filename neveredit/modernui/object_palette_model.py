@@ -143,9 +143,11 @@ def _resolve_node_name(struct, resolver=None):
     strref = _struct_entry(struct, 'STRREF', None)
     if strref is not None and strref != 0xFFFFFFFF and resolver is not None:
         try:
-            text = resolver.resolve(int(strref))
-            if text:
-                return text
+            lookup_fn = getattr(resolver, 'lookup', None) or getattr(resolver, 'resolve', None)
+            if lookup_fn is not None:
+                text = lookup_fn(int(strref))
+                if text:
+                    return text
         except Exception:
             pass
     for field_name in ('NAME', 'DELETE_ME'):
