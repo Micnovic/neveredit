@@ -278,6 +278,8 @@ class Area3DViewer(wx.Panel):
         self._tileset_catalog = self._load_tileset_catalog()
         self.palette_panel = None
         self.palette_button = None
+        # Toggleable sidebar flag; kept False so the Palettes/Inspector sidebar stays open.
+        self._allow_hide_palettes = False
         self._splitter = None
 
         self._editable = self.can_edit_git or self.can_edit_are
@@ -310,9 +312,7 @@ class Area3DViewer(wx.Panel):
         self.snap_button = wx.ToggleButton(self, -1, 'Snap')
         self.snap_button.SetValue(False)
         self.atmo_button = wx.Button(self, -1, 'Light: Off', style=wx.BU_EXACTFIT)
-        self.grid_button = wx.ToggleButton(self, -1, 'Grid')
-        self.grid_button.SetValue(False)
-        self.layers_button = wx.Button(self, -1, 'Layers', style=wx.BU_EXACTFIT)
+        self.layers_button = wx.Button(self, -1, 'Display Options', style=wx.BU_EXACTFIT)
         self.layers_button.Bind(wx.EVT_BUTTON, self._on_layers_menu)
         self.minimap_button = wx.Button(self, -1, 'Minimap', style=wx.BU_EXACTFIT)
 
@@ -322,7 +322,6 @@ class Area3DViewer(wx.Panel):
         toolbar.Add(self.walkmesh_button, 0, wx.ALL, 2)
         toolbar.Add(self.snap_button, 0, wx.ALL, 2)
         toolbar.Add(self.atmo_button, 0, wx.ALL, 2)
-        toolbar.Add(self.grid_button, 0, wx.ALL, 2)
         toolbar.Add(self.layers_button, 0, wx.ALL, 2)
         toolbar.Add(self.minimap_button, 0, wx.ALL, 2)
 
@@ -383,6 +382,13 @@ class Area3DViewer(wx.Panel):
                 btn.Bind(wx.EVT_BUTTON, handler)
                 toolbar.Add(btn, 0, wx.ALL, 2)
                 self._edit_buttons[key] = btn
+
+        if self._editable and self._allow_hide_palettes:
+            self.palette_button = wx.ToggleButton(self, -1, 'Palettes')
+            self.palette_button.SetValue(True)
+            self.palette_button.Bind(wx.EVT_TOGGLEBUTTON, self._on_toggle_palettes)
+            toolbar.AddSpacer(6)
+            toolbar.Add(self.palette_button, 0, wx.ALL, 2)
 
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(toolbar, 0, wx.EXPAND)
@@ -447,7 +453,6 @@ class Area3DViewer(wx.Panel):
         self.walkmesh_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_walkmesh)
         self.snap_button.Bind(wx.EVT_TOGGLEBUTTON, self.on_snap)
         self.atmo_button.Bind(wx.EVT_BUTTON, self.on_atmosphere)
-        self.grid_button.Bind(wx.EVT_TOGGLEBUTTON, self._on_toggle_grid)
         self.minimap_button.Bind(wx.EVT_BUTTON, self._on_show_minimap)
         self.Bind(wx.EVT_SIZE, self._on_panel_size)
         self.Bind(wx.EVT_WINDOW_DESTROY, self.on_destroy)
@@ -491,6 +496,25 @@ class Area3DViewer(wx.Panel):
         ):
             return [self._selection[1]]
         return []
+
+    @staticmethod
+    def _context_buttons_enabled():
+        try:
+            from neveredit.util import Preferences
+            return bool(Preferences.getPreferences().values.get('ContextButtons', True))
+        except Exception:
+            return True
+
+    def _apply_context_button_visibility(self):
+        ctx_only = self._context_buttons_enabled()
+        changed = False
+        for btn in list(self._edit_buttons.values()) + list(self._tool_toggle_buttons.values()):
+            want = bool(btn.IsEnabled()) if ctx_only else True
+            if btn.IsShown() != want:
+                btn.Show(want)
+                changed = True
+        if changed:
+            self.Layout()
 
     def _update_edit_buttons(self):
         if not self._edit_buttons:
@@ -540,6 +564,7 @@ class Area3DViewer(wx.Panel):
                 self.palette_panel.inspector.set_object(None, multi_count=len(active_objs))
         if 'area_props' in self._edit_buttons:
             self._edit_buttons['area_props'].Enable(self.can_edit_are)
+        self._apply_context_button_visibility()
 
     def move_object(self, obj_index, new_x, new_y, new_z=None):
         if not self.can_edit_git or not (0 <= obj_index < len(self.area_model.objects)):
@@ -605,12 +630,14 @@ class Area3DViewer(wx.Panel):
         )
 
     def _on_splitter_unsplit(self, event):
+        if not getattr(self, '_allow_hide_palettes', False):
+            event.Veto()
+            return
+        if self.palette_button is not None:
+            self.palette_button.SetValue(False)
         if self.palette_panel is not None:
             self.palette_panel.clear_brush_selections()
         self.set_select_mode()
-        top = wx.GetTopLevelParent(self)
-        if top is not None and hasattr(top, 'sync_palettes_tool'):
-            top.sync_palettes_tool(False)
         event.Skip()
 
     def set_palettes_visible(self, show):
@@ -618,6 +645,10 @@ class Area3DViewer(wx.Panel):
         if self._splitter is None or self.palette_panel is None:
             return
         show = bool(show)
+        if not show and not getattr(self, '_allow_hide_palettes', False):
+            return
+        if self.palette_button is not None:
+            self.palette_button.SetValue(show)
         if show and not self._splitter.IsSplit():
             self.palette_panel.Show()
             self._splitter.SplitVertically(self._viewport_panel, self.palette_panel, -380)
@@ -632,7 +663,8 @@ class Area3DViewer(wx.Panel):
         self.Layout()
 
     def _on_toggle_palettes(self, _event=None):
-        self.set_palettes_visible(not self._is_palette_open())
+        show = bool(self.palette_button.GetValue()) if self.palette_button is not None else (not self._is_palette_open())
+        self.set_palettes_visible(show)
 
     def _on_panel_size(self, event):
         self.Layout()
@@ -3094,6 +3126,7 @@ class Area3DViewer(wx.Panel):
         menu.Bind(wx.EVT_MENU, self._on_play_ambient_audio, amb_item)
         menu.AppendSeparator()
         for attr, lbl in (
+            ('_grid_enabled', 'Tile Grid'),
             ('_show_sound_radii', 'Sound Radii'),
             ('_show_waypoint_paths', 'Waypoint Paths'),
             ('_show_start_location', 'Start Location'),

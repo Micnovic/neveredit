@@ -459,68 +459,7 @@ class MainFrame(wx.Frame):
             wx.ID_PREFERENCES, 'Preferences',
             wx.ArtProvider.GetBitmap(wx.ART_INFORMATION, wx.ART_TOOLBAR),
         )
-        toolbar.AddSeparator()
-        self.palettes_tool_id = wx.NewIdRef()
-        self._palettes_visible = True
-        self._palettes_bmp_on = self._make_palettes_icon(True)
-        self._palettes_bmp_off = self._make_palettes_icon(False)
-        toolbar.AddCheckTool(
-            self.palettes_tool_id, 'Palettes',
-            self._palettes_bmp_on,
-            shortHelp='Toggle Palettes / Inspector sidebar',
-        )
-        toolbar.ToggleTool(self.palettes_tool_id, True)
-        self.Bind(wx.EVT_TOOL, self._on_toggle_palettes_tool, id=self.palettes_tool_id)
         toolbar.Realize()
-
-    @staticmethod
-    def _make_palettes_icon(active):
-        size = 22
-        bmp = wx.Bitmap(size, size, 32)
-        dc = wx.MemoryDC(bmp)
-        dc.SetBackground(wx.Brush(wx.Colour(0, 0, 0, 0)))
-        dc.Clear()
-        gc = wx.GraphicsContext.Create(dc)
-        if gc is not None:
-            if active:
-                gc.SetBrush(wx.Brush(wx.Colour(52, 132, 240, 255)))
-                gc.SetPen(wx.Pen(wx.Colour(255, 255, 255, 220), 2))
-                gc.DrawEllipse(2.5, 2.5, size - 5.0, size - 5.0)
-                gc.SetBrush(wx.Brush(wx.Colour(255, 255, 255, 235)))
-                gc.SetPen(wx.TRANSPARENT_PEN)
-                gc.DrawEllipse(7.5, 7.5, size - 15.0, size - 15.0)
-            else:
-                gc.SetBrush(wx.Brush(wx.Colour(140, 140, 140, 50)))
-                gc.SetPen(wx.Pen(wx.Colour(145, 145, 145, 220), 2))
-                gc.DrawEllipse(2.5, 2.5, size - 5.0, size - 5.0)
-        dc.SelectObject(wx.NullBitmap)
-        return bmp
-
-    def _find_3d_viewers(self, root=None):
-        root = root or self
-        found = []
-        for child in root.GetChildren():
-            if hasattr(child, 'set_palettes_visible'):
-                found.append(child)
-            found.extend(self._find_3d_viewers(child))
-        return found
-
-    def sync_palettes_tool(self, visible):
-        self._palettes_visible = bool(visible)
-        tb = self.GetToolBar()
-        if tb is not None and hasattr(self, 'palettes_tool_id'):
-            tb.ToggleTool(self.palettes_tool_id, self._palettes_visible)
-            tb.SetToolNormalBitmap(
-                self.palettes_tool_id,
-                self._palettes_bmp_on if self._palettes_visible else self._palettes_bmp_off,
-            )
-            tb.Realize()
-
-    def _on_toggle_palettes_tool(self, event):
-        checked = bool(event.IsChecked())
-        self.sync_palettes_tool(checked)
-        for viewer in self._find_3d_viewers():
-            viewer.set_palettes_visible(checked)
 
     def _install_logging(self):
         self._log_handler = WxLogHandler(self.log_panel)
@@ -735,11 +674,11 @@ class MainFrame(wx.Frame):
 
     def on_extract_selected(self, event):
         entries = []
-        row = self.resource_list.GetNextItem(-1, wx.LIST_NEXT_SELECTED)
+        row = self.resource_list.GetNextItem(-1, wx.LIST_NEXT_ALL, wx.LIST_STATE_SELECTED)
         while row != -1:
             if row < len(self._visible_entries):
                 entries.append(self._visible_entries[row])
-            row = self.resource_list.GetNextItem(row, wx.LIST_NEXT_SELECTED)
+            row = self.resource_list.GetNextItem(row, wx.LIST_NEXT_ALL, wx.LIST_STATE_SELECTED)
         if not entries:
             wx.MessageBox('Select at least one resource first.', 'Extract',
                           wx.OK | wx.ICON_INFORMATION, self)
@@ -771,6 +710,8 @@ class MainFrame(wx.Frame):
             if find_nwn_key(nwn_dir):
                 self._attach_game(nwn_dir)
             self._configure_autosave_timer()
+            for viewer in self._find_3d_viewers():
+                viewer._update_edit_buttons()
         dialog.Destroy()
 
     def _configure_autosave_timer(self):
@@ -966,6 +907,15 @@ class MainFrame(wx.Frame):
             if idx != wx.NOT_FOUND:
                 return nb.notebook.GetPage(idx)
         return nb
+
+    def _find_3d_viewers(self, root=None):
+        root = root or self
+        found = []
+        for child in root.GetChildren():
+            if hasattr(child, 'set_palettes_visible'):
+                found.append(child)
+            found.extend(self._find_3d_viewers(child))
+        return found
 
     def _sync_status_bar_for_active_tab(self):
         page = self._active_doc_page()
@@ -1747,6 +1697,7 @@ class MainFrame(wx.Frame):
         )
         self._update_edit_ui()
         self._set_status('Viewing ' + entry.name)
+        self._sync_status_bar_for_active_tab()
 
     def on_new_area(self, event):
         if self.library.erf is None:

@@ -22,6 +22,7 @@ class PreferencesDialog(wx.Dialog):
         max_backups = max(1, min(50, int(values.get('MaxBackups', 5) or 5)))
         autosave_enabled = bool(values.get('AutosaveEnabled', False))
         autosave_interval = max(1, min(60, int(values.get('AutosaveIntervalMin', 5) or 5)))
+        context_buttons = bool(values.get('ContextButtons', True))
 
         grid = wx.FlexGridSizer(cols=3, vgap=10, hgap=10)
         grid.AddGrowableCol(1, 1)
@@ -91,6 +92,14 @@ class PreferencesDialog(wx.Dialog):
         auto_row.Add(self.autosave_spin, 0, wx.RIGHT, 4)
         auto_row.Add(wx.StaticText(self, -1, 'min'), 0, wx.ALIGN_CENTER_VERTICAL)
         grid.Add(auto_row, 1, wx.EXPAND)
+        grid.Add((0, 0))
+
+        grid.Add(wx.StaticText(self, -1, 'Toolbar:'), 0, wx.ALIGN_CENTER_VERTICAL)
+        self.context_buttons_cb = wx.CheckBox(
+            self, -1, 'Context buttons (show only active buttons)',
+        )
+        self.context_buttons_cb.SetValue(context_buttons)
+        grid.Add(self.context_buttons_cb, 1, wx.EXPAND)
         grid.Add((0, 0))
 
         buttons = wx.BoxSizer(wx.HORIZONTAL)
@@ -164,5 +173,6 @@ class PreferencesDialog(wx.Dialog):
         self.prefs['MaxBackups'] = int(self.max_backups_spin.GetValue())
         self.prefs['AutosaveEnabled'] = bool(self.autosave_cb.GetValue())
         self.prefs['AutosaveIntervalMin'] = int(self.autosave_spin.GetValue())
+        self.prefs['ContextButtons'] = bool(self.context_buttons_cb.GetValue())
         self.prefs.save()
         self.EndModal(wx.ID_OK)

@@ -137,4 +137,4 @@ class ObjectInspectorPanel(wx.Panel):
             return
         entry = top.library.find_entry(resref, ext)
         if entry is not None:
-            top._open_resource_entry(entry)
+            wx.CallAfter(top._open_resource_entry, entry, True)

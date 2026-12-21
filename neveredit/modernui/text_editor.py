@@ -35,6 +35,10 @@ def _is_script_entry(entry):
 class TextEditorPanel(wx.Panel):
     """Text / NWScript editor with line numbers, highlighting, compile & reference."""
 
+    DEFAULT_FONT_SIZE = 11
+    MIN_FONT_SIZE = 7
+    MAX_FONT_SIZE = 32
+
     COMMIT_DELAY_MS = 300
 
     def __init__(
@@ -64,6 +68,7 @@ class TextEditorPanel(wx.Panel):
             and workspace.get_document(entry.key) is not None
         )
         self._is_script = _is_script_entry(entry)
+        self._font_size = self.DEFAULT_FONT_SIZE
         self._updating = False
         self._commit_timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self._on_commit_timer, self._commit_timer)
@@ -145,21 +150,24 @@ class TextEditorPanel(wx.Panel):
     def _create_stc_editor(self, initial_text):
         ctrl = stc.StyledTextCtrl(self, -1)
         font = wx.Font(
-            11, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL,
+            self._font_size, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL,
         )
         ctrl.StyleSetFont(stc.STC_STYLE_DEFAULT, font)
         ctrl.StyleClearAll()
+
+        self._apply_editor_theme(ctrl)
+        self.Bind(wx.EVT_SYS_COLOUR_CHANGED, self._on_sys_colour_changed)
 
         ctrl.SetMarginType(0, stc.STC_MARGIN_NUMBER)
         ctrl.SetMarginWidth(0, 44)
         ctrl.SetTabWidth(4)
         ctrl.SetUseTabs(False)
+        ctrl.Bind(wx.EVT_KEY_DOWN, self._on_key_down)
 
         if self._is_script:
             self._configure_nwscript_lexer(ctrl)
             ctrl.AutoCompSetIgnoreCase(True)
             ctrl.Bind(stc.EVT_STC_CHARADDED, self._on_char_added)
-            ctrl.Bind(wx.EVT_KEY_DOWN, self._on_key_down)
             ctrl.UsePopUp(False)
             ctrl.Bind(wx.EVT_CONTEXT_MENU, self._on_editor_context_menu)
 
@@ -177,19 +185,94 @@ class TextEditorPanel(wx.Panel):
             ctrl.Bind(wx.EVT_CONTEXT_MENU, self._on_editor_context_menu)
         return ctrl
 
+    @staticmethod
+    def _is_dark_mode():
+        try:
+            app = wx.SystemSettings.GetAppearance()
+            if app is not None and hasattr(app, 'IsDark'):
+                return bool(app.IsDark())
+        except Exception:
+            pass
+        bg = wx.SystemSettings.GetColour(wx.SYS_COLOUR_WINDOW)
+        return (0.299 * bg.Red() + 0.587 * bg.Green() + 0.114 * bg.Blue()) < 128
+
+    @classmethod
+    def _theme_palette(cls):
+        if cls._is_dark_mode():
+            # One Dark
+            return {
+                'bg': '#282C34',
+                'fg': '#ABB2BF',
+                'gutter_bg': '#21252B',
+                'gutter_fg': '#636D83',
+                'caret': '#528BFF',
+                'caret_line': '#2C313C',
+                'sel_bg': '#3E4451',
+                'comment': '#5C6370',
+                'keyword': '#C678DD',
+                'number': '#D19A66',
+                'string': '#98C379',
+                'preproc': '#E06C75',
+                'operator': '#56B6C2',
+                'brace_fg': '#61AFEF',
+                'brace_bg': '#3E4451',
+            }
+        # One Light
+        return {
+            'bg': '#FAFAFA',
+            'fg': '#383A42',
+            'gutter_bg': '#F0F0F0',
+            'gutter_fg': '#9D9D9F',
+            'caret': '#526FFF',
+            'caret_line': '#F2F2F2',
+            'sel_bg': '#E5E5E6',
+            'comment': '#A0A1A7',
+            'keyword': '#A626A4',
+            'number': '#986801',
+            'string': '#50A14F',
+            'preproc': '#E45649',
+            'operator': '#0184BC',
+            'brace_fg': '#4078F2',
+            'brace_bg': '#E5E5E6',
+        }
+
+    def _apply_editor_theme(self, ctrl):
+        pal = self._theme_palette()
+        ctrl.StyleSetBackground(stc.STC_STYLE_DEFAULT, wx.Colour(pal['bg']))
+        ctrl.StyleSetForeground(stc.STC_STYLE_DEFAULT, wx.Colour(pal['fg']))
+        ctrl.StyleClearAll()
+        ctrl.StyleSetBackground(stc.STC_STYLE_LINENUMBER, wx.Colour(pal['gutter_bg']))
+        ctrl.StyleSetForeground(stc.STC_STYLE_LINENUMBER, wx.Colour(pal['gutter_fg']))
+        ctrl.StyleSetForeground(stc.STC_STYLE_BRACELIGHT, wx.Colour(pal['brace_fg']))
+        ctrl.StyleSetBackground(stc.STC_STYLE_BRACELIGHT, wx.Colour(pal['brace_bg']))
+        ctrl.StyleSetBold(stc.STC_STYLE_BRACELIGHT, True)
+        ctrl.SetCaretForeground(wx.Colour(pal['caret']))
+        ctrl.SetCaretLineVisible(True)
+        ctrl.SetCaretLineBackground(wx.Colour(pal['caret_line']))
+        ctrl.SetSelBackground(True, wx.Colour(pal['sel_bg']))
+
+    def _on_sys_colour_changed(self, event):
+        if stc is not None and isinstance(getattr(self, 'editor', None), stc.StyledTextCtrl):
+            self._apply_editor_theme(self.editor)
+            if self._is_script:
+                self._configure_nwscript_lexer(self.editor)
+        event.Skip()
+
     def _configure_nwscript_lexer(self, ctrl):
+        pal = self._theme_palette()
         ctrl.SetLexer(stc.STC_LEX_CPP)
         ctrl.SetKeyWords(0, NWSCRIPT_KEYWORDS)
-        ctrl.StyleSetForeground(stc.STC_C_COMMENT, wx.Colour(0, 128, 0))
-        ctrl.StyleSetForeground(stc.STC_C_COMMENTLINE, wx.Colour(0, 128, 0))
-        ctrl.StyleSetForeground(stc.STC_C_COMMENTDOC, wx.Colour(0, 128, 0))
-        ctrl.StyleSetForeground(stc.STC_C_NUMBER, wx.Colour(160, 80, 0))
-        ctrl.StyleSetForeground(stc.STC_C_WORD, wx.Colour(0, 0, 180))
+        for style in (stc.STC_C_COMMENT, stc.STC_C_COMMENTLINE, stc.STC_C_COMMENTDOC):
+            ctrl.StyleSetForeground(style, wx.Colour(pal['comment']))
+            ctrl.StyleSetItalic(style, True)
+        ctrl.StyleSetForeground(stc.STC_C_NUMBER, wx.Colour(pal['number']))
+        ctrl.StyleSetForeground(stc.STC_C_WORD, wx.Colour(pal['keyword']))
         ctrl.StyleSetBold(stc.STC_C_WORD, True)
-        ctrl.StyleSetForeground(stc.STC_C_STRING, wx.Colour(163, 21, 21))
-        ctrl.StyleSetForeground(stc.STC_C_CHARACTER, wx.Colour(163, 21, 21))
-        ctrl.StyleSetForeground(stc.STC_C_PREPROCESSOR, wx.Colour(128, 0, 128))
-        ctrl.StyleSetForeground(stc.STC_C_OPERATOR, wx.Colour(60, 60, 60))
+        ctrl.StyleSetForeground(stc.STC_C_STRING, wx.Colour(pal['string']))
+        ctrl.StyleSetForeground(stc.STC_C_CHARACTER, wx.Colour(pal['string']))
+        ctrl.StyleSetForeground(stc.STC_C_PREPROCESSOR, wx.Colour(pal['preproc']))
+        ctrl.StyleSetForeground(stc.STC_C_OPERATOR, wx.Colour(pal['operator']))
+        ctrl.StyleSetForeground(stc.STC_C_IDENTIFIER, wx.Colour(pal['fg']))
 
     def _create_plain_editor(self, initial_text):
         style = wx.TE_MULTILINE | wx.TE_DONTWRAP
@@ -444,8 +527,43 @@ class TextEditorPanel(wx.Panel):
                 self._show_autocomplete(min_len=3)
         event.Skip()
 
+    @property
+    def font_size(self):
+        return self._font_size
+
+    def set_font_size(self, size):
+        new_size = max(self.MIN_FONT_SIZE, min(self.MAX_FONT_SIZE, int(size)))
+        if new_size == self._font_size:
+            return self._font_size
+        self._font_size = new_size
+        font = wx.Font(
+            self._font_size, wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL,
+        )
+        if stc is not None and isinstance(self.editor, stc.StyledTextCtrl):
+            self.editor.StyleSetFont(stc.STC_STYLE_DEFAULT, font)
+            self._apply_editor_theme(self.editor)
+            if self._is_script:
+                self._configure_nwscript_lexer(self.editor)
+        else:
+            self.editor.SetFont(font)
+        self.editor.Refresh()
+        return self._font_size
+
+    def adjust_font_size(self, delta):
+        return self.set_font_size(self._font_size + int(delta))
+
     def _on_key_down(self, event):
         keycode = event.GetKeyCode()
+        if event.CmdDown() or event.ControlDown():
+            if keycode in (ord('+'), ord('='), wx.WXK_NUMPAD_ADD):
+                self.adjust_font_size(1)
+                return
+            if keycode in (ord('-'), ord('_'), wx.WXK_NUMPAD_SUBTRACT):
+                self.adjust_font_size(-1)
+                return
+            if keycode in (ord('0'), wx.WXK_NUMPAD0):
+                self.set_font_size(self.DEFAULT_FONT_SIZE)
+                return
         if keycode == wx.WXK_F7 and self._is_script and self.editable:
             self.compile_current_script()
             return

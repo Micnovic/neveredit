@@ -235,12 +235,19 @@ class DocumentTabsPanel(wx.Panel):
         if not self._tabs:
             return
         idx = max(0, min(self.model.active_index, self._aui.GetPageCount() - 1))
-        if self._aui.GetSelection() != idx:
-            self._syncing_aui = True
-            try:
-                self._aui.SetSelection(idx)
-            finally:
-                self._syncing_aui = False
+        self._syncing_aui = True
+        try:
+            self._aui.SetSelection(idx)
+            for i in range(self._aui.GetPageCount()):
+                p = self._aui.GetPage(i)
+                if p is not None:
+                    p.Show(i == idx)
+                    if i == idx:
+                        p.Layout()
+            self._aui.Layout()
+            self._aui.Refresh()
+        finally:
+            self._syncing_aui = False
 
     def open_entry(self, entry, parsed, new_tab=False, force_reload=False):
         """Open *entry* in the active tab or in a new tab (deduplicating by key).
