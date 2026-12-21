@@ -60,8 +60,8 @@ def test_tile_lights_and_polygon_vertices_dialogs(wx_app, tmp_path):
     frame = wx.Frame(None)
     try:
         tdlg = TileLightsDialog(frame, are_doc.model, 0, workspace=lib.workspace, are_key=are_e.key)
-        tdlg.ctrls['Tile_MainLight1'].SetValue(7)
-        tdlg.ctrls['Tile_SrcLight2'].SetValue(4)
+        tdlg.ctrls['Tile_MainLight1'].SetSelection(7)
+        tdlg.ctrls['Tile_SrcLight2'].SetSelection(4)
         tdlg.apply_changes()
         tdlg.Destroy()
         assert are_doc.model.getRoot()['Tile_List'][0]['Tile_MainLight1'] == 7
