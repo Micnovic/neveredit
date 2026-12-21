@@ -12,7 +12,6 @@ class LogPanel(wx.Panel):
             self, -1, '',
             style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_DONTWRAP,
         )
-        self.text.SetBackgroundColour(wx.Colour(245, 245, 245))
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(self.text, 1, wx.EXPAND | wx.ALL, 2)
         self.SetSizer(sizer)

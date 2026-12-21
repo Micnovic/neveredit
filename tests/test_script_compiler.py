@@ -22,9 +22,24 @@ from neveredit.edit.script_compiler import (
 from neveredit.modernui.resource_model import ResourceLibrary
 
 
+def _write_executable_py(tmp_path, name, code):
+    if os.name == 'nt':
+        py_file = tmp_path / f'{name}.py'
+        py_file.write_text(code, encoding='utf-8')
+        cmd_file = tmp_path / f'{name}.cmd'
+        cmd_file.write_text(
+            f'@"{sys.executable}" "%~dp0{name}.py" %*\r\n',
+            encoding='utf-8',
+        )
+        return str(cmd_file)
+    script = tmp_path / name
+    script.write_text(code, encoding='utf-8')
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return str(script)
+
+
 def _make_mock_nwn_script_comp(tmp_path, name='nwn_script_comp'):
     """Create a tiny executable Python script matching real nwn_script_comp CLI."""
-    script = tmp_path / name
     code = f"""#!{sys.executable}
 import os, sys
 
@@ -74,14 +89,11 @@ with open(out_ncs, 'wb') as out:
     out.write(b'NCS V1.0\\x42' + text.encode('latin1'))
 sys.exit(0)
 """
-    script.write_text(code, encoding='utf-8')
-    script.chmod(script.stat().st_mode | stat.S_IEXEC)
-    return str(script)
+    return _write_executable_py(tmp_path, name, code)
 
 
 def _make_mock_nwnsc(tmp_path, name='nwnsc'):
     """Create a tiny executable Python script matching real nwnsc CLI."""
-    script = tmp_path / name
     code = f"""#!{sys.executable}
 import os, sys
 
@@ -130,9 +142,7 @@ with open(out_ncs, 'wb') as out:
     out.write(b'NCS V1.0\\x42' + text.encode('latin1'))
 sys.exit(0)
 """
-    script.write_text(code, encoding='utf-8')
-    script.chmod(script.stat().st_mode | stat.S_IEXEC)
-    return str(script)
+    return _write_executable_py(tmp_path, name, code)
 
 
 _make_mock_compiler = _make_mock_nwn_script_comp

@@ -497,6 +497,7 @@ def test_render_forwards_camera_and_aspect_to_marker_culling():
     renderer = GLRenderer()
 
     with patch('neveredit.modernui.gl_renderer.glClear'), \
+            patch('neveredit.modernui.gl_renderer.glClearColor'), \
             patch.object(renderer, '_setup_camera'), \
             patch.object(renderer, '_draw_tiles'), \
             patch.object(renderer, '_draw_walls'), \

@@ -55,6 +55,8 @@ _COMPILER_NAMES = (
     'nwnsc',
     'nwn_script_comp.exe',
     'nwnsc.exe',
+    'nwn_script_comp.cmd',
+    'nwnsc.cmd',
 )
 _NWN_SUBDIRS = (
     '',

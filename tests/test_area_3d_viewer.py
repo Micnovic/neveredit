@@ -25,7 +25,7 @@ def _viewer():
     if _APP is None:
         _APP = wx.GetApp() or wx.App(False)
     app = _APP
-    frame = wx.Frame(None, size=(240, 200))
+    frame = wx.Frame(None, size=(900, 650))
     try:
         viewer = Area3DViewer(frame, _model())
     except Exception as exc:
