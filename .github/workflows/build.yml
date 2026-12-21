@@ -132,6 +132,20 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read annotated tag message
+        id: tag_msg
+        run: |
+          BODY=$(git tag -l --format='%(contents)' "${GITHUB_REF_NAME}")
+          {
+            echo "body<<EOF"
+            echo "${BODY}"
+            echo "EOF"
+          } >> "${GITHUB_OUTPUT}"
+
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
@@ -142,4 +156,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: release-assets/*
+          body: ${{ steps.tag_msg.outputs.body }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
