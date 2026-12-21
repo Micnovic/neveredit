@@ -110,7 +110,7 @@ def test_instance_and_area_properties_dialogs(wx_app, tmp_path):
         )
         adlg.tag_ctrl.SetValue('AREA_B_TAG')
         adlg.weather_ctrls['ChanceRain'].SetValue(45)
-        adlg.audio_ctrls['MusicDay'].SetValue(12)
+        adlg.audio_ctrls['MusicDay'].SetValue('12')
         adlg.apply_changes()
         adlg.Destroy()
 
