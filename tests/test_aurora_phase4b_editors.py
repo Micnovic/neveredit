@@ -186,3 +186,48 @@ def test_model_preview_collects_super_model_animations(wx_app):
             assert preview._collect_animation_names('pmh0') == ['pause1', 'tlknorm', 'walk']
     finally:
         frame.Destroy()
+
+
+def test_creature_create_clothing_item_and_equip_chest(wx_app, tmp_path):
+    from neveredit.edit.module_factory import create_new_module_file, create_template_resource
+    from neveredit.modernui.resource_model import ResourceLibrary
+
+    mod_path = tmp_path / 'cloth_test.mod'
+    create_new_module_file(mod_path, name='ClothTest')
+    lib = ResourceLibrary()
+    lib.open_archive(mod_path)
+    raw = create_template_resource('hero', 'UTC')
+    utc_entry = lib.add_module_resource('hero', 'UTC', raw)
+    utc_doc = lib.workspace.open_document(utc_entry, lib.read_bytes(utc_entry))
+
+    frame = wx.Frame(None)
+    try:
+        panel = CreatureEditorPanel(
+            frame, utc_doc.model, entry=utc_entry, workspace=lib.workspace, resources=lib,
+        )
+        panel.body_part_ctrls['BodyPart_Torso'].SetValue(7)
+        panel.armor_plt_picker._ctrls['Cloth1Color'].SetValue(18)
+        panel.armor_plt_picker._ctrls['Metal1Color'].SetValue(5)
+        panel.equip_ctrls[2].SetValue('old_armor')
+
+        created = panel.create_clothing_item()
+        assert created is not None
+        assert created.resref == 'hero_body_part'
+        assert created.ext.upper() == 'UTI'
+        assert panel.equip_ctrls[2].GetValue() == 'hero_body_part'
+
+        uti_gff = lib.parse_entry(created)
+        uroot = uti_gff.getRoot()
+        assert int(uroot['BaseItem']) == 16
+        assert int(uroot['ArmorPart_Torso']) == 7
+        assert int(uroot['Cloth1Color']) == 18
+        assert int(uroot['Metal1Color']) == 5
+
+        # Chest slot in UTC Equip_ItemList replaced old_armor with hero_body_part
+        eq_list = utc_doc.model.getRoot()['Equip_ItemList']
+        chest = [s for s in eq_list if int(s.getType()) == 2]
+        assert len(chest) == 1
+        assert str(chest[0]['EquippedRes']) == 'hero_body_part'
+    finally:
+        frame.Destroy()
+    lib.close()

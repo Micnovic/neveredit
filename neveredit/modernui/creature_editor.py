@@ -19,6 +19,7 @@ from .icon_preview import load_portrait_image
 from .media_viewers import play_resource_audio
 from .preview_widgets import (
     CREATURE_PLT_FIELDS,
+    ITEM_PLT_FIELDS,
     BitmapPreviewBox,
     PLTColorPickerPanel,
     PortraitGalleryDialog,
@@ -307,12 +308,36 @@ class CreatureEditorPanel(wx.Panel):
             resources=self.resources, editable=self.editable,
             on_change=lambda *_args: self._refresh_model_preview(),
         )
+        armor_plt_initial = self._read_equipped_armor_colors()
+        self.armor_plt_picker = PLTColorPickerPanel(
+            panel, ITEM_PLT_FIELDS, initial_values=armor_plt_initial,
+            resources=self.resources, editable=self.editable,
+            on_change=lambda *_args: self._refresh_model_preview(),
+        )
+        self.create_clothing_btn = wx.Button(panel, -1, 'Create Clothing (.uti)')
+        self.create_clothing_btn.SetToolTip(
+            'Create or replace a Chest clothing/armor .uti from current Body Parts & Armor Colors and equip it',
+        )
+        self.create_clothing_btn.Enable(
+            self.editable and self.resources is not None and getattr(self.resources, 'erf', None) is not None,
+        )
+        self.create_clothing_btn.Bind(wx.EVT_BUTTON, self._on_create_clothing)
+
+        plt_row = wx.BoxSizer(wx.HORIZONTAL)
+        cre_plt_col = wx.BoxSizer(wx.VERTICAL)
+        cre_plt_col.Add(wx.StaticText(panel, -1, 'Creature PLT Colors:'), 0, wx.BOTTOM, 4)
+        cre_plt_col.Add(self.plt_picker, 0)
+        arm_plt_col = wx.BoxSizer(wx.VERTICAL)
+        arm_plt_col.Add(wx.StaticText(panel, -1, 'Armor / Clothing Colors:'), 0, wx.BOTTOM, 4)
+        arm_plt_col.Add(self.armor_plt_picker, 0)
+        arm_plt_col.Add(self.create_clothing_btn, 0, wx.TOP, 6)
+        plt_row.Add(cre_plt_col, 0, wx.RIGHT, 16)
+        plt_row.Add(arm_plt_col, 0)
 
         left_col = wx.BoxSizer(wx.VERTICAL)
         left_col.Add(grid, 0, wx.EXPAND | wx.ALL, 8)
         left_col.Add(flags, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
-        left_col.Add(wx.StaticText(panel, -1, 'PLT Colors:'), 0, wx.LEFT | wx.TOP, 8)
-        left_col.Add(self.plt_picker, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+        left_col.Add(plt_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
 
         right_col = wx.BoxSizer(wx.VERTICAL)
         self.portrait_preview = BitmapPreviewBox(panel, size=(120, 180), placeholder='No portrait')
@@ -379,13 +404,21 @@ class CreatureEditorPanel(wx.Panel):
                 resolver = ObjectModelResolver(self.resources)
                 creature_model = resolver.resolve_creature(struct=preview_struct)
                 if creature_model is not None and creature_model.parts:
+                    from .object_models import ARMOR_COLOR_INDEX_MAP
+                    palette_list = list(creature_model.palette)
+                    if hasattr(self, 'armor_plt_picker') and self.armor_plt_picker is not None:
+                        for color_field, val in self.armor_plt_picker.get_values().items():
+                            pal_idx = ARMOR_COLOR_INDEX_MAP.get(color_field)
+                            if pal_idx is not None and pal_idx < len(palette_list):
+                                palette_list[pal_idx] = max(0, min(255, int(val)))
+                    palette_tuple = tuple(palette_list)
                     instances = [
                         SceneModelInstance(
                             resref=part.resref,
                             x=0.0, y=0.0, z=0.0, bearing=0.0,
                             base_resref=creature_model.base_resref,
                             attach_node=part.node,
-                            palette=creature_model.palette,
+                            palette=palette_tuple,
                         )
                         for part in creature_model.parts
                     ]
@@ -409,6 +442,112 @@ class CreatureEditorPanel(wx.Panel):
         if hasattr(self, 'body_parts_preview') and self.body_parts_preview is not None:
             out.append(self.body_parts_preview)
         return out
+
+    def _read_equipped_armor_colors(self):
+        """Read initial armor PLT colors from the equipped Chest .uti, if any."""
+        defaults = {fn: 0 for fn, _, _ in ITEM_PLT_FIELDS}
+        if self.resources is None:
+            return defaults
+        chest_res = str(self._equip.get(2, '') or '').strip().lower()
+        if not chest_res:
+            return defaults
+        try:
+            uti = self.resources.get_parsed_resource(chest_res, 'UTI')
+            if uti is not None and hasattr(uti, 'getRoot'):
+                root = uti.getRoot()
+                for fn in defaults:
+                    if fn in root.entries:
+                        defaults[fn] = max(0, min(255, int(root.entries[fn][0] or 0)))
+        except Exception:
+            pass
+        return defaults
+
+    def _clothing_resref(self):
+        import re
+        raw = ''
+        if hasattr(self, 'resref_ctrl') and self.resref_ctrl is not None:
+            raw = self.resref_ctrl.GetValue().strip()
+        if not raw and hasattr(self, 'first_ctrl') and self.first_ctrl is not None:
+            raw = self.first_ctrl.GetValue().strip() if hasattr(self.first_ctrl, 'GetValue') else get_loc_text(self._root, 'FirstName')
+        if not raw and self.entry is not None:
+            raw = getattr(self.entry, 'resref', '') or ''
+        base = re.sub(r'[^a-z0-9_]+', '_', str(raw or 'char').strip().lower()).strip('_')
+        if not base:
+            base = 'char'
+        if len(base) + len('_body_part') <= 16:
+            return base + '_body_part'
+        return (base[:11].rstrip('_') or 'char') + '_body'
+
+    def create_clothing_item(self):
+        """Create or replace a Chest clothing .uti from current Body Parts & Armor Colors and equip it."""
+        if self.resources is None or getattr(self.resources, 'erf', None) is None:
+            return None
+        import io
+        from neveredit.file.GFFFile import GFFFile
+        from .object_models import ARMOR_PART_MAP
+
+        uti_resref = self._clothing_resref()
+        char_name = (
+            (self.first_ctrl.GetValue().strip() if hasattr(self.first_ctrl, 'GetValue') else get_loc_text(self._root, 'FirstName'))
+            if hasattr(self, 'first_ctrl') else uti_resref
+        ) or uti_resref
+
+        gff = GFFFile()
+        gff.type = 'UTI '
+        gff.version = 'V3.2'
+        root = GFFStruct(0xFFFFFFFF)
+        gff.rootStructure = root
+        root.add('TemplateResRef', uti_resref, 'ResRef')
+        root.add('Tag', uti_resref.upper(), 'CExoString')
+        root.add('LocalizedName', (-1, [(0, '{} Clothing'.format(char_name))]), 'CExoLocString')
+        root.add('BaseItem', 16, 'INT')  # Armor / Clothing
+        root.add('Identified', 1, 'BYTE')
+        root.add('StackSize', 1, 'WORD')
+        root.add('Cost', 1, 'DWORD')
+        root.add('AddCost', 0, 'DWORD')
+        root.add('ModelPart1', 1, 'BYTE')
+        root.add('Comment', 'Generated from creature body parts', 'CExoString')
+
+        if hasattr(self, 'armor_plt_picker') and self.armor_plt_picker is not None:
+            for field_name, val in self.armor_plt_picker.get_values().items():
+                root.add(field_name, max(0, min(255, int(val))), 'BYTE')
+
+        for body_field, armor_field in ARMOR_PART_MAP.items():
+            if hasattr(self, 'body_part_ctrls') and body_field in self.body_part_ctrls:
+                val = int(self.body_part_ctrls[body_field].GetValue())
+            else:
+                val = int(self._val(body_field, 1) or 1)
+            root.add(armor_field, max(0, min(255, val)), 'BYTE')
+
+        buf = io.BytesIO()
+        gff.toFile(buf)
+        created = self.resources.add_module_resource(uti_resref, 'UTI', buf.getvalue(), source=self)
+
+        # Equip in Chest slot (slot_id = 2), replacing any previously equipped Chest armor
+        self._equip[2] = uti_resref
+        if hasattr(self, 'equip_ctrls') and 2 in self.equip_ctrls:
+            ctrl = self.equip_ctrls[2]
+            if ctrl.FindString(uti_resref) == wx.NOT_FOUND:
+                ctrl.Append(uti_resref)
+            ctrl.SetValue(uti_resref)
+        if self.editable:
+            self.apply_changes()
+        self._refresh_model_preview()
+        return created
+
+    def _on_create_clothing(self, _event=None):
+        try:
+            entry = self.create_clothing_item()
+        except Exception as exc:
+            wx.MessageBox(str(exc), 'Create Clothing Error', wx.OK | wx.ICON_ERROR, self)
+            return
+        if entry is not None:
+            wx.MessageBox(
+                'Created and equipped "{}" in Chest slot.'.format(entry.name),
+                'Clothing Created',
+                wx.OK | wx.ICON_INFORMATION,
+                self,
+            )
 
     def _on_browse_portrait(self, _event):
         if not self.editable:
