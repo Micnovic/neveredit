@@ -25,6 +25,11 @@ def create_module_backup(
     stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     backup_name = '{}.{}.bak'.format(base, stamp)
     dest = os.path.join(dest_dir, backup_name)
+    seq = 0
+    while os.path.exists(dest):
+        seq += 1
+        backup_name = '{}.{}-{:03d}.bak'.format(base, stamp, seq)
+        dest = os.path.join(dest_dir, backup_name)
     if os.path.isdir(src):
         shutil.copytree(src, dest)
     else:
