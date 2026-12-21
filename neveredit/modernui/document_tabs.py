@@ -119,21 +119,18 @@ class DocumentTabsPanel(wx.Panel):
         self._is_dirty_cb = None
         self.model = DocumentTabsModel()
 
-        self.tab_bar = wx.Panel(self)
-        self._tab_bar_sizer = wx.BoxSizer(wx.HORIZONTAL)
-        self.tab_bar.SetSizer(self._tab_bar_sizer)
-        self.tab_bar.Hide()
-
+        self._tab_bar_sizer = wx.WrapSizer(wx.HORIZONTAL)
         self._content_sizer = wx.BoxSizer(wx.VERTICAL)
         self._tabs = []
         self._tab_buttons = []
 
         root = wx.BoxSizer(wx.VERTICAL)
-        root.Add(self.tab_bar, 0, wx.EXPAND | wx.BOTTOM, 2)
+        root.Add(self._tab_bar_sizer, 0, wx.EXPAND | wx.ALL, 2)
         root.Add(self._content_sizer, 1, wx.EXPAND)
         self.SetSizer(root)
 
         self._create_notebook(show=True)
+        self._rebuild_tab_bar()
 
     # ------------------------------------------------------------------
     # Properties & queries
@@ -154,7 +151,7 @@ class DocumentTabsPanel(wx.Panel):
         return self.model.active_index
 
     def is_tab_bar_visible(self):
-        return bool(self.tab_bar.IsShown())
+        return bool(self._tab_buttons)
 
     def find_tab_by_key(self, entry_key):
         return self.model.find_tab_by_key(entry_key)
@@ -287,35 +284,23 @@ class DocumentTabsPanel(wx.Panel):
     # Tab bar rendering
     # ------------------------------------------------------------------
     def _rebuild_tab_bar(self):
-        show_bar = self.model.is_tab_bar_visible()
         self._tab_bar_sizer.Clear(delete_windows=True)
         self._tab_buttons = []
 
-        if show_bar:
-            for idx in range(len(self._tabs)):
-                label = self.model.tab_label(idx, self._is_dirty_cb)
-                btn = wx.Button(self.tab_bar, -1, label, style=wx.BU_EXACTFIT)
-                font = btn.GetFont()
-                if idx == self.model.active_index:
-                    font.MakeBold()
-                    btn.SetFont(font)
-                btn.Bind(wx.EVT_BUTTON, lambda _e, i=idx: self.select_tab(i))
+        for idx in range(len(self._tabs)):
+            label = self.model.tab_label(idx, self._is_dirty_cb)
+            if idx == self.model.active_index:
+                label = '[{}]'.format(label)
+            btn = wx.Button(self, -1, label, style=wx.BU_EXACTFIT)
+            btn.Bind(wx.EVT_BUTTON, lambda _e, i=idx: self.select_tab(i))
 
-                close_btn = wx.Button(self.tab_bar, -1, '×', style=wx.BU_EXACTFIT)
-                close_btn.SetToolTip('Close tab')
-                close_btn.Bind(wx.EVT_BUTTON, lambda _e, i=idx: self.close_tab(i))
+            close_btn = wx.Button(self, -1, '×', style=wx.BU_EXACTFIT)
+            close_btn.SetToolTip('Close tab')
+            close_btn.Bind(wx.EVT_BUTTON, lambda _e, i=idx: self.close_tab(i))
 
-                self._tab_bar_sizer.Add(btn, 0, wx.LEFT | wx.TOP | wx.BOTTOM, 2)
-                self._tab_bar_sizer.Add(close_btn, 0, wx.RIGHT | wx.TOP | wx.BOTTOM, 2)
-                self._tab_buttons.append((btn, close_btn))
-            self._tab_bar_sizer.AddStretchSpacer(1)
+            self._tab_bar_sizer.Add(btn, 0, wx.LEFT | wx.TOP | wx.BOTTOM, 2)
+            self._tab_bar_sizer.Add(close_btn, 0, wx.RIGHT | wx.TOP | wx.BOTTOM, 2)
+            self._tab_buttons.append((btn, close_btn))
 
-        self.tab_bar.SetMinSize((-1, 32) if show_bar else (-1, 0))
-        self.tab_bar.Show(show_bar)
-        self.tab_bar.InvalidateBestSize()
-        self.tab_bar.Layout()
-        if show_bar:
-            self.tab_bar.Fit()
-        self.InvalidateBestSize()
         self.Layout()
         self.SendSizeEvent()

@@ -168,6 +168,7 @@ class MainFrame(wx.Frame):
         )
         self._filter_timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.on_filter_timer, self._filter_timer)
+        self.resource_list.Bind(wx.EVT_RIGHT_DOWN, self._on_right_down_suppress_select)
         self.resource_list.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_entry_selected)
         self.resource_list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self.on_entry_activated)
         self.resource_list.Bind(wx.EVT_LIST_ITEM_RIGHT_CLICK, self.on_entry_right_click)
@@ -194,6 +195,7 @@ class MainFrame(wx.Frame):
         self.module_tree = wx.TreeCtrl(
             tree_tab, -1, style=wx.TR_DEFAULT_STYLE | wx.TR_HIDE_ROOT,
         )
+        self.module_tree.Bind(wx.EVT_RIGHT_DOWN, self._on_right_down_suppress_select)
         self.module_tree.Bind(wx.EVT_TREE_SEL_CHANGED, self._on_module_tree_select)
         self.module_tree.Bind(wx.EVT_TREE_ITEM_ACTIVATED, self._on_module_tree_activated)
         self.module_tree.Bind(wx.EVT_TREE_ITEM_EXPANDING, self._on_module_tree_expanding)
@@ -347,6 +349,7 @@ class MainFrame(wx.Frame):
         self.new_area_menu_id = wx.NewIdRef()
         self.resize_area_menu_id = wx.NewIdRef()
         self.new_resource_menu_id = wx.NewIdRef()
+        self.open_in_new_tab_menu_id = wx.NewIdRef()
         self.dup_resource_menu_id = wx.NewIdRef()
         self.dup_area_menu_id = wx.NewIdRef()
         self.rename_resource_menu_id = wx.NewIdRef()
@@ -362,6 +365,7 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, self.on_new_area, id=self.new_area_menu_id)
         self.Bind(wx.EVT_MENU, self.on_resize_area, id=self.resize_area_menu_id)
         self.Bind(wx.EVT_MENU, self.on_new_resource, id=self.new_resource_menu_id)
+        self.Bind(wx.EVT_MENU, self.on_open_in_new_tab, id=self.open_in_new_tab_menu_id)
         self.Bind(wx.EVT_MENU, self.on_duplicate_resource, id=self.dup_resource_menu_id)
         self.Bind(wx.EVT_MENU, self.on_duplicate_area, id=self.dup_area_menu_id)
         self.Bind(wx.EVT_MENU, self.on_rename_resource, id=self.rename_resource_menu_id)
@@ -661,6 +665,8 @@ class MainFrame(wx.Frame):
         self._request_filter()
 
     def on_entry_selected(self, event):
+        if getattr(self, '_right_click_pending', False):
+            return
         self._select_entry_row(event.GetIndex())
 
     def on_entry_activated(self, event):
@@ -1131,19 +1137,23 @@ class MainFrame(wx.Frame):
         )
         self._show_entry_context_menu(entry)
 
+    def _on_right_down_suppress_select(self, event):
+        self._right_click_pending = True
+        wx.CallAfter(setattr, self, '_right_click_pending', False)
+        event.Skip()
+
+    def on_open_in_new_tab(self, _event):
+        entry = getattr(self, '_context_entry', None)
+        if entry is not None:
+            self._open_resource_entry(entry, new_tab=True)
+
     def _show_entry_context_menu(self, entry):
         if self.library.erf is None:
             return
         self._context_entry = entry
         menu = wx.Menu()
         if entry is not None:
-            open_tab_id = wx.NewIdRef()
-            menu.Append(open_tab_id, 'Open in New Tab')
-            self.Bind(
-                wx.EVT_MENU,
-                lambda _e, ent=entry: self._open_resource_entry(ent, new_tab=True),
-                id=open_tab_id,
-            )
+            menu.Append(self.open_in_new_tab_menu_id, 'Open in New Tab')
             menu.AppendSeparator()
         menu.Append(self.new_resource_menu_id, 'New Resource...')
         if entry is not None:
@@ -1894,7 +1904,7 @@ class MainFrame(wx.Frame):
         event.Skip()
 
     def _on_module_tree_select(self, event):
-        if getattr(self, '_suppress_tree_select', False):
+        if getattr(self, '_suppress_tree_select', False) or getattr(self, '_right_click_pending', False):
             event.Skip()
             return
         item = event.GetItem()
