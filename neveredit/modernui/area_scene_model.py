@@ -684,6 +684,142 @@ def project_gizmo_axis_delta(camera, origin, axis_vec, dx, dy, width, height, fo
     return ((float(dx) * ax + float(dy) * ay) / len2) * axis_len
 
 
+def _mat3_mul(a, b):
+    return tuple(
+        tuple(
+            a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c]
+            for c in range(3)
+        )
+        for r in range(3)
+    )
+
+
+def rotation_matrix_zyx(rx_deg, ry_deg, rz_deg):
+    """Return 3x3 rotation matrix ``Rz(rz) @ Ry(ry) @ Rx(rx)`` matching GLRenderer."""
+    ax = math.radians(float(rx_deg))
+    ay = math.radians(float(ry_deg))
+    az = math.radians(float(rz_deg))
+    cx, sx = math.cos(ax), math.sin(ax)
+    cy, sy = math.cos(ay), math.sin(ay)
+    cz, sz = math.cos(az), math.sin(az)
+    return (
+        (cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx),
+        (sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx),
+        (-sy,     cy * sx,                cy * cx),
+    )
+
+
+def matrix_to_euler_zyx(mat):
+    """Extract ``(rx_deg, ry_deg, rz_deg)`` in ``[0, 360)`` from ``Rz @ Ry @ Rx``."""
+    sy = _clamp(-mat[2][0], -1.0, 1.0)
+    ry = math.asin(sy)
+    cy = math.cos(ry)
+    if abs(cy) > 1e-6:
+        rx = math.atan2(mat[2][1], mat[2][2])
+        rz = math.atan2(mat[1][0], mat[0][0])
+    else:
+        rx = 0.0
+        rz = math.atan2(-mat[0][1], mat[1][1])
+    return (
+        math.degrees(rx) % 360.0,
+        math.degrees(ry) % 360.0,
+        math.degrees(rz) % 360.0,
+    )
+
+
+def object_gizmo_basis(bearing_deg=0.0, vt_rotate=(0.0, 0.0, 0.0), space='local'):
+    """Return orthonormal ``(ux, uy, uz)`` axes for a gizmo in local or global space."""
+    if space != 'local':
+        return (
+            (1.0, 0.0, 0.0),
+            (0.0, 1.0, 0.0),
+            (0.0, 0.0, 1.0),
+        )
+    vrx, vry, vrz = vt_rotate or (0.0, 0.0, 0.0)
+    mat = rotation_matrix_zyx(vrx, vry, float(bearing_deg or 0.0) + float(vrz))
+    return (
+        (mat[0][0], mat[1][0], mat[2][0]),
+        (mat[0][1], mat[1][1], mat[2][1]),
+        (mat[0][2], mat[1][2], mat[2][2]),
+    )
+
+
+def compose_visual_rotation(bearing_deg, vt_rotate, axis_name, delta_deg, space='local'):
+    """Compose a rotation of *delta_deg* around *axis_name* in local or global space.
+
+    Returns the updated ``(rotate_x, rotate_y, rotate_z)`` VisualTransform Euler tuple.
+    """
+    vrx, vry, vrz = vt_rotate or (0.0, 0.0, 0.0)
+    bearing = float(bearing_deg or 0.0)
+    r_obj = rotation_matrix_zyx(vrx, vry, bearing + float(vrz))
+    if axis_name == 'rx':
+        r_delta = rotation_matrix_zyx(delta_deg, 0.0, 0.0)
+    elif axis_name == 'ry':
+        r_delta = rotation_matrix_zyx(0.0, delta_deg, 0.0)
+    else:
+        r_delta = rotation_matrix_zyx(0.0, 0.0, delta_deg)
+    r_new = _mat3_mul(r_obj, r_delta) if space == 'local' else _mat3_mul(r_delta, r_obj)
+    r_unbear = rotation_matrix_zyx(0.0, 0.0, -bearing)
+    r_vt = _mat3_mul(r_unbear, r_new)
+    return matrix_to_euler_zyx(r_vt)
+
+
+def project_gizmo_rotation_delta(
+    camera, origin, axis_vec, prev_x, prev_y, cur_x, cur_y, width, height, fov=DEFAULT_FOV,
+):
+    """Compute view-consistent incremental rotation (degrees) around *axis_vec*.
+
+    Matches the visual direction of the cursor around the gizmo ring from any
+    camera angle (including looking from either side of the rotation plane or
+    nearly edge-on).
+    """
+    p0 = world_to_screen(camera, origin[0], origin[1], origin[2], width, height, fov=fov)
+    if p0 is None:
+        return (float(cur_x) - float(prev_x)) * 0.6
+    eye = camera.eye()
+    to_cam = _norm3((
+        eye[0] - float(origin[0]),
+        eye[1] - float(origin[1]),
+        eye[2] - float(origin[2]),
+    ))
+    axis_n = _norm3(axis_vec)
+    facing = _dot3(axis_n, to_cam)
+
+    rx0 = float(prev_x) - p0[0]
+    ry0 = float(prev_y) - p0[1]
+    rx1 = float(cur_x) - p0[0]
+    ry1 = float(cur_y) - p0[1]
+    r0 = math.hypot(rx0, ry0)
+    r1 = math.hypot(rx1, ry1)
+
+    if abs(facing) >= 0.15 and r0 >= 6.0 and r1 >= 6.0:
+        a0 = math.atan2(ry0, rx0)
+        a1 = math.atan2(ry1, rx1)
+        diff = (a1 - a0 + math.pi) % (2.0 * math.pi) - math.pi
+        # Screen Y points downward so +diff is clockwise on screen.
+        # In right-handed 3D, +angle around an axis facing the camera is CCW.
+        sign = -1.0 if facing > 0.0 else 1.0
+        return sign * math.degrees(diff)
+
+    # Nearly edge-on ring or cursor near center: project onto front-edge tangent
+    tangent_3d = _cross3(axis_n, to_cam)
+    p1 = world_to_screen(
+        camera,
+        origin[0] + tangent_3d[0],
+        origin[1] + tangent_3d[1],
+        origin[2] + tangent_3d[2],
+        width, height, fov=fov,
+    )
+    if p1 is not None:
+        tx = p1[0] - p0[0]
+        ty = p1[1] - p0[1]
+        t_len = math.hypot(tx, ty)
+        if t_len > 1e-4:
+            proj = ((float(cur_x) - float(prev_x)) * tx + (float(cur_y) - float(prev_y)) * ty) / t_len
+            return proj * 0.6
+    return (float(cur_x) - float(prev_x)) * 0.6
+
+
 def build_waypoint_patrol_paths(objects):
     """Group ``WP_<group>_<nn>`` and ``POST_<group>`` waypoints into ordered patrol polylines.
 

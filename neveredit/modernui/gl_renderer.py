@@ -628,13 +628,33 @@ class GLRenderer:
         ox, oy, oz = (float(origin[0]), float(origin[1]), float(origin[2]))
         size = float(gizmo.get('size', 2.5))
         active = gizmo.get('active_axis')
+        basis = gizmo.get('basis') or (
+            (1.0, 0.0, 0.0),
+            (0.0, 1.0, 0.0),
+            (0.0, 0.0, 1.0),
+        )
+        ux, uy, uz = basis
+
+        def _draw_ring(u, v, center_z_off=0.0, segments=36):
+            glBegin(GL_LINE_LOOP)
+            for i in range(segments):
+                a = 2.0 * math.pi * i / segments
+                ca = math.cos(a) * size
+                sa = math.sin(a) * size
+                glVertex3f(
+                    ox + u[0] * ca + v[0] * sa,
+                    oy + u[1] * ca + v[1] * sa,
+                    oz + center_z_off + u[2] * ca + v[2] * sa,
+                )
+            glEnd()
+
         glDisable(GL_DEPTH_TEST)
         glLineWidth(2.5)
         if mode == 'move' or (mode == 'scale' and style == 'visual_transform'):
             axes = (
-                ('x', (1.0, 0.25, 0.25), (size, 0.0, 0.0)),
-                ('y', (0.25, 1.0, 0.35), (0.0, size, 0.0)),
-                ('z', (0.30, 0.60, 1.0), (0.0, 0.0, size)),
+                ('x', (1.0, 0.25, 0.25), (ux[0] * size, ux[1] * size, ux[2] * size)),
+                ('y', (0.25, 1.0, 0.35), (uy[0] * size, uy[1] * size, uy[2] * size)),
+                ('z', (0.30, 0.60, 1.0), (uz[0] * size, uz[1] * size, uz[2] * size)),
             )
             for axis_name, col, (dx, dy, dz) in axes:
                 glColor3f(1.0, 1.0, 0.35) if active == axis_name else glColor3f(*col)
@@ -645,9 +665,12 @@ class GLRenderer:
                 tip = 0.22 * (size / 2.5)
                 tx, ty, tz = ox + dx, oy + dy, oz + dz
                 glBegin(GL_LINES)
-                glVertex3f(tx - tip, ty, tz); glVertex3f(tx + tip, ty, tz)
-                glVertex3f(tx, ty - tip, tz); glVertex3f(tx, ty + tip, tz)
-                glVertex3f(tx, ty, tz - tip); glVertex3f(tx, ty, tz + tip)
+                glVertex3f(tx - ux[0] * tip, ty - ux[1] * tip, tz - ux[2] * tip)
+                glVertex3f(tx + ux[0] * tip, ty + ux[1] * tip, tz + ux[2] * tip)
+                glVertex3f(tx - uy[0] * tip, ty - uy[1] * tip, tz - uy[2] * tip)
+                glVertex3f(tx + uy[0] * tip, ty + uy[1] * tip, tz + uy[2] * tip)
+                glVertex3f(tx - uz[0] * tip, ty - uz[1] * tip, tz - uz[2] * tip)
+                glVertex3f(tx + uz[0] * tip, ty + uz[1] * tip, tz + uz[2] * tip)
                 glEnd()
         elif mode == 'scale' and style == 'classic':
             # Classic uniform scale: single diagonal handle + central diamond
@@ -665,26 +688,17 @@ class GLRenderer:
                 glVertex3f(cx, cy, cz - tip); glVertex3f(cx, cy, cz + tip)
                 glEnd()
         elif mode == 'rotate' and style == 'visual_transform':
-            # 3-axis rotation rings: rx (YZ red), ry (XZ green), rz (XY blue)
-            segs = 36
+            # 3-axis rotation rings: rz (XY blue), rx (YZ red), ry (XZ green)
             glColor3f(1.0, 1.0, 0.35) if active == 'rz' else glColor3f(0.30, 0.60, 1.0)
-            self._draw_circle_xy(ox, oy, oz + 0.15, size, segments=segs)
+            _draw_ring(ux, uy, center_z_off=0.15)
             glColor3f(1.0, 1.0, 0.35) if active == 'rx' else glColor3f(1.0, 0.25, 0.25)
-            glBegin(GL_LINE_LOOP)
-            for i in range(segs):
-                a = 2.0 * math.pi * i / segs
-                glVertex3f(ox, oy + size * math.cos(a), oz + 0.15 + size * math.sin(a))
-            glEnd()
+            _draw_ring(uy, uz, center_z_off=0.15)
             glColor3f(1.0, 1.0, 0.35) if active == 'ry' else glColor3f(0.25, 1.0, 0.35)
-            glBegin(GL_LINE_LOOP)
-            for i in range(segs):
-                a = 2.0 * math.pi * i / segs
-                glVertex3f(ox + size * math.cos(a), oy, oz + 0.15 + size * math.sin(a))
-            glEnd()
+            _draw_ring(uz, ux, center_z_off=0.15)
         elif mode == 'rotate':
             # Classic single Z-axis rotation ring
             glColor3f(1.0, 1.0, 0.35) if active == 'ring' else glColor3f(0.35, 0.80, 1.0)
-            self._draw_circle_xy(ox, oy, oz + 0.15, size, segments=36)
+            _draw_ring(ux, uy, center_z_off=0.15)
         glLineWidth(1.0)
         glEnable(GL_DEPTH_TEST)
 

@@ -194,7 +194,14 @@ def test_3d_viewer_focus_object_and_f_hotkey():
 
 
 def test_visual_transform_gizmo_live_preview():
-    from neveredit.modernui.area_scene_model import SceneModelInstance
+    from neveredit.modernui.area_scene_model import (
+        SceneModelInstance,
+        compose_visual_rotation,
+        object_gizmo_basis,
+        project_gizmo_rotation_delta,
+        rotation_matrix_zyx,
+        world_to_screen,
+    )
 
     app, frame, viewer = _viewer()
     try:
@@ -205,41 +212,94 @@ def test_visual_transform_gizmo_live_preview():
         viewer.scene.models.append(orig_mi)
         mi_idx = len(viewer.scene.models) - 1
         viewer._gizmo_style = 'visual_transform'
+        viewer._gizmo_space = 'local'
 
-        # Rotate around X (rx): must update vt_rotate[0], NOT bearing
-        drag = {
-            'mode': 'rotate', 'axis': 'rx', 'start': (100, 100),
+        # Rotate around local X (rx): must update vt_rotate, NOT bearing
+        drag_rx = {
+            'mode': 'rotate', 'axis': 'rx', 'space': 'local', 'start': (100, 100),
             'orig_scene_objects': {}, 'orig_model_instances': [(mi_idx, orig_mi)],
         }
-        viewer._update_live_gizmo_drag(drag, 150, 100)  # dx=50 -> +30 deg
+        viewer._update_live_gizmo_drag(drag_rx, 150, 100)  # dx=50 -> +30 deg
         cur = viewer.scene.models[mi_idx]
         assert cur.bearing == pytest.approx(45.0)
-        assert cur.vt_rotate == pytest.approx((40.0, 20.0, 30.0))
+        assert cur.vt_rotate == pytest.approx(
+            compose_visual_rotation(45.0, (10.0, 20.0, 30.0), 'rx', 30.0, space='local'),
+        )
 
-        # Rotate around Y (ry): must update vt_rotate[1], NOT bearing
-        drag['axis'] = 'ry'
-        viewer._update_live_gizmo_drag(drag, 150, 100)
+        # Rotate around global Y (ry): must match R_y(delta) @ R_obj
+        drag_ry = {
+            'mode': 'rotate', 'axis': 'ry', 'space': 'global', 'start': (100, 100),
+            'orig_scene_objects': {}, 'orig_model_instances': [(mi_idx, orig_mi)],
+        }
+        viewer._update_live_gizmo_drag(drag_ry, 150, 100)
         cur = viewer.scene.models[mi_idx]
         assert cur.bearing == pytest.approx(45.0)
-        assert cur.vt_rotate == pytest.approx((10.0, 50.0, 30.0))
+        assert cur.vt_rotate == pytest.approx(
+            compose_visual_rotation(45.0, (10.0, 20.0, 30.0), 'ry', 30.0, space='global'),
+        )
 
         # Scale along Y: must update vt_scale[1]
         drag_s = {
             'mode': 'scale', 'axis': 'y', 'start': (100, 100),
             'orig_scene_objects': {}, 'orig_model_instances': [(mi_idx, orig_mi)],
         }
-        viewer._update_live_gizmo_drag(drag_s, 200, 100)  # dx=100 -> factor=1.5
+        viewer._update_live_gizmo_drag(drag_s, 200, 100)
         cur = viewer.scene.models[mi_idx]
-        assert cur.vt_scale == pytest.approx((1.0, 1.5, 1.0))
+        assert cur.vt_scale[0] == pytest.approx(1.0)
+        assert cur.vt_scale[1] == pytest.approx(1.5)
+        assert cur.vt_scale[2] == pytest.approx(1.0)
 
-        # Translate along Z: must update vt_translate[2], NOT world z
+        # Translate along Z with origin: must update vt_translate, NOT world z
         drag_m = {
-            'mode': 'move', 'axis': 'z', 'start': (100, 100),
+            'mode': 'move', 'axis': 'z', 'origin': (5.0, 6.0, 0.0),
+            'basis': object_gizmo_basis(space='global'), 'start': (100, 100),
             'orig_scene_objects': {}, 'orig_model_instances': [(mi_idx, orig_mi)],
         }
-        viewer._update_live_gizmo_drag(drag_m, 150, 100)  # dx=50 -> +1.0
+        viewer._update_live_gizmo_drag(drag_m, 100, 60)  # drag up on screen -> +Z
         cur = viewer.scene.models[mi_idx]
         assert cur.z == pytest.approx(0.0)
-        assert cur.vt_translate == pytest.approx((0.0, 0.0, 1.0))
+        assert cur.vt_translate[2] > 0.0
+
+        # Local vs Global gizmo space toggle
+        assert viewer._gizmo_space == 'local'
+        viewer._on_toggle_gizmo_space()
+        assert viewer._gizmo_space == 'global'
+        viewer._on_toggle_gizmo_space()
+        assert viewer._gizmo_space == 'local'
+
+        # Local basis rotates with object bearing=90 deg
+        ux, uy, uz = object_gizmo_basis(bearing_deg=90.0, space='local')
+        assert ux == pytest.approx((0.0, 1.0, 0.0), abs=1e-6)
+        assert uy == pytest.approx((-1.0, 0.0, 0.0), abs=1e-6)
+        assert uz == pytest.approx((0.0, 0.0, 1.0), abs=1e-6)
+
+        # View-consistent rotation direction: top-down camera looking at +Z ring
+        # Dragging clockwise on screen (top -> right) must give negative Z rotation (CW in Z-up)
+        viewer.camera.pitch = 85.0
+        viewer.camera.yaw = -90.0
+        viewer.camera.distance = 30.0
+        origin = (20.0, 20.0, 0.0)
+        p0 = world_to_screen(viewer.camera, *origin, 800, 600)
+        assert p0 is not None
+        # Top of ring (p0_x, p0_y - 60) dragged clockwise to (p0_x + 30, p0_y - 52)
+        deg_cw = project_gizmo_rotation_delta(
+            viewer.camera, origin, (0.0, 0.0, 1.0),
+            p0[0], p0[1] - 60.0, p0[0] + 30.0, p0[1] - 52.0, 800, 600,
+        )
+        assert deg_cw < 0.0
+        # Bottom of ring (p0_x, p0_y + 60) dragged right (counter-clockwise) must give positive Z rotation
+        deg_ccw = project_gizmo_rotation_delta(
+            viewer.camera, origin, (0.0, 0.0, 1.0),
+            p0[0], p0[1] + 60.0, p0[0] + 30.0, p0[1] + 52.0, 800, 600,
+        )
+        assert deg_ccw > 0.0
+
+        # Matrix roundtrip check for compose_visual_rotation
+        nrx, nry, nrz = compose_visual_rotation(30.0, (15.0, 25.0, 40.0), 'rx', 20.0, space='local')
+        m_got = rotation_matrix_zyx(nrx, nry, 30.0 + nrz)
+        m_exp = rotation_matrix_zyx(35.0, 25.0, 70.0)
+        for r in range(3):
+            for c in range(3):
+                assert m_got[r][c] == pytest.approx(m_exp[r][c], abs=1e-5)
     finally:
         frame.Destroy()

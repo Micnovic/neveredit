@@ -45,7 +45,10 @@ from .area_scene_model import (
     MAX_PITCH,
     SceneCamera,
     build_area_scene_model,
+    compose_visual_rotation,
+    object_gizmo_basis,
     project_gizmo_axis_delta,
+    project_gizmo_rotation_delta,
     screen_to_world_on_plane,
     world_to_screen,
 )
@@ -124,6 +127,7 @@ class Area3DViewer(wx.Panel):
         self._tool_mode = 'select'
         self._gizmo_mode = None  # None | 'move' | 'rotate' | 'scale'
         self._gizmo_style = 'classic'  # 'classic' | 'visual_transform'
+        self._gizmo_space = 'local'  # 'local' | 'global'
         self._active_gizmo_axis = None
         self._marquee_rect = None
         self._start_preview_point = None
@@ -222,6 +226,12 @@ class Area3DViewer(wx.Panel):
             self.gizmo_style_choice.SetSelection(0)
             self.gizmo_style_choice.Bind(wx.EVT_CHOICE, self._on_gizmo_style_changed)
             toolbar.Add(self.gizmo_style_choice, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 2)
+
+            self.gizmo_space_button = wx.Button(self, -1, 'Space: Local', style=wx.BU_EXACTFIT)
+            self.gizmo_space_button.SetToolTip('Toggle gizmo axes between Local (object) and Global (world) space')
+            self.gizmo_space_button.Bind(wx.EVT_BUTTON, self._on_toggle_gizmo_space)
+            toolbar.Add(self.gizmo_space_button, 0, wx.ALL, 2)
+            self._edit_buttons['gizmo_space'] = self.gizmo_space_button
 
             toolbar.AddSpacer(6)
             for key, label, handler in (
@@ -536,6 +546,14 @@ class Area3DViewer(wx.Panel):
         sel = self.gizmo_style_choice.GetSelection() if hasattr(self, 'gizmo_style_choice') else 0
         self._gizmo_style = 'visual_transform' if sel == 1 else 'classic'
         self._active_gizmo_axis = None
+        self.canvas.Refresh()
+
+    def _on_toggle_gizmo_space(self, _event=None):
+        self._gizmo_space = 'global' if self._gizmo_space == 'local' else 'local'
+        if hasattr(self, 'gizmo_space_button'):
+            self.gizmo_space_button.SetLabel('Space: ' + self._gizmo_space.title())
+        self._active_gizmo_axis = None
+        self.Layout()
         self.canvas.Refresh()
 
     def _on_cycle_gizmo(self, _event=None):
@@ -1403,23 +1421,21 @@ class Area3DViewer(wx.Panel):
 
         gizmo = None
         if self._gizmo_mode and active_indices:
-            cx = sum(self.area_model.objects[i].x for i in active_indices) / len(active_indices)
-            cy = sum(self.area_model.objects[i].y for i in active_indices) / len(active_indices)
-            cz = sum(self.area_model.objects[i].z for i in active_indices) / len(active_indices)
+            (cx, cy, cz), basis = self._gizmo_frame(active_indices)
             if (
                 self._drag is not None
                 and self._drag.get('kind') == 'gizmo'
                 and self._drag.get('live_move') is not None
             ):
                 lmx, lmy, lmz = self._drag['live_move']
-                cx += lmx
-                cy += lmy
-                cz += lmz
-                selected_pts = [(x + lmx, y + lmy, z + lmz) for (x, y, z) in selected_pts]
+                if self._gizmo_style != 'visual_transform':
+                    selected_pts = [(x + lmx, y + lmy, z + lmz) for (x, y, z) in selected_pts]
             gizmo = {
                 'mode': self._gizmo_mode,
                 'style': self._gizmo_style,
+                'space': self._gizmo_space,
                 'origin': (cx, cy, cz),
+                'basis': basis,
                 'size': max(1.8, min(6.0, self.camera.distance * 0.12)),
                 'active_axis': self._active_gizmo_axis,
             }
@@ -1522,15 +1538,53 @@ class Area3DViewer(wx.Panel):
         cx, cy = ax + t * dx, ay + t * dy
         return (px - cx) ** 2 + (py - cy) ** 2
 
+    def _gizmo_frame(self, indices=None):
+        """Return ``(origin, basis)`` for the current gizmo in local or global space."""
+        if indices is None:
+            indices = self._active_object_indices()
+        if not indices:
+            return ((0.0, 0.0, 0.0), object_gizmo_basis(space='global'))
+        mi_by_obj = {}
+        for mi in getattr(self.scene, 'models', ()) or ():
+            if mi.object_index in indices and mi.object_index not in mi_by_obj:
+                mi_by_obj[mi.object_index] = mi
+        xs, ys, zs = [], [], []
+        for i in indices:
+            mi = mi_by_obj.get(i)
+            if mi is not None:
+                vtx, vty, vtz = getattr(mi, 'vt_translate', (0.0, 0.0, 0.0))
+                xs.append(float(mi.x) + float(vtx))
+                ys.append(float(mi.y) + float(vty))
+                zs.append(float(mi.z) + float(vtz))
+            else:
+                obj = self.scene.objects[i] if 0 <= i < len(self.scene.objects) else self.area_model.objects[i]
+                vtx, vty, vtz = getattr(obj, 'vt_translate', (0.0, 0.0, 0.0))
+                xs.append(float(obj.x) + float(vtx))
+                ys.append(float(obj.y) + float(vty))
+                zs.append(float(obj.z) + float(vtz))
+        origin = (sum(xs) / len(xs), sum(ys) / len(ys), sum(zs) / len(zs))
+        if self._gizmo_space == 'local' and len(indices) == 1:
+            idx = indices[0]
+            mi = mi_by_obj.get(idx)
+            if mi is not None:
+                bearing = float(mi.bearing)
+                vt_rot = getattr(mi, 'vt_rotate', (0.0, 0.0, 0.0))
+            else:
+                sobj = self.scene.objects[idx] if 0 <= idx < len(self.scene.objects) else self.area_model.objects[idx]
+                bearing = float(getattr(sobj, 'bearing', 0.0) or 0.0)
+                vt_rot = getattr(self.area_model.objects[idx], 'vt_rotate', (0.0, 0.0, 0.0))
+            basis = object_gizmo_basis(bearing, vt_rot, space='local')
+        else:
+            basis = object_gizmo_basis(space='global')
+        return (origin, basis)
+
     def _hit_test_gizmo(self, sx, sy, width, height, threshold=12.0):
         if not self._gizmo_mode:
             return None
         indices = self._active_object_indices()
         if not indices:
             return None
-        ox = sum(self.area_model.objects[i].x for i in indices) / len(indices)
-        oy = sum(self.area_model.objects[i].y for i in indices) / len(indices)
-        oz = sum(self.area_model.objects[i].z for i in indices) / len(indices)
+        (ox, oy, oz), (ux, uy, uz) = self._gizmo_frame(indices)
         size = max(1.8, min(6.0, self.camera.distance * 0.12))
         p0 = world_to_screen(self.camera, ox, oy, oz, width, height)
         if p0 is None:
@@ -1544,12 +1598,12 @@ class Area3DViewer(wx.Panel):
         if self._gizmo_mode == 'move' or (self._gizmo_mode == 'scale' and self._gizmo_style == 'visual_transform'):
             best_axis = None
             best_d2 = threshold * threshold
-            for axis_name, (dx, dy, dz) in (
-                ('x', (size, 0.0, 0.0)),
-                ('y', (0.0, size, 0.0)),
-                ('z', (0.0, 0.0, size)),
-            ):
-                p1 = world_to_screen(self.camera, ox + dx, oy + dy, oz + dz, width, height)
+            for axis_name, vec in (('x', ux), ('y', uy), ('z', uz)):
+                p1 = world_to_screen(
+                    self.camera,
+                    ox + vec[0] * size, oy + vec[1] * size, oz + vec[2] * size,
+                    width, height,
+                )
                 if p1 is None:
                     continue
                 d2 = self._point_to_seg_dist2(sx, sy, p0[0], p0[1], p1[0], p1[1])
@@ -1560,14 +1614,14 @@ class Area3DViewer(wx.Panel):
         if self._gizmo_mode == 'rotate' and self._gizmo_style == 'visual_transform':
             best_ring = None
             best_d2 = threshold * threshold
-            for ring_name, pts_fn in (
-                ('rz', lambda a: (ox + size * math.cos(a), oy + size * math.sin(a), oz + 0.15)),
-                ('rx', lambda a: (ox, oy + size * math.cos(a), oz + 0.15 + size * math.sin(a))),
-                ('ry', lambda a: (ox + size * math.cos(a), oy, oz + 0.15 + size * math.sin(a))),
-            ):
+            for ring_name, u, v in (('rz', ux, uy), ('rx', uy, uz), ('ry', uz, ux)):
                 for i in range(36):
                     ang = 2.0 * math.pi * i / 36.0
-                    wx_, wy_, wz_ = pts_fn(ang)
+                    ca = math.cos(ang) * size
+                    sa = math.sin(ang) * size
+                    wx_ = ox + u[0] * ca + v[0] * sa
+                    wy_ = oy + u[1] * ca + v[1] * sa
+                    wz_ = oz + 0.15 + u[2] * ca + v[2] * sa
                     pr = world_to_screen(self.camera, wx_, wy_, wz_, width, height)
                     if pr is None:
                         continue
@@ -1580,11 +1634,13 @@ class Area3DViewer(wx.Panel):
             best_d2 = threshold * threshold
             for i in range(36):
                 ang = 2.0 * math.pi * i / 36.0
+                ca = math.cos(ang) * size
+                sa = math.sin(ang) * size
                 pr = world_to_screen(
                     self.camera,
-                    ox + size * math.cos(ang),
-                    oy + size * math.sin(ang),
-                    oz + 0.15,
+                    ox + ux[0] * ca + uy[0] * sa,
+                    oy + ux[1] * ca + uy[1] * sa,
+                    oz + 0.15 + ux[2] * ca + uy[2] * sa,
                     width, height,
                 )
                 if pr is None:
@@ -1776,15 +1832,15 @@ class Area3DViewer(wx.Panel):
                 axis = self._hit_test_gizmo(x, y, width, height)
                 if axis is not None:
                     indices = self._active_object_indices()
-                    ox = sum(self.area_model.objects[i].x for i in indices) / len(indices)
-                    oy = sum(self.area_model.objects[i].y for i in indices) / len(indices)
-                    oz = sum(self.area_model.objects[i].z for i in indices) / len(indices)
+                    origin, basis = self._gizmo_frame(indices)
                     self._active_gizmo_axis = axis
                     self._drag = {
                         'kind': 'gizmo',
                         'axis': axis,
                         'mode': self._gizmo_mode,
-                        'origin': (ox, oy, oz),
+                        'space': self._gizmo_space,
+                        'origin': origin,
+                        'basis': basis,
                         'indices': list(indices),
                         'orig_scene_objects': {
                             i: self.scene.objects[i]
@@ -1796,7 +1852,9 @@ class Area3DViewer(wx.Panel):
                             if mi.object_index in indices
                         ],
                         'live_move': (0.0, 0.0, 0.0),
+                        'accum_rot': 0.0,
                         'start': (x, y),
+                        'prev_pos': (x, y),
                         'last': (x, y),
                         'moved': False,
                     }
@@ -1971,17 +2029,28 @@ class Area3DViewer(wx.Panel):
             self._hide_detail()
         self._update_edit_buttons()
 
+    @staticmethod
+    def _gizmo_axis_vec(drag):
+        basis = drag.get('basis') or (
+            (1.0, 0.0, 0.0),
+            (0.0, 1.0, 0.0),
+            (0.0, 0.0, 1.0),
+        )
+        ux, uy, uz = basis
+        axis = drag.get('axis')
+        if axis in ('x', 'rx'):
+            return ux
+        if axis in ('y', 'ry'):
+            return uy
+        if axis in ('z', 'rz', 'ring'):
+            return uz
+        return None
+
     def _compute_gizmo_move_delta(self, drag, cur_x, cur_y):
         width, height = self.canvas.GetClientSize()
         dx = cur_x - drag['start'][0]
         dy = cur_y - drag['start'][1]
-        axis = drag['axis']
-        axis_map = {
-            'x': (1.0, 0.0, 0.0),
-            'y': (0.0, 1.0, 0.0),
-            'z': (0.0, 0.0, 1.0),
-        }
-        vec = axis_map.get(axis)
+        vec = self._gizmo_axis_vec(drag)
         if vec is None:
             return (0.0, 0.0, 0.0)
         dist = project_gizmo_axis_delta(
@@ -1989,27 +2058,50 @@ class Area3DViewer(wx.Panel):
         )
         return (vec[0] * dist, vec[1] * dist, vec[2] * dist)
 
+    def _compute_gizmo_rot_delta(self, drag, cur_x, cur_y):
+        width, height = self.canvas.GetClientSize()
+        prev_x, prev_y = drag.get('prev_pos', drag['start'])
+        vec = self._gizmo_axis_vec(drag) or (0.0, 0.0, 1.0)
+        origin = drag.get('origin')
+        if origin is None:
+            step = (cur_x - prev_x) * 0.6
+        else:
+            step = project_gizmo_rotation_delta(
+                self.camera, origin, vec, prev_x, prev_y, cur_x, cur_y, width, height,
+            )
+        drag['prev_pos'] = (cur_x, cur_y)
+        drag['accum_rot'] = float(drag.get('accum_rot', 0.0)) + step
+        return drag['accum_rot']
+
+    def _compute_gizmo_scale_factor(self, drag, cur_x, cur_y):
+        width, height = self.canvas.GetClientSize()
+        dx = cur_x - drag['start'][0]
+        dy = cur_y - drag['start'][1]
+        vec = self._gizmo_axis_vec(drag)
+        origin = drag.get('origin')
+        if vec is not None and origin is not None and width > 0 and height > 0:
+            dist = project_gizmo_axis_delta(
+                self.camera, origin, vec, dx, dy, width, height,
+            )
+            return max(0.1, 1.0 + dist * 0.25)
+        return max(0.1, 1.0 + (dx - dy) * 0.005)
+
     def _update_live_gizmo_drag(self, drag, cur_x, cur_y):
         from dataclasses import replace
         mode = drag['mode']
         if self._gizmo_style == 'visual_transform':
-            dx = cur_x - drag['start'][0]
-            dy = cur_y - drag['start'][1]
             axis = drag.get('axis') or 'z'
+            space = drag.get('space', self._gizmo_space)
             if mode == 'rotate':
-                delta_deg = dx * 0.6
+                delta_deg = self._compute_gizmo_rot_delta(drag, cur_x, cur_y)
                 drag['live_rot'] = delta_deg
                 for mi_idx, orig_mi in drag['orig_model_instances']:
-                    vrx, vry, vrz = orig_mi.vt_rotate
-                    if axis == 'rx':
-                        vrx = (vrx + delta_deg) % 360.0
-                    elif axis == 'ry':
-                        vry = (vry + delta_deg) % 360.0
-                    else:
-                        vrz = (vrz + delta_deg) % 360.0
-                    self.scene.models[mi_idx] = replace(orig_mi, vt_rotate=(vrx, vry, vrz))
+                    new_rot = compose_visual_rotation(
+                        orig_mi.bearing, orig_mi.vt_rotate, axis, delta_deg, space=space,
+                    )
+                    self.scene.models[mi_idx] = replace(orig_mi, vt_rotate=new_rot)
             elif mode == 'scale':
-                factor = max(0.1, 1.0 + (dx - dy) * 0.005)
+                factor = self._compute_gizmo_scale_factor(drag, cur_x, cur_y)
                 drag['live_scale'] = factor
                 for mi_idx, orig_mi in drag['orig_model_instances']:
                     vsx, vsy, vsz = orig_mi.vt_scale
@@ -2021,21 +2113,13 @@ class Area3DViewer(wx.Panel):
                         vsz = max(0.05, min(20.0, vsz * factor))
                     self.scene.models[mi_idx] = replace(orig_mi, vt_scale=(vsx, vsy, vsz))
             elif mode == 'move':
-                step = (dx - dy) * 0.02
-                drag['live_move'] = (
-                    step if axis == 'x' else 0.0,
-                    step if axis == 'y' else 0.0,
-                    step if axis == 'z' else 0.0,
-                )
+                mx, my, mz = self._compute_gizmo_move_delta(drag, cur_x, cur_y)
+                drag['live_move'] = (mx, my, mz)
                 for mi_idx, orig_mi in drag['orig_model_instances']:
                     vtx, vty, vtz = orig_mi.vt_translate
-                    if axis == 'x':
-                        vtx += step
-                    elif axis == 'y':
-                        vty += step
-                    else:
-                        vtz += step
-                    self.scene.models[mi_idx] = replace(orig_mi, vt_translate=(vtx, vty, vtz))
+                    self.scene.models[mi_idx] = replace(
+                        orig_mi, vt_translate=(vtx + mx, vty + my, vtz + mz),
+                    )
             return
         if mode == 'move':
             mx, my, mz = self._compute_gizmo_move_delta(drag, cur_x, cur_y)
@@ -2060,7 +2144,7 @@ class Area3DViewer(wx.Panel):
                     z=orig_mi.z + mz,
                 )
         elif mode == 'rotate':
-            delta_deg = (cur_x - drag['start'][0]) * 0.6
+            delta_deg = self._compute_gizmo_rot_delta(drag, cur_x, cur_y)
             drag['live_rot'] = delta_deg
             for idx, orig_obj in drag['orig_scene_objects'].items():
                 self.scene.objects[idx] = replace(
@@ -2087,6 +2171,7 @@ class Area3DViewer(wx.Panel):
             return
         mode = drag['mode']
         axis = drag.get('axis') or 'z'
+        space = drag.get('space', self._gizmo_space)
         cmds = []
         for idx in indices:
             obj = self.area_model.objects[idx]
@@ -2094,15 +2179,17 @@ class Area3DViewer(wx.Panel):
             struct = resolve_node(self.git_gff, path).value
             vt = read_visual_transform(struct)
             if mode == 'rotate':
-                delta_deg = dx * 0.6
-                if axis == 'rx':
-                    vt['rotate_x'] = (vt['rotate_x'] + delta_deg) % 360.0
-                elif axis == 'ry':
-                    vt['rotate_y'] = (vt['rotate_y'] + delta_deg) % 360.0
-                else:
-                    vt['rotate_z'] = (vt['rotate_z'] + delta_deg) % 360.0
+                delta_deg = float(drag.get('accum_rot', dx * 0.6))
+                nrx, nry, nrz = compose_visual_rotation(
+                    getattr(obj, 'bearing', 0.0),
+                    (vt['rotate_x'], vt['rotate_y'], vt['rotate_z']),
+                    axis, delta_deg, space=space,
+                )
+                vt['rotate_x'] = nrx
+                vt['rotate_y'] = nry
+                vt['rotate_z'] = nrz
             elif mode == 'scale':
-                factor = max(0.1, 1.0 + (dx - dy) * 0.005)
+                factor = float(drag.get('live_scale', max(0.1, 1.0 + (dx - dy) * 0.005)))
                 if axis == 'x':
                     vt['scale_x'] = max(0.05, min(20.0, vt['scale_x'] * factor))
                 elif axis == 'y':
@@ -2110,13 +2197,10 @@ class Area3DViewer(wx.Panel):
                 else:
                     vt['scale_z'] = max(0.05, min(20.0, vt['scale_z'] * factor))
             elif mode == 'move':
-                step = (dx - dy) * 0.02
-                if axis == 'x':
-                    vt['translate_x'] += step
-                elif axis == 'y':
-                    vt['translate_y'] += step
-                else:
-                    vt['translate_z'] += step
+                mx, my, mz = drag.get('live_move', (0.0, 0.0, 0.0))
+                vt['translate_x'] += float(mx)
+                vt['translate_y'] += float(my)
+                vt['translate_z'] += float(mz)
             cmds.append(EditVisualTransformCommand(self.git_gff, obj.list_name, obj.list_index, vt))
         if cmds:
             cmd = cmds[0] if len(cmds) == 1 else CompoundCommand(cmds, label='Visual Transform')
@@ -2128,6 +2212,8 @@ class Area3DViewer(wx.Panel):
         dy = end_y - drag['start'][1]
         if abs(dx) <= 2 and abs(dy) <= 2:
             return
+        if drag.get('prev_pos') != (end_x, end_y):
+            self._update_live_gizmo_drag(drag, end_x, end_y)
         if self._gizmo_style == 'visual_transform':
             self._apply_visual_transform_gizmo(drag, dx, dy)
             return
@@ -2137,7 +2223,7 @@ class Area3DViewer(wx.Panel):
             if abs(mx) > 1e-4 or abs(my) > 1e-4 or abs(mz) > 1e-4:
                 self.move_selected_objects(mx, my, mz)
         elif mode == 'rotate':
-            self.rotate_selected_objects(dx * 0.6)
+            self.rotate_selected_objects(float(drag.get('accum_rot', dx * 0.6)))
         elif mode == 'scale':
             factor = max(0.1, 1.0 + (dx - dy) * 0.005)
             self.scale_selected_objects(factor)
