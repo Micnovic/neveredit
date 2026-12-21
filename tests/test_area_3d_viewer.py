@@ -273,6 +273,13 @@ def test_visual_transform_gizmo_live_preview():
         assert uy == pytest.approx((-1.0, 0.0, 0.0), abs=1e-6)
         assert uz == pytest.approx((0.0, 0.0, 1.0), abs=1e-6)
 
+        # Classic gizmo always uses global axes even when _gizmo_space == 'local'
+        viewer._gizmo_style = 'classic'
+        viewer._gizmo_space = 'local'
+        _orig, classic_basis = viewer._gizmo_frame([0])
+        assert classic_basis == object_gizmo_basis(space='global')
+        viewer._gizmo_style = 'visual_transform'
+
         # View-consistent rotation direction: top-down camera looking at +Z ring
         # Dragging clockwise on screen (top -> right) must give negative Z rotation (CW in Z-up)
         viewer.camera.pitch = 85.0

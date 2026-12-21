@@ -228,8 +228,9 @@ class Area3DViewer(wx.Panel):
             toolbar.Add(self.gizmo_style_choice, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 2)
 
             self.gizmo_space_button = wx.Button(self, -1, 'Space: Local', style=wx.BU_EXACTFIT)
-            self.gizmo_space_button.SetToolTip('Toggle gizmo axes between Local (object) and Global (world) space')
+            self.gizmo_space_button.SetToolTip('Toggle Visual Transform gizmo axes between Local (object) and Global (world) space')
             self.gizmo_space_button.Bind(wx.EVT_BUTTON, self._on_toggle_gizmo_space)
+            self.gizmo_space_button.Enable(False)
             toolbar.Add(self.gizmo_space_button, 0, wx.ALL, 2)
             self._edit_buttons['gizmo_space'] = self.gizmo_space_button
 
@@ -545,6 +546,8 @@ class Area3DViewer(wx.Panel):
     def _on_gizmo_style_changed(self, _event=None):
         sel = self.gizmo_style_choice.GetSelection() if hasattr(self, 'gizmo_style_choice') else 0
         self._gizmo_style = 'visual_transform' if sel == 1 else 'classic'
+        if hasattr(self, 'gizmo_space_button'):
+            self.gizmo_space_button.Enable(self._gizmo_style == 'visual_transform')
         self._active_gizmo_axis = None
         self.canvas.Refresh()
 
@@ -1563,7 +1566,7 @@ class Area3DViewer(wx.Panel):
                 ys.append(float(obj.y) + float(vty))
                 zs.append(float(obj.z) + float(vtz))
         origin = (sum(xs) / len(xs), sum(ys) / len(ys), sum(zs) / len(zs))
-        if self._gizmo_space == 'local' and len(indices) == 1:
+        if self._gizmo_style == 'visual_transform' and self._gizmo_space == 'local' and len(indices) == 1:
             idx = indices[0]
             mi = mi_by_obj.get(idx)
             if mi is not None:
