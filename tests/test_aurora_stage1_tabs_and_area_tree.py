@@ -105,6 +105,58 @@ def test_main_frame_and_document_tabs_import():
     assert hasattr(v3d.Area3DViewer, 'open_object_properties')
 
 
+def test_document_tabs_panel_force_reload_rebuilds_existing_tab():
+    """Regression test for 1d5643b: reloading an already-open area after NWN data attaches."""
+    from neveredit.modernui.document_tabs import DocumentTabsModel, DocumentTabsPanel
+
+    class _FakeNotebook:
+        def __init__(self):
+            self.strrefs = None
+            self.shown = []
+
+        def set_strrefs(self, resolver):
+            self.strrefs = resolver
+
+        def show_entry(self, entry, parsed):
+            self.shown.append((entry, parsed))
+
+        def Show(self, flag):
+            pass
+
+    class _Harness:
+        open_entry = DocumentTabsPanel.open_entry
+
+        def __init__(self):
+            self.model = DocumentTabsModel()
+            self._tabs = [_FakeNotebook()]
+            self._strrefs = 'resolver-1'
+            self._on_active_changed = None
+
+        def _sync_visibility(self):
+            pass
+
+        def _rebuild_tab_bar(self):
+            pass
+
+    harness = _Harness()
+    area = _make_entry('area001', 'ARE')
+
+    # Initial open before NWN data is attached
+    harness.open_entry(area, 'parsed-initial', new_tab=False)
+    assert len(harness._tabs[0].shown) == 1
+
+    # Re-opening the same entry without force_reload switches without rebuilding
+    harness.open_entry(area, 'parsed-ignored', new_tab=False)
+    assert len(harness._tabs[0].shown) == 1
+
+    # Reload after NWN data attaches must rebuild the already-open tab
+    harness._strrefs = 'resolver-2'
+    harness.open_entry(area, 'parsed-with-nwn-data', new_tab=False, force_reload=True)
+    assert len(harness._tabs[0].shown) == 2
+    assert harness._tabs[0].shown[-1] == (area, 'parsed-with-nwn-data')
+    assert harness._tabs[0].strrefs == 'resolver-2'
+
+
 def test_extract_area_contents_and_find_object_index():
     from neveredit.file.GFFFile import GFFFile, GFFStruct
     from neveredit.modernui.area_contents_model import (

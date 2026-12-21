@@ -208,8 +208,12 @@ class DocumentTabsPanel(wx.Panel):
         for idx, nb in enumerate(self._tabs):
             nb.Show(idx == self.model.active_index)
 
-    def open_entry(self, entry, parsed, new_tab=False):
-        """Open *entry* in the active tab or in a new tab (deduplicating by key)."""
+    def open_entry(self, entry, parsed, new_tab=False, force_reload=False):
+        """Open *entry* in the active tab or in a new tab (deduplicating by key).
+
+        Pass ``force_reload=True`` to rebuild an already-open tab's viewer
+        (for example, after NWN game data finishes attaching).
+        """
         action, idx = self.model.open_entry(entry, new_tab=new_tab)
         if action == 'noop':
             return
@@ -217,7 +221,7 @@ class DocumentTabsPanel(wx.Panel):
             nb = self._create_notebook(show=True)
             nb.set_strrefs(self._strrefs)
             nb.show_entry(entry, parsed)
-        elif action == 'replace':
+        elif action == 'replace' or (action == 'switch' and force_reload):
             nb = self._tabs[idx]
             nb.set_strrefs(self._strrefs)
             nb.show_entry(entry, parsed)

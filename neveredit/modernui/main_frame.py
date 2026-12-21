@@ -552,7 +552,8 @@ class MainFrame(wx.Frame):
                 'NWN data not available; showing base tile colours',
             )
             return
-        self.viewers.set_strrefs(self.library.strrefs)
+        target = getattr(self, 'doc_tabs', None) or self.viewers
+        target.set_strrefs(self.library.strrefs)
         self._populate_list()
         self._set_status(
             'NWN data attached ({} resources)'.format(result.get('count', 0)),
@@ -571,7 +572,12 @@ class MainFrame(wx.Frame):
 
         def work(cancel):
             parsed = self.library.parse_entry(entry)
-            return {'kind': 'parse', 'entry': entry, 'parsed': parsed}
+            return {
+                'kind': 'parse',
+                'entry': entry,
+                'parsed': parsed,
+                'force_reload': True,
+            }
 
         self.runner.submit(work)
 
@@ -810,6 +816,7 @@ class MainFrame(wx.Frame):
             self.doc_tabs.open_entry(
                 result['entry'], result['parsed'],
                 new_tab=bool(result.get('new_tab', False)),
+                force_reload=bool(result.get('force_reload', False)),
             )
             self._update_edit_ui()
             self._set_status('Viewing ' + result['entry'].name)
@@ -1543,12 +1550,14 @@ class MainFrame(wx.Frame):
             self,
         )
 
-    def _open_resource_entry(self, entry, new_tab=False):
+    def _open_resource_entry(self, entry, new_tab=False, force_reload=False):
         if entry is None:
             return
         parsed = self.library.parse_entry(entry)
         self.doc_tabs.set_strrefs(self.library.strrefs)
-        self.doc_tabs.open_entry(entry, parsed, new_tab=new_tab)
+        self.doc_tabs.open_entry(
+            entry, parsed, new_tab=new_tab, force_reload=force_reload,
+        )
         self._update_edit_ui()
         self._set_status('Viewing ' + entry.name)
 
