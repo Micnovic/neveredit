@@ -37,6 +37,7 @@ class ModelPreview3D(wx.Panel):
         super().__init__(parent, size=size)
         self.resources = resources
         self._resref = None
+        self._instances = None
         self._framed_resref = None
         self._gl_ready = False
         self._drag = None
@@ -96,6 +97,74 @@ class ModelPreview3D(wx.Panel):
     def set_model(self, resref):
         """Switch the displayed MDL resref and re-frame the camera."""
         self._resref = str(resref).strip().casefold() if resref else None
+        self._instances = None
+        self._framed_resref = None
+        self._anim_name = None
+        self._anim_time = 0.0
+        if self._anim_timer.IsRunning():
+            self._anim_timer.Stop()
+        if self.play_btn is not None:
+            self.play_btn.SetValue(False)
+        if self.anim_choice is not None:
+            choices = ['(Bind Pose)']
+            if self._instances:
+                uploaded_list = []
+                for inst in self._instances:
+                    up = self.renderer._uploaded_instance_model(inst)
+                    if up is not None and up.meshes:
+                        uploaded_list.append(up)
+                if uploaded_list:
+                    frame_key = ('parts', tuple(getattr(i, 'resref', '') for i in self._instances))
+                    if self._framed_resref != frame_key:
+                        self._framed_resref = frame_key
+                        xs = [u.centre[0] for u in uploaded_list]
+                        ys = [u.centre[1] for u in uploaded_list]
+                        zs = [u.centre[2] for u in uploaded_list]
+                        cx = sum(xs) / len(xs)
+                        cy = sum(ys) / len(ys)
+                        cz = sum(zs) / len(zs)
+                        radius = max(
+                            0.45,
+                            max(
+                                (((u.centre[0] - cx) ** 2 + (u.centre[1] - cy) ** 2 + (u.centre[2] - cz) ** 2) ** 0.5
+                                 + float(u.radius or 0.5))
+                                for u in uploaded_list
+                            ),
+                        )
+                        self.camera.target_x = cx
+                        self.camera.target_y = cy
+                        self.camera.target_z = cz
+                        self.camera.distance = max(
+                            self.camera.min_distance, min(self.camera.max_distance, radius * 2.4),
+                        )
+                    self.renderer._setup_camera(self.camera, w, h)
+                    draws = []
+                    for up in uploaded_list:
+                        for item in up.meshes:
+                            _tex_trans, texture = self.renderer._mesh_transparency(item, textures=True)
+                            draws.append((item.mesh.alpha < 1.0, item, texture))
+                    draws.sort(key=lambda draw: draw[0])
+                    self.renderer._draw_uploaded_meshes(draws)
+            elif self._resref:
+                try:
+                    mdl = self.models.load_raw_model(self._resref) if hasattr(self.models, 'load_raw_model') else None
+                    if mdl is not None:
+                        choices.extend(list_model_animation_names(mdl))
+                except Exception:
+                    pass
+            self.anim_choice.SetItems(choices)
+            self.anim_choice.SetSelection(0)
+        if self.canvas is not None:
+            self.canvas.Refresh()
+
+    def set_model_instances(self, instances):
+        """Display a composite multi-part model (e.g. part-based NWN creature)."""
+        items = list(instances or ())
+        if not items:
+            self.set_model(None)
+            return
+        self._instances = items
+        self._resref = items[0].base_resref or items[0].resref
         self._framed_resref = None
         self._anim_name = None
         self._anim_time = 0.0
@@ -205,7 +274,45 @@ class ModelPreview3D(wx.Panel):
             glClearColor(0.11, 0.12, 0.15, 1.0)
             glClearDepth(1.0)
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
-            if self._resref:
+            if self._instances:
+                uploaded_list = []
+                for inst in self._instances:
+                    up = self.renderer._uploaded_instance_model(inst)
+                    if up is not None and up.meshes:
+                        uploaded_list.append(up)
+                if uploaded_list:
+                    frame_key = ('parts', tuple(getattr(i, 'resref', '') for i in self._instances))
+                    if self._framed_resref != frame_key:
+                        self._framed_resref = frame_key
+                        xs = [u.centre[0] for u in uploaded_list]
+                        ys = [u.centre[1] for u in uploaded_list]
+                        zs = [u.centre[2] for u in uploaded_list]
+                        cx = sum(xs) / len(xs)
+                        cy = sum(ys) / len(ys)
+                        cz = sum(zs) / len(zs)
+                        radius = max(
+                            0.45,
+                            max(
+                                (((u.centre[0] - cx) ** 2 + (u.centre[1] - cy) ** 2 + (u.centre[2] - cz) ** 2) ** 0.5
+                                 + float(u.radius or 0.5))
+                                for u in uploaded_list
+                            ),
+                        )
+                        self.camera.target_x = cx
+                        self.camera.target_y = cy
+                        self.camera.target_z = cz
+                        self.camera.distance = max(
+                            self.camera.min_distance, min(self.camera.max_distance, radius * 2.4),
+                        )
+                    self.renderer._setup_camera(self.camera, w, h)
+                    draws = []
+                    for up in uploaded_list:
+                        for item in up.meshes:
+                            _tex_trans, texture = self.renderer._mesh_transparency(item, textures=True)
+                            draws.append((item.mesh.alpha < 1.0, item, texture))
+                    draws.sort(key=lambda draw: draw[0])
+                    self.renderer._draw_uploaded_meshes(draws)
+            elif self._resref:
                 uploaded = self.renderer._uploaded_model(self._resref)
                 if uploaded is not None:
                     self._frame_uploaded_model(uploaded)

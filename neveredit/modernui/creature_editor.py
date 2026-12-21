@@ -346,6 +346,35 @@ class CreatureEditorPanel(wx.Panel):
 
     def _refresh_model_preview(self):
         app_id = _parse_id_combo(self.app_ctrl, 6)
+        if self.resources is not None and hasattr(self.model_preview, 'set_model_instances'):
+            try:
+                from .area_scene_model import SceneModelInstance
+                from .object_models import ObjectModelResolver
+
+                preview_struct = GFFStruct(self._root.type if self._root is not None else 0)
+                if self._root is not None:
+                    preview_struct.entries = dict(self._root.entries)
+                preview_struct.entries['Appearance_Type'] = (int(app_id), 'WORD')
+                if hasattr(self, 'plt_picker') and self.plt_picker is not None:
+                    for fname, val in self.plt_picker.get_values().items():
+                        preview_struct.entries[fname] = (int(val), 'BYTE')
+                resolver = ObjectModelResolver(self.resources)
+                specs = resolver.resolve_models('creature', struct=preview_struct)
+                if specs:
+                    instances = [
+                        SceneModelInstance(
+                            resref=spec.resref,
+                            x=0.0, y=0.0, z=0.0, bearing=0.0,
+                            base_resref=spec.base_resref,
+                            attach_node=spec.attach_node,
+                            palette=spec.palette,
+                        )
+                        for spec in specs
+                    ]
+                    self.model_preview.set_model_instances(instances)
+                    return
+            except Exception:
+                pass
         mdl = resolve_creature_model_resref(self.twoda, app_id)
         self.model_preview.set_model(mdl or None)
 
