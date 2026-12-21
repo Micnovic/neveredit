@@ -46,12 +46,11 @@ def test_3d_viewer_fits_camera_and_controls_textures():
         assert viewer.camera.yaw == -45.0
         assert viewer.camera.pitch == 55.0
         assert viewer.camera.distance == viewer.camera.fit_distance
-        assert viewer.texture_button.GetValue() is True
+        assert not hasattr(viewer, 'texture_button')
+        assert not hasattr(viewer, 'model_button')
+        assert hasattr(viewer, 'view_button')
         assert viewer._textures_enabled is True
-
-        viewer.texture_button.SetValue(False)
-        viewer.on_textures(wx.CommandEvent(wx.wxEVT_TOGGLEBUTTON))
-        assert viewer._textures_enabled is False
+        assert viewer._models_enabled is True
     finally:
         frame.Destroy()
 

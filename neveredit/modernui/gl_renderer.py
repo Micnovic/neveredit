@@ -574,6 +574,28 @@ class GLRenderer:
                 glEnd()
                 glDisable(GL_BLEND)
 
+        # Selected tile white border highlight (brighter/thicker when Grid is on)
+        sel_tile = overlays.get('selected_tile')
+        if sel_tile:
+            gx = int(sel_tile.get('gx', 0))
+            gy = int(sel_tile.get('gy', 0))
+            tz = float(sel_tile.get('z', 0.08))
+            grid_on = bool(sel_tile.get('grid_on', False))
+            x0, x1 = gx * TILE_SIZE, (gx + 1) * TILE_SIZE
+            y0, y1 = gy * TILE_SIZE, (gy + 1) * TILE_SIZE
+            glEnable(GL_BLEND)
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+            glLineWidth(2.8 if grid_on else 2.0)
+            glColor4f(1.0, 1.0, 1.0, 1.0 if grid_on else 0.9)
+            glBegin(GL_LINE_LOOP)
+            glVertex3f(x0, y0, tz)
+            glVertex3f(x1, y0, tz)
+            glVertex3f(x1, y1, tz)
+            glVertex3f(x0, y1, tz)
+            glEnd()
+            glLineWidth(1.0)
+            glDisable(GL_BLEND)
+
         # Interactive Set Start preview beacon under cursor
         start_prev = overlays.get('start_preview')
         if start_prev is not None:

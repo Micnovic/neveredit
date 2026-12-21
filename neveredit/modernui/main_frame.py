@@ -141,8 +141,8 @@ class MainFrame(wx.Frame):
     # UI construction
     # ------------------------------------------------------------------
     def _build_ui(self):
-        self.CreateStatusBar(2)
-        self.SetStatusWidths([-1, 260])
+        self.CreateStatusBar(3)
+        self.SetStatusWidths([220, -1, 260])
         self.progress = wx.Gauge(self.GetStatusBar(), -1, 100)
         self.Bind(wx.EVT_SIZE, self.on_size)
         self.Bind(wx.EVT_CLOSE, self.on_close)
@@ -459,7 +459,68 @@ class MainFrame(wx.Frame):
             wx.ID_PREFERENCES, 'Preferences',
             wx.ArtProvider.GetBitmap(wx.ART_INFORMATION, wx.ART_TOOLBAR),
         )
+        toolbar.AddSeparator()
+        self.palettes_tool_id = wx.NewIdRef()
+        self._palettes_visible = True
+        self._palettes_bmp_on = self._make_palettes_icon(True)
+        self._palettes_bmp_off = self._make_palettes_icon(False)
+        toolbar.AddCheckTool(
+            self.palettes_tool_id, 'Palettes',
+            self._palettes_bmp_on,
+            shortHelp='Toggle Palettes / Inspector sidebar',
+        )
+        toolbar.ToggleTool(self.palettes_tool_id, True)
+        self.Bind(wx.EVT_TOOL, self._on_toggle_palettes_tool, id=self.palettes_tool_id)
         toolbar.Realize()
+
+    @staticmethod
+    def _make_palettes_icon(active):
+        size = 22
+        bmp = wx.Bitmap(size, size, 32)
+        dc = wx.MemoryDC(bmp)
+        dc.SetBackground(wx.Brush(wx.Colour(0, 0, 0, 0)))
+        dc.Clear()
+        gc = wx.GraphicsContext.Create(dc)
+        if gc is not None:
+            if active:
+                gc.SetBrush(wx.Brush(wx.Colour(52, 132, 240, 255)))
+                gc.SetPen(wx.Pen(wx.Colour(255, 255, 255, 220), 2))
+                gc.DrawEllipse(2.5, 2.5, size - 5.0, size - 5.0)
+                gc.SetBrush(wx.Brush(wx.Colour(255, 255, 255, 235)))
+                gc.SetPen(wx.TRANSPARENT_PEN)
+                gc.DrawEllipse(7.5, 7.5, size - 15.0, size - 15.0)
+            else:
+                gc.SetBrush(wx.Brush(wx.Colour(140, 140, 140, 50)))
+                gc.SetPen(wx.Pen(wx.Colour(145, 145, 145, 220), 2))
+                gc.DrawEllipse(2.5, 2.5, size - 5.0, size - 5.0)
+        dc.SelectObject(wx.NullBitmap)
+        return bmp
+
+    def _find_3d_viewers(self, root=None):
+        root = root or self
+        found = []
+        for child in root.GetChildren():
+            if hasattr(child, 'set_palettes_visible'):
+                found.append(child)
+            found.extend(self._find_3d_viewers(child))
+        return found
+
+    def sync_palettes_tool(self, visible):
+        self._palettes_visible = bool(visible)
+        tb = self.GetToolBar()
+        if tb is not None and hasattr(self, 'palettes_tool_id'):
+            tb.ToggleTool(self.palettes_tool_id, self._palettes_visible)
+            tb.SetToolNormalBitmap(
+                self.palettes_tool_id,
+                self._palettes_bmp_on if self._palettes_visible else self._palettes_bmp_off,
+            )
+            tb.Realize()
+
+    def _on_toggle_palettes_tool(self, event):
+        checked = bool(event.IsChecked())
+        self.sync_palettes_tool(checked)
+        for viewer in self._find_3d_viewers():
+            viewer.set_palettes_visible(checked)
 
     def _install_logging(self):
         self._log_handler = WxLogHandler(self.log_panel)
@@ -837,7 +898,8 @@ class MainFrame(wx.Frame):
                 force_reload=bool(result.get('force_reload', False)),
             )
             self._update_edit_ui()
-            self._set_status('Viewing ' + result['entry'].name)
+            self._set_status('Viewing ' + result['entry'].name, 0)
+            self._sync_status_bar_for_active_tab()
 
         elif kind == 'save':
             saved_path = result['path']
@@ -886,11 +948,38 @@ class MainFrame(wx.Frame):
     # Helpers
     # ------------------------------------------------------------------
     def _layout_status_gauge(self):
-        rect = self.GetStatusBar().GetFieldRect(1)
+        rect = self.GetStatusBar().GetFieldRect(2)
         self.progress.SetRect(wx.Rect(rect.x + 2, rect.y + 2, rect.width - 4, rect.height - 4))
 
     def _set_status(self, message, field=0):
         self.GetStatusBar().SetStatusText(str(message), field)
+
+    def set_status(self, message, field=0):
+        self._set_status(message, field)
+
+    def _active_doc_page(self):
+        nb = getattr(self, 'doc_tabs', None)
+        if nb is None:
+            return None
+        if hasattr(nb, 'notebook'):
+            idx = nb.notebook.GetSelection()
+            if idx != wx.NOT_FOUND:
+                return nb.notebook.GetPage(idx)
+        return nb
+
+    def _sync_status_bar_for_active_tab(self):
+        page = self._active_doc_page()
+        viewers = self._find_3d_viewers(page) if page is not None else []
+        if viewers:
+            v = viewers[0]
+            tool_text = (
+                getattr(v.palette_panel, '_tool_label_text', 'Tool: Select')
+                if getattr(v, 'palette_panel', None) is not None else 'Tool: Select'
+            )
+            self._set_status(tool_text, 0)
+            self._set_status('LMB: orbit  MMB/RMB: pan  wheel: zoom  WASD: move', 1)
+        else:
+            self._set_status('', 1)
 
     def _update_title(self, path=None):
         path = path or (self.library.archive_path or '')

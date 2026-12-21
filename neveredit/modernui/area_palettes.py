@@ -58,25 +58,7 @@ class TilePalettePanel(wx.Panel):
 
         self.list_box = wx.ListBox(self, -1)
         self.list_box.Bind(wx.EVT_LISTBOX, self._on_item_selected)
-
-        # Orientation & height controls (used by Groups, Raw Tiles, Terrains)
-        opts_sizer = wx.BoxSizer(wx.HORIZONTAL)
-        opts_sizer.Add(wx.StaticText(self, -1, 'Rot:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
-        self.rot_choice = wx.Choice(self, -1, choices=['0°', '90°', '180°', '270°'])
-        self.rot_choice.SetSelection(0)
-        self.rot_choice.Bind(wx.EVT_CHOICE, self._on_option_changed)
-        opts_sizer.Add(self.rot_choice, 0, wx.RIGHT, 8)
-
-        opts_sizer.Add(wx.StaticText(self, -1, 'H:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
-        self.height_spin = wx.SpinCtrl(self, -1, value='0', min=0, max=5, size=(56, -1))
-        self.height_spin.Bind(wx.EVT_SPINCTRL, self._on_option_changed)
-        opts_sizer.Add(self.height_spin, 0, wx.RIGHT, 8)
-
-        opts_sizer.Add(wx.StaticText(self, -1, 'Size:'), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
-        self.brush_size_choice = wx.Choice(self, -1, choices=['1x1', '2x2', '3x3'])
-        self.brush_size_choice.SetSelection(0)
-        self.brush_size_choice.Bind(wx.EVT_CHOICE, self._on_option_changed)
-        opts_sizer.Add(self.brush_size_choice, 0)
+        self._orientation = 0
 
         self.light_slot_row = wx.Panel(self)
         ls_sizer = wx.BoxSizer(wx.HORIZONTAL)
@@ -95,8 +77,7 @@ class TilePalettePanel(wx.Panel):
         sizer.Add(self.mode_choice, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
         sizer.Add(self.light_slot_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
         sizer.Add(self.search, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
-        sizer.Add(self.list_box, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 4)
-        sizer.Add(opts_sizer, 0, wx.EXPAND | wx.ALL, 6)
+        sizer.Add(self.list_box, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4)
         self.SetSizer(sizer)
 
         self.set_catalog(catalog)
@@ -117,7 +98,7 @@ class TilePalettePanel(wx.Panel):
         self.list_box.SetSelection(wx.NOT_FOUND)
 
     def rotate_cw(self):
-        self.rot_choice.SetSelection((self.rot_choice.GetSelection() + 1) % 4)
+        self._orientation = (self._orientation + 1) % 4
         self._emit_current()
 
     @property
@@ -129,15 +110,15 @@ class TilePalettePanel(wx.Panel):
 
     @property
     def current_orientation(self):
-        return max(0, self.rot_choice.GetSelection()) % 4
+        return self._orientation % 4
 
     @property
     def current_height(self):
-        return int(self.height_spin.GetValue())
+        return 0
 
     @property
     def current_brush_size(self):
-        return max(1, min(3, self.brush_size_choice.GetSelection() + 1))
+        return 1
 
     def _on_search_cancel(self, _event):
         self.search.SetValue('')
@@ -395,16 +376,7 @@ class AreaPalettePanel(wx.Panel):
         super().__init__(parent)
         self._on_select_mode = on_select_mode
 
-        header = wx.BoxSizer(wx.HORIZONTAL)
-        self.mode_label = wx.StaticText(
-            self, -1, 'Tool: Select', style=wx.ST_ELLIPSIZE_END,
-        )
-        self.mode_label.SetMinSize((10, -1))
-        self.mode_label.SetFont(self.mode_label.GetFont().Bold())
-        self.select_btn = wx.Button(self, -1, 'Select', style=wx.BU_EXACTFIT)
-        self.select_btn.Bind(wx.EVT_BUTTON, self._on_select_clicked)
-        header.Add(self.mode_label, 1, wx.ALIGN_CENTER_VERTICAL | wx.LEFT | wx.RIGHT, 6)
-        header.Add(self.select_btn, 0, wx.ALL, 4)
+        self._tool_label_text = 'Tool: Select'
 
         self.notebook = wx.Notebook(self, -1)
         self.tile_palette = TilePalettePanel(
@@ -422,14 +394,14 @@ class AreaPalettePanel(wx.Panel):
         self.notebook.AddPage(self.inspector, 'Inspector')
 
         sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(header, 0, wx.EXPAND)
         sizer.Add(self.notebook, 1, wx.EXPAND)
         self.SetSizer(sizer)
 
     def set_tool_label(self, text):
-        self.mode_label.SetLabel(text)
-        self.mode_label.SetToolTip(text)
-        self.Layout()
+        self._tool_label_text = str(text)
+        top = wx.GetTopLevelParent(self)
+        if top is not None and hasattr(top, 'set_status'):
+            top.set_status(self._tool_label_text, 0)
 
     def clear_brush_selections(self):
         self.tile_palette.clear_selection()

@@ -295,20 +295,67 @@ class EditInstancePropertiesCommand(Command):
                 struct.entries[name] = copy.deepcopy(prev)
 
 
-class InstancePropertiesDialog(wx.Dialog):
-    """Modal editor for a placed GIT object instance (transform, transition, sound)."""
+class _MultiRowNotebook(wx.Panel):
+    """Simplebook with a multi-row wrapped tab bar (works natively on macOS)."""
 
-    def __init__(self, parent, git_gff, list_name, list_index, workspace=None, git_key=None):
-        super().__init__(
-            parent, -1, 'Instance Properties',
-            size=(440, 420),
-            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
-        )
+    def __init__(self, parent):
+        super().__init__(parent)
+        self._bar = wx.WrapSizer(wx.HORIZONTAL)
+        self._book = wx.Simplebook(self, -1)
+        self._buttons = []
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(self._bar, 0, wx.EXPAND | wx.BOTTOM, 4)
+        sizer.Add(self._book, 1, wx.EXPAND)
+        self.SetSizer(sizer)
+
+    def AddPage(self, page, text, select=False):
+        idx = self._book.GetPageCount()
+        page.Reparent(self._book)
+        self._book.AddPage(page, text, select=select)
+        btn = wx.ToggleButton(self, -1, text, style=wx.BU_EXACTFIT)
+        btn.Bind(wx.EVT_TOGGLEBUTTON, lambda _e, i=idx: self.SetSelection(i))
+        self._bar.Add(btn, 0, wx.ALL, 2)
+        self._buttons.append(btn)
+        if idx == 0 or select:
+            self.SetSelection(idx)
+        self.Layout()
+        return True
+
+    def SetSelection(self, idx):
+        if 0 <= idx < self._book.GetPageCount():
+            self._book.SetSelection(idx)
+            for i, b in enumerate(self._buttons):
+                b.SetValue(i == idx)
+        return idx
+
+    def GetSelection(self):
+        return self._book.GetSelection()
+
+    def GetPageCount(self):
+        return self._book.GetPageCount()
+
+    def GetPageText(self, idx):
+        return self._book.GetPageText(idx)
+
+    def GetPage(self, idx):
+        return self._book.GetPage(idx)
+
+
+class InstancePropertiesView(wx.Panel):
+    """Reusable editor panel for a placed GIT object instance (shared by Dialog & Inspector)."""
+
+    def __init__(self, parent, git_gff, list_name, list_index, workspace=None, git_key=None,
+                 multi_row_tabs=False, auto_apply=False):
+        super().__init__(parent)
         self.git_gff = git_gff
         self.list_name = list_name
         self.list_index = int(list_index)
         self.workspace = workspace
         self.git_key = git_key
+        self._auto_apply = bool(auto_apply)
+        self._dirty = False
+        self._applying = False
+        self._apply_pending = False
 
         path = GFFPath((FieldStep(list_name), ListItemStep(self.list_index)))
         self._struct = resolve_node(git_gff, path).value
@@ -324,7 +371,7 @@ class InstancePropertiesDialog(wx.Dialog):
         self._is_sound = list_name == 'SoundList'
         self._has_trap = list_name in ('Door List', 'Placeable List', 'TriggerList')
 
-        self.notebook = wx.Notebook(self, -1)
+        self.notebook = _MultiRowNotebook(self) if multi_row_tabs else wx.Notebook(self, -1)
         gen_panel = wx.Panel(self.notebook)
         grid = wx.FlexGridSizer(cols=2, vgap=6, hgap=10)
         grid.AddGrowableCol(1, 1)
@@ -514,14 +561,67 @@ class InstancePropertiesDialog(wx.Dialog):
         vt_panel.SetSizer(vt_sizer)
         self.notebook.AddPage(vt_panel, 'Visual Transform (EE)')
 
-        btns = self.CreateButtonSizer(wx.OK | wx.CANCEL)
-        self.Bind(wx.EVT_BUTTON, self._on_ok, id=wx.ID_OK)
-
         sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(self.notebook, 1, wx.EXPAND | wx.ALL, 8)
-        sizer.Add(btns, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        sizer.Add(self.notebook, 1, wx.EXPAND)
         self.SetSizer(sizer)
-        self.CentreOnParent()
+        if self._auto_apply:
+            self._bind_auto_apply(self)
+
+    def _bind_auto_apply(self, root):
+        for child in root.GetChildren():
+            if isinstance(child, wx.TextCtrl) and not (child.GetWindowStyleFlag() & wx.TE_READONLY):
+                child.SetWindowStyleFlag(child.GetWindowStyleFlag() | wx.TE_PROCESS_ENTER)
+                child.Bind(wx.EVT_TEXT, self._on_mark_dirty)
+                child.Bind(wx.EVT_TEXT_ENTER, self._on_auto_apply)
+                child.Bind(wx.EVT_KILL_FOCUS, self._on_auto_apply_blur)
+            elif isinstance(child, wx.CheckBox):
+                child.Bind(wx.EVT_CHECKBOX, self._on_auto_apply_immediate)
+            elif isinstance(child, wx.Choice):
+                child.Bind(wx.EVT_CHOICE, self._on_auto_apply_immediate)
+            elif isinstance(child, wx.SpinCtrl):
+                child.Bind(wx.EVT_SPINCTRL, self._on_auto_apply_immediate)
+            self._bind_auto_apply(child)
+
+    def _on_mark_dirty(self, event):
+        self._dirty = True
+        event.Skip()
+
+    def _schedule_auto_apply(self):
+        if not self._dirty or self._apply_pending:
+            return
+        self._apply_pending = True
+        wx.CallAfter(self._run_deferred_auto_apply)
+
+    def _run_deferred_auto_apply(self):
+        if not self:
+            return
+        self._apply_pending = False
+        if not self._dirty:
+            return
+        self._dirty = False
+        try:
+            self._applying = True
+            self.apply_changes()
+        except Exception:
+            pass
+        finally:
+            if self:
+                self._applying = False
+
+    def _on_auto_apply_immediate(self, event):
+        self._dirty = True
+        self._schedule_auto_apply()
+        event.Skip()
+
+    def _on_auto_apply(self, event):
+        self._dirty = True
+        self._schedule_auto_apply()
+        event.Skip()
+
+    def _on_auto_apply_blur(self, event):
+        if self._dirty:
+            self._schedule_auto_apply()
+        event.Skip()
 
     def _val(self, name, default=None):
         if name in self._struct.entries:
@@ -847,9 +947,36 @@ class InstancePropertiesDialog(wx.Dialog):
             cmd.execute()
         return cmd
 
+
+class InstancePropertiesDialog(wx.Dialog):
+    """Modal dialog hosting :class:`InstancePropertiesView` with OK/Cancel buttons."""
+
+    def __init__(self, parent, git_gff, list_name, list_index, workspace=None, git_key=None):
+        super().__init__(
+            parent, -1, 'Instance Properties',
+            size=(440, 420),
+            style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+        )
+        self.view = InstancePropertiesView(
+            self, git_gff, list_name, list_index,
+            workspace=workspace, git_key=git_key,
+            multi_row_tabs=False, auto_apply=False,
+        )
+        btns = self.CreateButtonSizer(wx.OK | wx.CANCEL)
+        self.Bind(wx.EVT_BUTTON, self._on_ok, id=wx.ID_OK)
+
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(self.view, 1, wx.EXPAND | wx.ALL, 8)
+        sizer.Add(btns, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        self.SetSizer(sizer)
+        self.CentreOnParent()
+
+    def __getattr__(self, name):
+        return getattr(self.view, name)
+
     def _on_ok(self, _event):
         try:
-            self.apply_changes()
+            self.view.apply_changes()
         except Exception as exc:
             wx.MessageBox(str(exc), 'Invalid Value', wx.OK | wx.ICON_ERROR, self)
             return
