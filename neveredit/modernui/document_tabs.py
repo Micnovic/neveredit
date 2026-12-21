@@ -1,6 +1,7 @@
 """Auto-hiding multi-tab document host wrapping ViewerNotebook instances."""
 
 import wx
+import wx.aui
 
 from .viewers import ViewerNotebook
 
@@ -119,14 +120,22 @@ class DocumentTabsPanel(wx.Panel):
         self._is_dirty_cb = None
         self.model = DocumentTabsModel()
 
-        self._tab_bar_sizer = wx.WrapSizer(wx.HORIZONTAL)
-        self._content_sizer = wx.BoxSizer(wx.VERTICAL)
+        self._aui = wx.aui.AuiNotebook(
+            self,
+            style=(
+                wx.aui.AUI_NB_TOP
+                | wx.aui.AUI_NB_CLOSE_ON_ALL_TABS
+                | wx.aui.AUI_NB_SCROLL_BUTTONS
+            ),
+        )
+        self._aui.SetTabCtrlHeight(0)
+        self._aui.Bind(wx.aui.EVT_AUINOTEBOOK_PAGE_CHANGED, self._on_aui_page_changed)
+        self._aui.Bind(wx.aui.EVT_AUINOTEBOOK_PAGE_CLOSE, self._on_aui_page_close)
+        self._syncing_aui = False
         self._tabs = []
-        self._tab_buttons = []
 
         root = wx.BoxSizer(wx.VERTICAL)
-        root.Add(self._tab_bar_sizer, 0, wx.EXPAND | wx.ALL, 2)
-        root.Add(self._content_sizer, 1, wx.EXPAND)
+        root.Add(self._aui, 1, wx.EXPAND)
         self.SetSizer(root)
 
         self._create_notebook(show=True)
@@ -151,7 +160,7 @@ class DocumentTabsPanel(wx.Panel):
         return self.model.active_index
 
     def is_tab_bar_visible(self):
-        return bool(self._tab_buttons)
+        return self.model.is_tab_bar_visible()
 
     def find_tab_by_key(self, entry_key):
         return self.model.find_tab_by_key(entry_key)
@@ -185,16 +194,34 @@ class DocumentTabsPanel(wx.Panel):
     # ------------------------------------------------------------------
     def _create_notebook(self, show=True):
         nb = ViewerNotebook(
-            self,
+            self._aui,
             strrefs=self._strrefs,
             resources=self._resources,
             on_open_resource=self._on_open_resource,
         )
         nb.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self._on_inner_page_changed)
         self._tabs.append(nb)
-        self._content_sizer.Add(nb, 1, wx.EXPAND)
-        nb.Show(show)
+        self._syncing_aui = True
+        try:
+            self._aui.AddPage(nb, '(Empty)', select=show)
+        finally:
+            self._syncing_aui = False
         return nb
+
+    def _on_aui_page_changed(self, event):
+        if not self._syncing_aui:
+            sel = event.GetSelection()
+            if 0 <= sel < len(self._tabs):
+                self.model.select_tab(sel)
+                if self._on_active_changed is not None:
+                    self._on_active_changed()
+        event.Skip()
+
+    def _on_aui_page_close(self, event):
+        idx = event.GetSelection()
+        event.Veto()
+        if 0 <= idx < len(self._tabs):
+            wx.CallAfter(self.close_tab, idx)
 
     def _on_inner_page_changed(self, event):
         if self._on_active_changed is not None:
@@ -202,8 +229,15 @@ class DocumentTabsPanel(wx.Panel):
         event.Skip()
 
     def _sync_visibility(self):
-        for idx, nb in enumerate(self._tabs):
-            nb.Show(idx == self.model.active_index)
+        if not self._tabs:
+            return
+        idx = max(0, min(self.model.active_index, self._aui.GetPageCount() - 1))
+        if self._aui.GetSelection() != idx:
+            self._syncing_aui = True
+            try:
+                self._aui.SetSelection(idx)
+            finally:
+                self._syncing_aui = False
 
     def open_entry(self, entry, parsed, new_tab=False, force_reload=False):
         """Open *entry* in the active tab or in a new tab (deduplicating by key).
@@ -241,10 +275,12 @@ class DocumentTabsPanel(wx.Panel):
         if not removed:
             self._tabs[0].clear()
         else:
-            nb = self._tabs.pop(index)
-            self._content_sizer.Detach(nb)
-            nb.Hide()
-            nb.Destroy()
+            self._tabs.pop(index)
+            self._syncing_aui = True
+            try:
+                self._aui.DeletePage(index)
+            finally:
+                self._syncing_aui = False
         self._sync_visibility()
         self._rebuild_tab_bar()
         if self._on_active_changed is not None:
@@ -259,13 +295,15 @@ class DocumentTabsPanel(wx.Panel):
         """Close all extra tabs and clear the remaining tab (e.g. on archive open)."""
         self.model.reset()
         while len(self._tabs) > 1:
-            nb = self._tabs.pop()
-            self._content_sizer.Detach(nb)
-            nb.Hide()
-            nb.Destroy()
+            last_idx = len(self._tabs) - 1
+            self._tabs.pop()
+            self._syncing_aui = True
+            try:
+                self._aui.DeletePage(last_idx)
+            finally:
+                self._syncing_aui = False
         if self._tabs:
             self._tabs[0].clear()
-            self._tabs[0].Show(True)
         self._rebuild_tab_bar()
         if self._on_active_changed is not None:
             self._on_active_changed()
@@ -285,26 +323,9 @@ class DocumentTabsPanel(wx.Panel):
     # ------------------------------------------------------------------
     def _rebuild_tab_bar(self):
         show_bar = self.model.is_tab_bar_visible()
-        self._tab_bar_sizer.Clear(delete_windows=True)
-        self._tab_buttons = []
-
-        if show_bar:
-            for idx in range(len(self._tabs)):
-                label = self.model.tab_label(idx, self._is_dirty_cb)
-                btn = wx.Button(self, -1, label, style=wx.BU_EXACTFIT)
-                if idx == self.model.active_index:
-                    font = btn.GetFont()
-                    font.MakeBold()
-                    btn.SetFont(font)
-                btn.Bind(wx.EVT_BUTTON, lambda _e, i=idx: self.select_tab(i))
-
-                close_btn = wx.Button(self, -1, '×', style=wx.BU_EXACTFIT)
-                close_btn.SetToolTip('Close tab')
-                close_btn.Bind(wx.EVT_BUTTON, lambda _e, i=idx: self.close_tab(i))
-
-                self._tab_bar_sizer.Add(btn, 0, wx.LEFT | wx.TOP | wx.BOTTOM, 2)
-                self._tab_bar_sizer.Add(close_btn, 0, wx.RIGHT | wx.TOP | wx.BOTTOM, 2)
-                self._tab_buttons.append((btn, close_btn))
-
+        for idx in range(min(len(self._tabs), self._aui.GetPageCount())):
+            self._aui.SetPageText(idx, self.model.tab_label(idx, self._is_dirty_cb))
+        self._aui.SetTabCtrlHeight(-1 if show_bar else 0)
+        self._aui.Layout()
         self.Layout()
         self.SendSizeEvent()

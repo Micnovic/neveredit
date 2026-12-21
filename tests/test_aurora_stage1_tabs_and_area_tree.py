@@ -270,6 +270,6 @@ def test_document_tabs_panel_shows_nonzero_tab_bar_height_on_second_tab():
         wx.Yield()
         assert panel.tab_count == 2
         assert panel.is_tab_bar_visible() is True
-        assert len(panel._tab_buttons) == 2
+        assert panel._aui.GetPageCount() == 2
     finally:
         frame.Destroy()
