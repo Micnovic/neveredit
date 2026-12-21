@@ -244,3 +244,31 @@ def test_add_module_resource_rebuilds_entries_before_ui_subscribers(tmp_path):
     assert entry is not None
     assert ('resource_added', True) in seen_in_subscriber
     lib.close()
+
+
+def test_document_tabs_panel_shows_nonzero_tab_bar_height_on_second_tab():
+    import wx
+    from neveredit.modernui.document_tabs import DocumentTabsPanel
+
+    app = wx.GetApp() or wx.App(False)
+    frame = wx.Frame(None, size=(600, 400))
+    panel = DocumentTabsPanel(frame)
+    sizer = wx.BoxSizer(wx.VERTICAL)
+    sizer.Add(panel, 1, wx.EXPAND)
+    frame.SetSizer(sizer)
+    frame.Layout()
+    frame.Show()
+    wx.Yield()
+    try:
+        e1 = _make_entry('script_one', 'NSS')
+        e2 = _make_entry('script_two', 'NSS')
+        panel.open_entry(e1, 'void main() {}', new_tab=False)
+        assert panel.is_tab_bar_visible() is False
+
+        panel.open_entry(e2, 'void main() { int x = 1; }', new_tab=True)
+        wx.Yield()
+        assert panel.tab_count == 2
+        assert panel.is_tab_bar_visible() is True
+        assert panel.tab_bar.GetSize().height > 0
+    finally:
+        frame.Destroy()

@@ -311,5 +311,10 @@ class DocumentTabsPanel(wx.Panel):
             self._tab_bar_sizer.AddStretchSpacer(1)
 
         self.tab_bar.Show(show_bar)
+        self.tab_bar.InvalidateBestSize()
         self.tab_bar.Layout()
+        if show_bar:
+            self.tab_bar.Fit()
+        self.InvalidateBestSize()
         self.Layout()
+        self.SendSizeEvent()
