@@ -1123,7 +1123,9 @@ class MainFrame(wx.Frame):
             data = self.module_tree.GetItemData(item)
             if isinstance(data, AreaObjectRef):
                 self._show_area_object_context_menu(data)
-            elif data is not None and not (isinstance(data, tuple) and data and data[0] == '__lazy_area__'):
+            elif isinstance(data, tuple) and data and data[0] == '__module_category__':
+                self._show_category_context_menu(data[1])
+            elif data is not None and not isinstance(data, tuple):
                 self._show_entry_context_menu(data)
 
     def on_entry_right_click(self, event):
@@ -1147,6 +1149,23 @@ class MainFrame(wx.Frame):
         if entry is not None:
             self._open_resource_entry(entry, new_tab=True)
 
+    def _show_category_context_menu(self, default_ext):
+        if self.library.erf is None:
+            return
+        menu = wx.Menu()
+        if str(default_ext or '').upper() == 'ARE':
+            item = menu.Append(wx.ID_ANY, 'New Area...')
+            menu.Bind(wx.EVT_MENU, self.on_new_area, item)
+        else:
+            item = menu.Append(wx.ID_ANY, 'New Resource...')
+            menu.Bind(
+                wx.EVT_MENU,
+                lambda _e, ext=default_ext: self.on_new_resource(None, initial_ext=ext),
+                item,
+            )
+        self.PopupMenu(menu)
+        menu.Destroy()
+
     def _show_entry_context_menu(self, entry):
         if self.library.erf is None:
             return
@@ -1155,7 +1174,15 @@ class MainFrame(wx.Frame):
         if entry is not None:
             menu.Append(self.open_in_new_tab_menu_id, 'Open in New Tab')
             menu.AppendSeparator()
-        menu.Append(self.new_resource_menu_id, 'New Resource...')
+        entry_ext = str(getattr(entry, 'ext', '') or '').upper() if entry is not None else None
+        if entry_ext == 'BIC':
+            entry_ext = 'UTC'
+        new_res_item = menu.Append(wx.ID_ANY, 'New Resource...')
+        menu.Bind(
+            wx.EVT_MENU,
+            lambda _e, ext=entry_ext: self.on_new_resource(None, initial_ext=ext),
+            new_res_item,
+        )
         if entry is not None:
             is_area_pair = str(getattr(entry, 'ext', '')).upper() in ('ARE', 'GIT')
             is_mod = getattr(entry, 'source', None) == 'module'
@@ -1821,6 +1848,7 @@ class MainFrame(wx.Frame):
                 if not matched:
                     continue
                 cat = self.module_tree.AppendItem(root, '{} ({})'.format(title, len(matched)))
+                self.module_tree.SetItemData(cat, ('__module_category__', exts[0]))
                 for e in matched:
                     item = self.module_tree.AppendItem(cat, e.name)
                     self.module_tree.SetItemData(item, e)
@@ -1831,6 +1859,7 @@ class MainFrame(wx.Frame):
             others = [e for e in mod_entries if e.key not in assigned]
             if others:
                 cat = self.module_tree.AppendItem(root, 'Other ({})'.format(len(others)))
+                self.module_tree.SetItemData(cat, ('__module_category__', None))
                 for e in others:
                     item = self.module_tree.AppendItem(cat, e.name)
                     self.module_tree.SetItemData(item, e)
@@ -1912,7 +1941,7 @@ class MainFrame(wx.Frame):
             data = self.module_tree.GetItemData(item)
             if isinstance(data, AreaObjectRef):
                 self._focus_area_object(data, open_props=False)
-            elif data is not None and not (isinstance(data, tuple) and data and data[0] == '__lazy_area__'):
+            elif data is not None and not isinstance(data, tuple):
                 self._open_resource_entry(data)
         event.Skip()
 
@@ -2038,7 +2067,7 @@ class MainFrame(wx.Frame):
             return
         import io
         from .aurora_wizards import CreatureWizardDialog
-        dlg = CreatureWizardDialog(self)
+        dlg = CreatureWizardDialog(self, resources=self.library)
         try:
             if dlg.ShowModal() != wx.ID_OK:
                 return
@@ -2184,9 +2213,11 @@ class MainFrame(wx.Frame):
         finally:
             dlg.Destroy()
         entry = self.library.add_module_resource(resref, 'UTI', _gff_to_bytes(gff))
-        self._refresh_tree_and_list()
+        self._request_filter(select_first=False)
+        self._rebuild_module_tree()
         if entry is not None:
-            self.open_resource(entry)
+            self._open_resource_entry(entry)
+            self._set_status('Item Wizard created {}.'.format(entry.name))
 
     def on_test_module(self, event):
         if self.library.erf is None or not self.library.archive_path:

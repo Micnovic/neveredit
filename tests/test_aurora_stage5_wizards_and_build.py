@@ -46,6 +46,7 @@ def test_script_wizard_conditional_and_action_builders():
 
 def test_plot_wizard_quest_types_and_journal_sync():
     from neveredit.modernui.aurora_wizards import (
+        _gff_to_bytes,
         append_plot_to_journal_gff,
         build_plot_resources,
     )
@@ -63,11 +64,14 @@ def test_plot_wizard_quest_types_and_journal_sync():
     assert any(r.endswith('_rc') and ext == 'UTC' for r, ext, _ in deliv_res)
 
     jrl = GFFFile()
+    jrl.type = 'JRL '
+    jrl.version = 'V3.2'
     jrl.rootStructure = GFFStruct(0xFFFFFFFF)
     jrl.rootStructure.add('Categories', [], 'List')
 
     assert append_plot_to_journal_gff(jrl, 'q_kill', 'Slay Boss', quest_type='kill', xp_reward=300) is True
     assert append_plot_to_journal_gff(jrl, 'q_kill', 'Slay Boss', quest_type='kill', xp_reward=300) is False
+    assert len(_gff_to_bytes(jrl)) > 0
     cats = jrl.getRoot().entries['Categories'][0]
     assert len(cats) == 1
     assert cats[0].entries['Tag'][0] == 'q_kill'

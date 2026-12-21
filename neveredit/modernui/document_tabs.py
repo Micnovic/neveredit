@@ -124,6 +124,7 @@ class DocumentTabsPanel(wx.Panel):
             self,
             style=(
                 wx.aui.AUI_NB_TOP
+                | wx.aui.AUI_NB_TAB_MOVE
                 | wx.aui.AUI_NB_CLOSE_ON_ALL_TABS
                 | wx.aui.AUI_NB_SCROLL_BUTTONS
             ),
@@ -131,6 +132,8 @@ class DocumentTabsPanel(wx.Panel):
         self._aui.SetTabCtrlHeight(0)
         self._aui.Bind(wx.aui.EVT_AUINOTEBOOK_PAGE_CHANGED, self._on_aui_page_changed)
         self._aui.Bind(wx.aui.EVT_AUINOTEBOOK_PAGE_CLOSE, self._on_aui_page_close)
+        self._aui.Bind(wx.aui.EVT_AUINOTEBOOK_DRAG_DONE, self._on_aui_drag_done)
+        self._aui.Bind(wx.aui.EVT_AUINOTEBOOK_END_DRAG, self._on_aui_end_drag)
         self._syncing_aui = False
         self._tabs = []
 
@@ -305,6 +308,40 @@ class DocumentTabsPanel(wx.Panel):
         if self._tabs:
             self._tabs[0].clear()
         self._rebuild_tab_bar()
+        if self._on_active_changed is not None:
+            self._on_active_changed()
+
+    def _on_aui_end_drag(self, event):
+        event.Skip()
+        wx.CallAfter(self._sync_order_from_aui)
+
+    def _on_aui_drag_done(self, event):
+        event.Skip()
+        self._sync_order_from_aui()
+
+    def _sync_order_from_aui(self):
+        if self._syncing_aui:
+            return
+        count = self._aui.GetPageCount()
+        if count != len(self._tabs) or count != len(self.model.entries):
+            return
+        page_to_entry = {nb: ent for nb, ent in zip(self._tabs, self.model.entries)}
+        new_tabs = []
+        new_entries = []
+        for idx in range(count):
+            page = self._aui.GetPage(idx)
+            if page not in page_to_entry:
+                return
+            new_tabs.append(page)
+            new_entries.append(page_to_entry[page])
+        sel = self._aui.GetSelection()
+        if not (0 <= sel < count):
+            sel = self.model.active_index
+        if new_tabs == self._tabs and sel == self.model.active_index:
+            return
+        self._tabs = new_tabs
+        self.model.entries = new_entries
+        self.model.active_index = sel
         if self._on_active_changed is not None:
             self._on_active_changed()
 
