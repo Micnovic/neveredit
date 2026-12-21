@@ -388,7 +388,9 @@ class CreatureEditorPanel(wx.Panel):
                         )
                         for part in creature_model.parts
                     ]
-                    self.model_preview.set_model_instances(instances)
+                    for preview in self._model_previews():
+                        if hasattr(preview, 'set_model_instances'):
+                            preview.set_model_instances(instances)
                     return
             except Exception:
                 import logging
@@ -396,7 +398,16 @@ class CreatureEditorPanel(wx.Panel):
                     'failed to resolve creature 3D preview', exc_info=True,
                 )
         mdl = resolve_creature_model_resref(self.twoda, app_id)
-        self.model_preview.set_model(mdl or None)
+        for preview in self._model_previews():
+            preview.set_model(mdl or None)
+
+    def _model_previews(self):
+        out = []
+        if hasattr(self, 'model_preview') and self.model_preview is not None:
+            out.append(self.model_preview)
+        if hasattr(self, 'body_parts_preview') and self.body_parts_preview is not None:
+            out.append(self.body_parts_preview)
+        return out
 
     def _on_browse_portrait(self, _event):
         if not self.editable:
@@ -753,10 +764,15 @@ class CreatureEditorPanel(wx.Panel):
             ctrl.Bind(wx.EVT_SPINCTRL, self._on_body_part_changed)
             grid.Add(ctrl, 0)
             self.body_part_ctrls[field_name] = ctrl
-        sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(grid, 1, wx.EXPAND | wx.ALL, 8)
-        panel.SetSizer(sizer)
+        self.body_parts_preview = create_model_preview(
+            panel, resources=self.resources, size=(240, 240),
+        )
+        body = wx.BoxSizer(wx.HORIZONTAL)
+        body.Add(grid, 1, wx.EXPAND | wx.ALL, 8)
+        body.Add(self.body_parts_preview, 0, wx.EXPAND | wx.ALL, 8)
+        panel.SetSizer(body)
         nb.AddPage(panel, 'Body Parts')
+        self._refresh_model_preview()
 
     def _on_body_part_changed(self, _event=None):
         if hasattr(self, 'model_preview') and self._root is not None:
