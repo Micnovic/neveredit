@@ -310,6 +310,7 @@ class DocumentTabsPanel(wx.Panel):
                 self._tab_buttons.append((btn, close_btn))
             self._tab_bar_sizer.AddStretchSpacer(1)
 
+        self.tab_bar.SetMinSize((-1, 32) if show_bar else (-1, 0))
         self.tab_bar.Show(show_bar)
         self.tab_bar.InvalidateBestSize()
         self.tab_bar.Layout()

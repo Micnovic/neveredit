@@ -1137,11 +1137,12 @@ class MainFrame(wx.Frame):
         self._context_entry = entry
         menu = wx.Menu()
         if entry is not None:
-            open_tab_item = menu.Append(wx.ID_ANY, 'Open in New Tab')
-            menu.Bind(
+            open_tab_id = wx.NewIdRef()
+            menu.Append(open_tab_id, 'Open in New Tab')
+            self.Bind(
                 wx.EVT_MENU,
                 lambda _e, ent=entry: self._open_resource_entry(ent, new_tab=True),
-                open_tab_item,
+                id=open_tab_id,
             )
             menu.AppendSeparator()
         menu.Append(self.new_resource_menu_id, 'New Resource...')
@@ -1966,10 +1967,12 @@ class MainFrame(wx.Frame):
         )
         if bp_entry is not None:
             menu.AppendSeparator()
-            open_bp = menu.Append(wx.ID_ANY, 'Open Blueprint ({})'.format(bp_entry.name))
-            menu.Bind(wx.EVT_MENU, lambda _e, ent=bp_entry: self._open_resource_entry(ent, new_tab=False), open_bp)
-            open_bp_tab = menu.Append(wx.ID_ANY, 'Open in New Tab')
-            menu.Bind(wx.EVT_MENU, lambda _e, ent=bp_entry: self._open_resource_entry(ent, new_tab=True), open_bp_tab)
+            open_bp_id = wx.NewIdRef()
+            menu.Append(open_bp_id, 'Open Blueprint ({})'.format(bp_entry.name))
+            self.Bind(wx.EVT_MENU, lambda _e, ent=bp_entry: self._open_resource_entry(ent, new_tab=False), id=open_bp_id)
+            open_bp_tab_id = wx.NewIdRef()
+            menu.Append(open_bp_tab_id, 'Open in New Tab')
+            self.Bind(wx.EVT_MENU, lambda _e, ent=bp_entry: self._open_resource_entry(ent, new_tab=True), id=open_bp_tab_id)
         self.PopupMenu(menu)
         menu.Destroy()
 
