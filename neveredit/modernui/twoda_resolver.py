@@ -69,6 +69,13 @@ class TwoDAResolver:
                 return disp
         return str(rid)
 
+    def choices(self, table_name, cols=('Name', 'Label')) -> List[str]:
+        """Return display strings ``['row_id: DisplayName', ...]`` for *table_name*."""
+        col_list = list(cols) if isinstance(cols, (list, tuple)) else [str(cols)]
+        name_col = col_list[0] if len(col_list) >= 1 else 'Name'
+        label_col = col_list[1] if len(col_list) >= 2 else name_col
+        return [disp for _idx, disp in self.options(table_name, name_col=name_col, label_col=label_col)]
+
     def cell(self, table_name, row_id, col_name) -> str:
         table = self.get_table(table_name)
         if table is None:
