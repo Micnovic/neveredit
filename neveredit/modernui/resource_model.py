@@ -87,8 +87,13 @@ class ResourceLibrary:
         self.strrefs = StrRefResolver()
         self.models = ModelLoader(self)
         self.workspace = EditWorkspace()
+        self.workspace.subscribe(self._on_workspace_changed)
         self._entries = []
         self.loaded_hak_paths = {}
+
+    def _on_workspace_changed(self, event):
+        if event.kind in ('resource_added', 'resource_deleted') and self.erf is not None:
+            self._rebuild_entries()
 
     @property
     def active_archive_kind(self):

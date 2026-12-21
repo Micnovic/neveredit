@@ -50,6 +50,30 @@ CREATABLE_RESOURCE_TYPES = (
     ('INI', 'INI File (.ini)'),
 )
 
+DEFAULT_RESREF_FOR_EXT = {
+    'NSS': 'new_script',
+    'DLG': 'new_dialog',
+    '2DA': 'new_table',
+    'UTC': 'new_creature',
+    'UTI': 'new_item',
+    'UTP': 'new_placeable',
+    'UTD': 'new_door',
+    'UTW': 'new_waypoint',
+    'UTT': 'new_trigger',
+    'UTS': 'new_sound',
+    'UTE': 'new_encounter',
+    'UTM': 'new_store',
+    'JRL': 'new_journal',
+    'FAC': 'new_faction',
+    'TXT': 'new_text',
+    'INI': 'new_ini',
+}
+
+
+def default_resref_for_type(ext):
+    """Return the default ResRef name for a newly created resource of type *ext*."""
+    return DEFAULT_RESREF_FOR_EXT.get(str(ext or '').strip().upper(), 'new_resource')
+
 
 def validate_resref(resref):
     """Validate and normalize an NWN ResRef (1..16 lowercase ASCII [a-z0-9_])."""

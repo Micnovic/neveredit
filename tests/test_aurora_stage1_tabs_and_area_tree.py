@@ -213,3 +213,34 @@ def test_extract_area_contents_and_find_object_index():
     assert find_object_index(map_objs, 'Creature List', 0) == 0
     assert find_object_index(map_objs, 'Door List', 0) == 1
     assert find_object_index(map_objs, 'WaypointList', 0) == -1
+
+
+def test_add_module_resource_rebuilds_entries_before_ui_subscribers(tmp_path):
+    from neveredit.edit.module_factory import (
+        create_new_module_file,
+        create_template_resource,
+        default_resref_for_type,
+    )
+    from neveredit.modernui.resource_model import ResourceLibrary
+
+    assert default_resref_for_type('NSS') == 'new_script'
+    assert default_resref_for_type('UTT') == 'new_trigger'
+    assert default_resref_for_type('UTS') == 'new_sound'
+
+    mod_path = tmp_path / 'new_res_sync.mod'
+    create_new_module_file(mod_path, name='SyncTest')
+    lib = ResourceLibrary()
+    lib.open_archive(mod_path)
+
+    seen_in_subscriber = []
+    lib.workspace.subscribe(
+        lambda ev: seen_in_subscriber.append(
+            (ev.kind, lib.find_entry('my_trigger', 'UTT') is not None)
+        )
+    )
+
+    raw = create_template_resource('my_trigger', 'UTT')
+    entry = lib.add_module_resource('my_trigger', 'UTT', raw)
+    assert entry is not None
+    assert ('resource_added', True) in seen_in_subscriber
+    lib.close()

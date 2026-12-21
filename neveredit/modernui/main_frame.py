@@ -20,6 +20,7 @@ from neveredit.edit import (
 )
 from neveredit.edit.dir_module import export_module_to_directory, pack_directory_to_module
 from neveredit.edit.module_builder import build_module_report, launch_test_module
+from neveredit.edit.module_factory import DEFAULT_RESREF_FOR_EXT, default_resref_for_type
 from neveredit.util import Preferences
 from neveredit.util.nwn_paths import configured_nwn_dir, find_nwn_key
 
@@ -271,6 +272,17 @@ class MainFrame(wx.Frame):
         self.new_hak_menu_id = wx.NewIdRef()
         self.Bind(wx.EVT_MENU, self.on_new_hak, id=self.new_hak_menu_id)
         file_menu.Append(self.new_hak_menu_id, 'New HAK...')
+        new_res_submenu = wx.Menu()
+        for ext, label in CREATABLE_RESOURCE_TYPES:
+            sub_item = new_res_submenu.Append(wx.ID_ANY, label)
+            self.Bind(
+                wx.EVT_MENU,
+                lambda _e, x=ext: self.on_new_resource(None, initial_ext=x),
+                sub_item,
+            )
+        self.file_new_resource_submenu_item = file_menu.AppendSubMenu(
+            new_res_submenu, 'New Resource',
+        )
         self.Bind(wx.EVT_MENU, self.on_open, id=wx.ID_OPEN)
         file_menu.Append(wx.ID_OPEN, 'Open Module / Archive...\tCtrl+O')
         self.open_hak_menu_id = wx.NewIdRef()
@@ -909,6 +921,8 @@ class MainFrame(wx.Frame):
 
         self.save_menu_item.Enable(has_archive and has_dirty)
         self.save_as_menu_item.Enable(has_archive)
+        if hasattr(self, 'file_new_resource_submenu_item'):
+            self.file_new_resource_submenu_item.Enable(has_archive)
         self.import_erf_menu_item.Enable(has_archive)
         self.export_erf_menu_item.Enable(has_archive)
         self.export_dir_menu_item.Enable(has_archive)
@@ -1310,41 +1324,83 @@ class MainFrame(wx.Frame):
         self._request_filter(select_first=False)
         self._rebuild_module_tree()
 
-    def on_new_resource(self, event):
+    def on_new_resource(self, event, initial_ext=None):
         if self.library.erf is None:
             return
+        init_idx = 0
+        if initial_ext:
+            target_ext = str(initial_ext).strip().upper()
+            for i, (ext, _label) in enumerate(CREATABLE_RESOURCE_TYPES):
+                if ext.upper() == target_ext:
+                    init_idx = i
+                    break
+        init_ext = CREATABLE_RESOURCE_TYPES[init_idx][0]
+        default_names = set(DEFAULT_RESREF_FOR_EXT.values()) | {'', 'new_resource'}
+
         dlg = wx.Dialog(self, -1, 'New Resource', size=(380, 180))
         grid = wx.FlexGridSizer(cols=2, vgap=8, hgap=10)
         grid.AddGrowableCol(1, 1)
         grid.Add(wx.StaticText(dlg, -1, 'ResRef (<=16 chars):'), 0, wx.ALIGN_CENTER_VERTICAL)
-        resref_ctrl = wx.TextCtrl(dlg, -1, 'new_script')
+        resref_ctrl = wx.TextCtrl(dlg, -1, default_resref_for_type(init_ext))
         grid.Add(resref_ctrl, 1, wx.EXPAND)
         grid.Add(wx.StaticText(dlg, -1, 'Type:'), 0, wx.ALIGN_CENTER_VERTICAL)
         type_choice = wx.Choice(
             dlg, -1, choices=[label for _ext, label in CREATABLE_RESOURCE_TYPES],
         )
-        type_choice.SetSelection(0)
+        type_choice.SetSelection(init_idx)
         grid.Add(type_choice, 1, wx.EXPAND)
+
+        def _on_type_changed(_evt):
+            cur_val = resref_ctrl.GetValue().strip().lower()
+            if cur_val in default_names:
+                sel_ext = CREATABLE_RESOURCE_TYPES[type_choice.GetSelection()][0]
+                resref_ctrl.ChangeValue(default_resref_for_type(sel_ext))
+
+        type_choice.Bind(wx.EVT_CHOICE, _on_type_changed)
+
         btns = dlg.CreateButtonSizer(wx.OK | wx.CANCEL)
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(grid, 1, wx.EXPAND | wx.ALL, 12)
         sizer.Add(btns, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
         dlg.SetSizer(sizer)
         dlg.CentreOnParent()
-        if dlg.ShowModal() != wx.ID_OK:
-            dlg.Destroy()
-            return
-        raw_resref = resref_ctrl.GetValue()
-        ext = CREATABLE_RESOURCE_TYPES[type_choice.GetSelection()][0]
-        dlg.Destroy()
+
         try:
-            clean_resref = validate_resref(raw_resref)
-            raw_bytes = create_template_resource(clean_resref, ext)
-            entry = self.library.add_module_resource(clean_resref, ext, raw_bytes)
-        except Exception as exc:
-            wx.MessageBox(str(exc), 'New Resource Error', wx.OK | wx.ICON_ERROR, self)
-            return
-        self._set_status('Created ' + entry.name)
+            while True:
+                resref_ctrl.SetFocus()
+                resref_ctrl.SelectAll()
+                if dlg.ShowModal() != wx.ID_OK:
+                    return
+                raw_resref = resref_ctrl.GetValue()
+                ext = CREATABLE_RESOURCE_TYPES[type_choice.GetSelection()][0]
+                try:
+                    clean_resref = validate_resref(raw_resref)
+                except Exception as exc:
+                    wx.MessageBox(str(exc), 'Invalid ResRef', wx.OK | wx.ICON_WARNING, dlg)
+                    continue
+                existing = self.library.find_entry(clean_resref, ext)
+                if existing is not None and getattr(existing, 'source', None) == 'module':
+                    wx.MessageBox(
+                        'Resource "{}.{}" already exists in the module.\n'
+                        'Please choose a different name.'.format(clean_resref, ext.lower()),
+                        'Resource Already Exists',
+                        wx.OK | wx.ICON_WARNING,
+                        dlg,
+                    )
+                    continue
+                try:
+                    raw_bytes = create_template_resource(clean_resref, ext)
+                    entry = self.library.add_module_resource(clean_resref, ext, raw_bytes)
+                except Exception as exc:
+                    wx.MessageBox(str(exc), 'New Resource Error', wx.OK | wx.ICON_ERROR, dlg)
+                    continue
+                break
+        finally:
+            dlg.Destroy()
+
+        if entry is not None:
+            self._open_resource_entry(entry)
+            self._set_status('Created ' + entry.name)
 
     def on_duplicate_resource(self, event):
         entry = self.viewers.current_entry
