@@ -764,6 +764,24 @@ def compose_visual_rotation(bearing_deg, vt_rotate, axis_name, delta_deg, space=
     return matrix_to_euler_zyx(r_vt)
 
 
+def rotate_point_around_axis(point, pivot, axis_name, delta_deg):
+    """Rotate 3D *point* around *pivot* by *delta_deg* about world axis *axis_name*."""
+    if axis_name == 'rx':
+        mat = rotation_matrix_zyx(delta_deg, 0.0, 0.0)
+    elif axis_name == 'ry':
+        mat = rotation_matrix_zyx(0.0, delta_deg, 0.0)
+    else:
+        mat = rotation_matrix_zyx(0.0, 0.0, delta_deg)
+    rx = float(point[0]) - float(pivot[0])
+    ry = float(point[1]) - float(pivot[1])
+    rz = float(point[2]) - float(pivot[2])
+    return (
+        float(pivot[0]) + mat[0][0] * rx + mat[0][1] * ry + mat[0][2] * rz,
+        float(pivot[1]) + mat[1][0] * rx + mat[1][1] * ry + mat[1][2] * rz,
+        float(pivot[2]) + mat[2][0] * rx + mat[2][1] * ry + mat[2][2] * rz,
+    )
+
+
 def project_gizmo_rotation_delta(
     camera, origin, axis_vec, prev_x, prev_y, cur_x, cur_y, width, height, fov=DEFAULT_FOV,
 ):

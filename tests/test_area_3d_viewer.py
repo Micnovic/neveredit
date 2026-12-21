@@ -308,5 +308,37 @@ def test_visual_transform_gizmo_live_preview():
         for r in range(3):
             for c in range(3):
                 assert m_got[r][c] == pytest.approx(m_exp[r][c], abs=1e-5)
+
+        # Multi-object rotation around group midpoint (Classic & Visual Transform)
+        mi_a = SceneModelInstance(resref='plc_a', x=10.0, y=10.0, z=0.0, bearing=0.0, object_index=10)
+        mi_b = SceneModelInstance(resref='plc_b', x=20.0, y=10.0, z=0.0, bearing=0.0, object_index=11)
+        viewer.scene.models.extend([mi_a, mi_b])
+        idx_a, idx_b = len(viewer.scene.models) - 2, len(viewer.scene.models) - 1
+        pivot = (15.0, 10.0, 0.0)
+
+        # Classic multi-object live preview rotates positions around midpoint
+        viewer._gizmo_style = 'classic'
+        drag_classic_multi = {
+            'mode': 'rotate', 'axis': 'ring', 'origin': pivot, 'indices': [10, 11],
+            'start': (100, 100), 'prev_pos': (100, 100), 'accum_rot': 90.0,
+            'orig_scene_objects': {}, 'orig_model_instances': [(idx_a, mi_a), (idx_b, mi_b)],
+        }
+        viewer._update_live_gizmo_drag(drag_classic_multi, 100, 100)  # step=0, uses accum_rot=90
+        assert (viewer.scene.models[idx_a].x, viewer.scene.models[idx_a].y) == pytest.approx((15.0, 5.0), abs=1e-4)
+        assert (viewer.scene.models[idx_b].x, viewer.scene.models[idx_b].y) == pytest.approx((15.0, 15.0), abs=1e-4)
+
+        # Visual Transform multi-object live preview rotates vt_translate + vt_rotate around midpoint in global space
+        viewer._gizmo_style = 'visual_transform'
+        drag_vt_multi = {
+            'mode': 'rotate', 'axis': 'rz', 'space': 'local', 'origin': pivot, 'indices': [10, 11],
+            'start': (100, 100), 'prev_pos': (100, 100), 'accum_rot': 90.0,
+            'orig_scene_objects': {}, 'orig_model_instances': [(idx_a, mi_a), (idx_b, mi_b)],
+        }
+        viewer._update_live_gizmo_drag(drag_vt_multi, 100, 100)
+        cur_a, cur_b = viewer.scene.models[idx_a], viewer.scene.models[idx_b]
+        assert (cur_a.x + cur_a.vt_translate[0], cur_a.y + cur_a.vt_translate[1]) == pytest.approx((15.0, 5.0), abs=1e-4)
+        assert (cur_b.x + cur_b.vt_translate[0], cur_b.y + cur_b.vt_translate[1]) == pytest.approx((15.0, 15.0), abs=1e-4)
+        assert cur_a.vt_rotate[2] == pytest.approx(90.0, abs=1e-4)
+        assert cur_b.vt_rotate[2] == pytest.approx(90.0, abs=1e-4)
     finally:
         frame.Destroy()

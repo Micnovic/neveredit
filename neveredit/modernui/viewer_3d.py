@@ -49,6 +49,7 @@ from .area_scene_model import (
     object_gizmo_basis,
     project_gizmo_axis_delta,
     project_gizmo_rotation_delta,
+    rotate_point_around_axis,
     screen_to_world_on_plane,
     world_to_screen,
 )
@@ -408,6 +409,11 @@ class Area3DViewer(wx.Panel):
                 and self.area_model.objects[active_objs[0]].list_name in ('TriggerList', 'Encounter List')
             )
             self._edit_buttons['edit_poly'].Enable(self.can_edit_git and is_poly)
+        if 'gizmo_space' in self._edit_buttons:
+            can_local = self._gizmo_style == 'visual_transform' and len(active_objs) <= 1
+            self._edit_buttons['gizmo_space'].Enable(can_local)
+            label = 'Space: ' + (self._gizmo_space.title() if can_local else 'Global')
+            self._edit_buttons['gizmo_space'].SetLabel(label)
         if 'tile_raise' in self._tool_toggle_buttons:
             self._tool_toggle_buttons['tile_raise'].Enable(self.can_edit_are)
         if 'tile_lower' in self._tool_toggle_buttons:
@@ -546,9 +552,9 @@ class Area3DViewer(wx.Panel):
     def _on_gizmo_style_changed(self, _event=None):
         sel = self.gizmo_style_choice.GetSelection() if hasattr(self, 'gizmo_style_choice') else 0
         self._gizmo_style = 'visual_transform' if sel == 1 else 'classic'
-        if hasattr(self, 'gizmo_space_button'):
-            self.gizmo_space_button.Enable(self._gizmo_style == 'visual_transform')
+        self._update_edit_buttons()
         self._active_gizmo_axis = None
+        self.Layout()
         self.canvas.Refresh()
 
     def _on_toggle_gizmo_space(self, _event=None):
@@ -2102,7 +2108,9 @@ class Area3DViewer(wx.Panel):
         mode = drag['mode']
         if self._gizmo_style == 'visual_transform':
             axis = drag.get('axis') or 'z'
-            space = drag.get('space', self._gizmo_space)
+            multi = len(drag.get('indices') or ()) > 1 or len(drag['orig_model_instances']) > 1
+            space = 'global' if multi else drag.get('space', self._gizmo_space)
+            pivot = drag.get('origin')
             if mode == 'rotate':
                 delta_deg = self._compute_gizmo_rot_delta(drag, cur_x, cur_y)
                 drag['live_rot'] = delta_deg
@@ -2110,7 +2118,16 @@ class Area3DViewer(wx.Panel):
                     new_rot = compose_visual_rotation(
                         orig_mi.bearing, orig_mi.vt_rotate, axis, delta_deg, space=space,
                     )
-                    self.scene.models[mi_idx] = replace(orig_mi, vt_rotate=new_rot)
+                    if multi and pivot is not None:
+                        vtx, vty, vtz = orig_mi.vt_translate
+                        vis_pos = (orig_mi.x + vtx, orig_mi.y + vty, orig_mi.z + vtz)
+                        nx, ny, nz = rotate_point_around_axis(vis_pos, pivot, axis, delta_deg)
+                        new_vt_trans = (nx - orig_mi.x, ny - orig_mi.y, nz - orig_mi.z)
+                        self.scene.models[mi_idx] = replace(
+                            orig_mi, vt_rotate=new_rot, vt_translate=new_vt_trans,
+                        )
+                    else:
+                        self.scene.models[mi_idx] = replace(orig_mi, vt_rotate=new_rot)
             elif mode == 'scale':
                 factor = self._compute_gizmo_scale_factor(drag, cur_x, cur_y)
                 drag['live_scale'] = factor
@@ -2157,16 +2174,38 @@ class Area3DViewer(wx.Panel):
         elif mode == 'rotate':
             delta_deg = self._compute_gizmo_rot_delta(drag, cur_x, cur_y)
             drag['live_rot'] = delta_deg
+            multi = len(drag.get('indices') or ()) > 1 or len(drag['orig_scene_objects']) > 1
+            pivot = drag.get('origin')
             for idx, orig_obj in drag['orig_scene_objects'].items():
-                self.scene.objects[idx] = replace(
-                    orig_obj,
-                    bearing=(orig_obj.bearing + delta_deg) % 360.0,
-                )
+                if multi and pivot is not None:
+                    nx, ny, nz = rotate_point_around_axis(
+                        (orig_obj.x, orig_obj.y, orig_obj.z), pivot, 'rz', delta_deg,
+                    )
+                    self.scene.objects[idx] = replace(
+                        orig_obj,
+                        x=nx, y=ny, z=nz,
+                        bearing=(orig_obj.bearing + delta_deg) % 360.0,
+                    )
+                else:
+                    self.scene.objects[idx] = replace(
+                        orig_obj,
+                        bearing=(orig_obj.bearing + delta_deg) % 360.0,
+                    )
             for mi_idx, orig_mi in drag['orig_model_instances']:
-                self.scene.models[mi_idx] = replace(
-                    orig_mi,
-                    bearing=(orig_mi.bearing + delta_deg) % 360.0,
-                )
+                if multi and pivot is not None:
+                    nx, ny, nz = rotate_point_around_axis(
+                        (orig_mi.x, orig_mi.y, orig_mi.z), pivot, 'rz', delta_deg,
+                    )
+                    self.scene.models[mi_idx] = replace(
+                        orig_mi,
+                        x=nx, y=ny, z=nz,
+                        bearing=(orig_mi.bearing + delta_deg) % 360.0,
+                    )
+                else:
+                    self.scene.models[mi_idx] = replace(
+                        orig_mi,
+                        bearing=(orig_mi.bearing + delta_deg) % 360.0,
+                    )
         elif mode == 'scale':
             dx = cur_x - drag['start'][0]
             dy = cur_y - drag['start'][1]
@@ -2182,7 +2221,9 @@ class Area3DViewer(wx.Panel):
             return
         mode = drag['mode']
         axis = drag.get('axis') or 'z'
-        space = drag.get('space', self._gizmo_space)
+        multi = len(indices) > 1
+        space = 'global' if multi else drag.get('space', self._gizmo_space)
+        pivot = drag.get('origin')
         cmds = []
         for idx in indices:
             obj = self.area_model.objects[idx]
@@ -2199,6 +2240,16 @@ class Area3DViewer(wx.Panel):
                 vt['rotate_x'] = nrx
                 vt['rotate_y'] = nry
                 vt['rotate_z'] = nrz
+                if multi and pivot is not None:
+                    vis_pos = (
+                        float(obj.x) + float(vt['translate_x']),
+                        float(obj.y) + float(vt['translate_y']),
+                        float(obj.z) + float(vt['translate_z']),
+                    )
+                    nx, ny, nz = rotate_point_around_axis(vis_pos, pivot, axis, delta_deg)
+                    vt['translate_x'] = nx - float(obj.x)
+                    vt['translate_y'] = ny - float(obj.y)
+                    vt['translate_z'] = nz - float(obj.z)
             elif mode == 'scale':
                 factor = float(drag.get('live_scale', max(0.1, 1.0 + (dx - dy) * 0.005)))
                 if axis == 'x':
