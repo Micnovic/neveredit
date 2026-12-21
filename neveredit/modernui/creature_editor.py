@@ -376,22 +376,25 @@ class CreatureEditorPanel(wx.Panel):
                         if hasattr(self, 'body_part_ctrls') and f in self.body_part_ctrls:
                             self.body_part_ctrls[f].SetValue(1)
                 resolver = ObjectModelResolver(self.resources)
-                specs = resolver.resolve_models('creature', struct=preview_struct)
-                if specs:
+                creature_model = resolver.resolve_creature(struct=preview_struct)
+                if creature_model is not None and creature_model.parts:
                     instances = [
                         SceneModelInstance(
-                            resref=spec.resref,
+                            resref=part.resref,
                             x=0.0, y=0.0, z=0.0, bearing=0.0,
-                            base_resref=spec.base_resref,
-                            attach_node=spec.attach_node,
-                            palette=spec.palette,
+                            base_resref=creature_model.base_resref,
+                            attach_node=part.attach_node,
+                            palette=creature_model.palette,
                         )
-                        for spec in specs
+                        for part in creature_model.parts
                     ]
                     self.model_preview.set_model_instances(instances)
                     return
             except Exception:
-                pass
+                import logging
+                logging.getLogger('neveredit.modernui').warning(
+                    'failed to resolve creature 3D preview', exc_info=True,
+                )
         mdl = resolve_creature_model_resref(self.twoda, app_id)
         self.model_preview.set_model(mdl or None)
 
