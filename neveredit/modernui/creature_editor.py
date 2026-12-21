@@ -383,7 +383,7 @@ class CreatureEditorPanel(wx.Panel):
                             resref=part.resref,
                             x=0.0, y=0.0, z=0.0, bearing=0.0,
                             base_resref=creature_model.base_resref,
-                            attach_node=part.attach_node,
+                            attach_node=part.node,
                             palette=creature_model.palette,
                         )
                         for part in creature_model.parts
