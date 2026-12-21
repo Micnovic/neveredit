@@ -1745,7 +1745,7 @@ class MainFrame(wx.Frame):
             return expanded
 
         def _walk(item, path):
-            if tree_ctrl.IsExpanded(item):
+            if path and tree_ctrl.IsExpanded(item):
                 expanded.add(path)
             child, cookie = tree_ctrl.GetFirstChild(item)
             while child and child.IsOk():
@@ -1763,7 +1763,7 @@ class MainFrame(wx.Frame):
             return
 
         def _walk(item, path):
-            if path in expanded:
+            if path and path in expanded:
                 if lazy_areas:
                     first, _c = tree_ctrl.GetFirstChild(item)
                     if first and first.IsOk():
