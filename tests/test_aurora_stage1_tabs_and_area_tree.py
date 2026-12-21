@@ -264,6 +264,7 @@ def test_document_tabs_panel_shows_nonzero_tab_bar_height_on_second_tab():
         e2 = _make_entry('script_two', 'NSS')
         panel.open_entry(e1, 'void main() {}', new_tab=False)
         assert panel.tab_count == 1
+        assert panel.is_tab_bar_visible() is False
 
         panel.open_entry(e2, 'void main() { int x = 1; }', new_tab=True)
         wx.Yield()

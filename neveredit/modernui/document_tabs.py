@@ -284,23 +284,27 @@ class DocumentTabsPanel(wx.Panel):
     # Tab bar rendering
     # ------------------------------------------------------------------
     def _rebuild_tab_bar(self):
+        show_bar = self.model.is_tab_bar_visible()
         self._tab_bar_sizer.Clear(delete_windows=True)
         self._tab_buttons = []
 
-        for idx in range(len(self._tabs)):
-            label = self.model.tab_label(idx, self._is_dirty_cb)
-            if idx == self.model.active_index:
-                label = '[{}]'.format(label)
-            btn = wx.Button(self, -1, label, style=wx.BU_EXACTFIT)
-            btn.Bind(wx.EVT_BUTTON, lambda _e, i=idx: self.select_tab(i))
+        if show_bar:
+            for idx in range(len(self._tabs)):
+                label = self.model.tab_label(idx, self._is_dirty_cb)
+                btn = wx.Button(self, -1, label, style=wx.BU_EXACTFIT)
+                if idx == self.model.active_index:
+                    font = btn.GetFont()
+                    font.MakeBold()
+                    btn.SetFont(font)
+                btn.Bind(wx.EVT_BUTTON, lambda _e, i=idx: self.select_tab(i))
 
-            close_btn = wx.Button(self, -1, '×', style=wx.BU_EXACTFIT)
-            close_btn.SetToolTip('Close tab')
-            close_btn.Bind(wx.EVT_BUTTON, lambda _e, i=idx: self.close_tab(i))
+                close_btn = wx.Button(self, -1, '×', style=wx.BU_EXACTFIT)
+                close_btn.SetToolTip('Close tab')
+                close_btn.Bind(wx.EVT_BUTTON, lambda _e, i=idx: self.close_tab(i))
 
-            self._tab_bar_sizer.Add(btn, 0, wx.LEFT | wx.TOP | wx.BOTTOM, 2)
-            self._tab_bar_sizer.Add(close_btn, 0, wx.RIGHT | wx.TOP | wx.BOTTOM, 2)
-            self._tab_buttons.append((btn, close_btn))
+                self._tab_bar_sizer.Add(btn, 0, wx.LEFT | wx.TOP | wx.BOTTOM, 2)
+                self._tab_bar_sizer.Add(close_btn, 0, wx.RIGHT | wx.TOP | wx.BOTTOM, 2)
+                self._tab_buttons.append((btn, close_btn))
 
         self.Layout()
         self.SendSizeEvent()
