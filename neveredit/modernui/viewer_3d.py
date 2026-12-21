@@ -1091,6 +1091,12 @@ class Area3DViewer(wx.Panel):
                     self.git_gff = doc.model
         if self.are_gff is None:
             return
+        self.refresh_from_models(preserve_camera=True)
+
+    def refresh_from_models(self, preserve_camera=True):
+        """Rebuild ``area_model`` and ``scene`` from the current ARE/GIT GFF models."""
+        if self.are_gff is None:
+            return
         from .object_models import ObjectModelResolver
         tileset = (
             self.resources.get_tileset(tileset_resref(self.are_gff))
@@ -1103,6 +1109,8 @@ class Area3DViewer(wx.Panel):
             object_models=ObjectModelResolver(self.resources) if self.resources is not None else None,
         )
         self.scene = build_area_scene_model(self.area_model)
+        if not preserve_camera:
+            self.camera = SceneCamera.for_model(self.scene)
         if self._selection and self._selection[0] == 'object':
             idx = self._selection[1]
             if 0 <= idx < len(self.scene.objects):
