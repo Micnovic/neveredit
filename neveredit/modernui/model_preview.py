@@ -112,7 +112,8 @@ class ModelPreview3D(wx.Panel):
             if mdl is None:
                 break
             names.update(list_model_animation_names(mdl))
-            cur = str(getattr(mdl, 'supermodel', '') or '').strip().casefold()
+            sup = getattr(mdl, 'super_model', None) or getattr(mdl, 'supermodel', None) or ''
+            cur = str(sup).strip().casefold()
         return sorted(names)
 
     def set_model(self, resref):

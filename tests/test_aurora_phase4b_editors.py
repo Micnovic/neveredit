@@ -149,3 +149,40 @@ def test_journal_editor_locstring_and_reordering(wx_app):
         assert int(entries[1].entries['ID'][0]) == 10
     finally:
         frame.Destroy()
+
+
+def test_model_preview_collects_super_model_animations(wx_app):
+    from types import SimpleNamespace
+    from neveredit.modernui.area_scene_model import SceneModelInstance
+    from neveredit.modernui.model_preview import ModelPreview3D
+
+    fake_models = {
+        'pmh0': SimpleNamespace(name='pmh0', super_model='a_ba', animations=[]),
+        'a_ba': SimpleNamespace(
+            name='a_ba',
+            super_model='NULL',
+            animations=[
+                SimpleNamespace(name='pause1'),
+                SimpleNamespace(name='walk'),
+                SimpleNamespace(name='tlknorm'),
+            ],
+        ),
+    }
+
+    frame = wx.Frame(None, size=(260, 260))
+    try:
+        preview = ModelPreview3D(frame, resources=None)
+        preview.models = SimpleNamespace(get=lambda name: fake_models.get(str(name).casefold()))
+        preview.set_model_instances([
+            SceneModelInstance(
+                resref='pmh0_chest001', x=0.0, y=0.0, z=0.0, bearing=0.0,
+                base_resref='pmh0', attach_node='torso_g',
+            ),
+        ])
+        if preview.anim_choice is not None:
+            assert preview.anim_choice.GetCount() == 4  # (Bind Pose) + 3 super_model animations
+            assert preview.anim_choice.GetStrings() == ['(Bind Pose)', 'pause1', 'tlknorm', 'walk']
+        else:
+            assert preview._collect_animation_names('pmh0') == ['pause1', 'tlknorm', 'walk']
+    finally:
+        frame.Destroy()
