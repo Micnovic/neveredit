@@ -1724,40 +1724,104 @@ class MainFrame(wx.Frame):
         self._set_status(msg)
         wx.MessageBox(msg, 'Update Instances', wx.OK | wx.ICON_INFORMATION, self)
 
+    @staticmethod
+    def _tree_node_key(tree_ctrl, item):
+        data = tree_ctrl.GetItemData(item)
+        if isinstance(data, AreaObjectRef):
+            return ('obj', data.area_resref, data.list_name, data.list_index)
+        if data is not None and hasattr(data, 'key'):
+            return ('entry', data.key)
+        text = str(tree_ctrl.GetItemText(item) or '')
+        if text.endswith(')') and ' (' in text:
+            base, tail = text.rsplit(' (', 1)
+            if tail[:-1].isdigit():
+                text = base
+        return ('cat', text)
+
+    def _snapshot_tree_expanded(self, tree_ctrl):
+        expanded = set()
+        root = tree_ctrl.GetRootItem()
+        if not root or not root.IsOk():
+            return expanded
+
+        def _walk(item, path):
+            if tree_ctrl.IsExpanded(item):
+                expanded.add(path)
+            child, cookie = tree_ctrl.GetFirstChild(item)
+            while child and child.IsOk():
+                _walk(child, path + (self._tree_node_key(tree_ctrl, child),))
+                child, cookie = tree_ctrl.GetNextChild(item, cookie)
+
+        _walk(root, ())
+        return expanded
+
+    def _restore_tree_expanded(self, tree_ctrl, expanded, lazy_areas=False):
+        if not expanded:
+            return
+        root = tree_ctrl.GetRootItem()
+        if not root or not root.IsOk():
+            return
+
+        def _walk(item, path):
+            if path in expanded:
+                if lazy_areas:
+                    first, _c = tree_ctrl.GetFirstChild(item)
+                    if first and first.IsOk():
+                        fdata = tree_ctrl.GetItemData(first)
+                        if isinstance(fdata, tuple) and len(fdata) == 2 and fdata[0] == '__lazy_area__':
+                            area_resref = fdata[1]
+                            tree_ctrl.DeleteChildren(item)
+                            self._populate_area_tree_items(
+                                tree_ctrl, item, area_resref, expand_categories=False,
+                            )
+                tree_ctrl.Expand(item)
+            child, cookie = tree_ctrl.GetFirstChild(item)
+            while child and child.IsOk():
+                _walk(child, path + (self._tree_node_key(tree_ctrl, child),))
+                child, cookie = tree_ctrl.GetNextChild(item, cookie)
+
+        _walk(root, ())
+
     def _rebuild_module_tree(self):
-        self.module_tree.DeleteAllItems()
-        root = self.module_tree.AddRoot('Module')
-        buckets = [
-            ('Areas', ('ARE',)),
-            ('Conversations', ('DLG',)),
-            ('Scripts', ('NSS',)),
-            ('Creatures', ('UTC', 'BIC')),
-            ('Items', ('UTI',)),
-            ('Placeables & Doors', ('UTP', 'UTD')),
-            ('Waypoints & Triggers', ('UTW', 'UTT')),
-            ('Encounters, Sounds & Stores', ('UTE', 'UTS', 'UTM')),
-            ('Journal & Factions', ('JRL', 'FAC')),
-        ]
-        mod_entries = self.library.list_entries(source='module')
-        assigned = set()
-        for title, exts in buckets:
-            matched = [e for e in mod_entries if e.ext.upper() in exts]
-            if not matched:
-                continue
-            cat = self.module_tree.AppendItem(root, '{} ({})'.format(title, len(matched)))
-            for e in matched:
-                item = self.module_tree.AppendItem(cat, e.name)
-                self.module_tree.SetItemData(item, e)
-                if e.ext.upper() == 'ARE':
-                    placeholder = self.module_tree.AppendItem(item, 'Loading...')
-                    self.module_tree.SetItemData(placeholder, ('__lazy_area__', e.resref.lower()))
-                assigned.add(e.key)
-        others = [e for e in mod_entries if e.key not in assigned]
-        if others:
-            cat = self.module_tree.AppendItem(root, 'Other ({})'.format(len(others)))
-            for e in others:
-                item = self.module_tree.AppendItem(cat, e.name)
-                self.module_tree.SetItemData(item, e)
+        expanded = self._snapshot_tree_expanded(self.module_tree)
+        self.module_tree.Freeze()
+        try:
+            self.module_tree.DeleteAllItems()
+            root = self.module_tree.AddRoot('Module')
+            buckets = [
+                ('Areas', ('ARE',)),
+                ('Conversations', ('DLG',)),
+                ('Scripts', ('NSS',)),
+                ('Creatures', ('UTC', 'BIC')),
+                ('Items', ('UTI',)),
+                ('Placeables & Doors', ('UTP', 'UTD')),
+                ('Waypoints & Triggers', ('UTW', 'UTT')),
+                ('Encounters, Sounds & Stores', ('UTE', 'UTS', 'UTM')),
+                ('Journal & Factions', ('JRL', 'FAC')),
+            ]
+            mod_entries = self.library.list_entries(source='module')
+            assigned = set()
+            for title, exts in buckets:
+                matched = [e for e in mod_entries if e.ext.upper() in exts]
+                if not matched:
+                    continue
+                cat = self.module_tree.AppendItem(root, '{} ({})'.format(title, len(matched)))
+                for e in matched:
+                    item = self.module_tree.AppendItem(cat, e.name)
+                    self.module_tree.SetItemData(item, e)
+                    if e.ext.upper() == 'ARE':
+                        placeholder = self.module_tree.AppendItem(item, 'Loading...')
+                        self.module_tree.SetItemData(placeholder, ('__lazy_area__', e.resref.lower()))
+                    assigned.add(e.key)
+            others = [e for e in mod_entries if e.key not in assigned]
+            if others:
+                cat = self.module_tree.AppendItem(root, 'Other ({})'.format(len(others)))
+                for e in others:
+                    item = self.module_tree.AppendItem(cat, e.name)
+                    self.module_tree.SetItemData(item, e)
+            self._restore_tree_expanded(self.module_tree, expanded, lazy_areas=True)
+        finally:
+            self.module_tree.Thaw()
 
     def _load_area_git_gff(self, area_resref):
         git_entry = self.library.find_entry(area_resref, 'GIT')
@@ -1787,14 +1851,26 @@ class MainFrame(wx.Frame):
     def _refresh_area_tab(self):
         if not hasattr(self, 'area_tree'):
             return
-        self.area_tree.DeleteAllItems()
         area_resref = self.doc_tabs.active_area_resref()
-        if not area_resref:
-            self.area_tree_label.SetLabel('Area: (none)')
-            return
-        self.area_tree_label.SetLabel('Area: {}'.format(area_resref))
-        root = self.area_tree.AddRoot(area_resref)
-        self._populate_area_tree_items(self.area_tree, root, area_resref, expand_categories=True)
+        prev_area = getattr(self, '_last_area_tree_resref', None)
+        same_area = bool(area_resref and area_resref == prev_area)
+        expanded = self._snapshot_tree_expanded(self.area_tree) if same_area else set()
+        self._last_area_tree_resref = area_resref
+        self.area_tree.Freeze()
+        try:
+            self.area_tree.DeleteAllItems()
+            if not area_resref:
+                self.area_tree_label.SetLabel('Area: (none)')
+                return
+            self.area_tree_label.SetLabel('Area: {}'.format(area_resref))
+            root = self.area_tree.AddRoot(area_resref)
+            self._populate_area_tree_items(
+                self.area_tree, root, area_resref, expand_categories=not same_area,
+            )
+            if same_area:
+                self._restore_tree_expanded(self.area_tree, expanded, lazy_areas=False)
+        finally:
+            self.area_tree.Thaw()
 
     def _on_module_tree_expanding(self, event):
         item = event.GetItem()
