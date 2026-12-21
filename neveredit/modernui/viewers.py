@@ -928,11 +928,14 @@ class ViewerNotebook(wx.Notebook):
             self._stale_titles.add(self.GetPageText(idx))
 
     def _on_page_changed(self, event):
+        if event.GetEventObject() is not self:
+            event.Skip()
+            return
         if self._rebuilding or self.current_entry is None:
             event.Skip()
             return
         idx = event.GetSelection()
-        if idx == wx.NOT_FOUND:
+        if idx == wx.NOT_FOUND or not (0 <= idx < self.GetPageCount()):
             event.Skip()
             return
         title = self.GetPageText(idx)

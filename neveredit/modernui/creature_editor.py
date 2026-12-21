@@ -305,6 +305,7 @@ class CreatureEditorPanel(wx.Panel):
         self.plt_picker = PLTColorPickerPanel(
             panel, CREATURE_PLT_FIELDS, initial_values=plt_initial,
             resources=self.resources, editable=self.editable,
+            on_change=lambda *_args: self._refresh_model_preview(),
         )
 
         left_col = wx.BoxSizer(wx.VERTICAL)
