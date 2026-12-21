@@ -94,6 +94,27 @@ class ModelPreview3D(wx.Panel):
         if resref:
             self.set_model(resref)
 
+    def _collect_animation_names(self, resref):
+        """Collect sorted animation names from *resref* and its supermodel chain."""
+        if not resref or self.models is None:
+            return []
+        names = set()
+        seen = set()
+        cur = str(resref).strip().casefold()
+        for _ in range(8):
+            if not cur or cur == 'null' or cur in seen:
+                break
+            seen.add(cur)
+            try:
+                mdl = self.models.get(cur)
+            except Exception:
+                break
+            if mdl is None:
+                break
+            names.update(list_model_animation_names(mdl))
+            cur = str(getattr(mdl, 'supermodel', '') or '').strip().casefold()
+        return sorted(names)
+
     def set_model(self, resref):
         """Switch the displayed MDL resref and re-frame the camera."""
         self._resref = str(resref).strip().casefold() if resref else None
@@ -106,52 +127,7 @@ class ModelPreview3D(wx.Panel):
         if self.play_btn is not None:
             self.play_btn.SetValue(False)
         if self.anim_choice is not None:
-            choices = ['(Bind Pose)']
-            if self._instances:
-                uploaded_list = []
-                for inst in self._instances:
-                    up = self.renderer._uploaded_instance_model(inst)
-                    if up is not None and up.meshes:
-                        uploaded_list.append(up)
-                if uploaded_list:
-                    frame_key = ('parts', tuple(getattr(i, 'resref', '') for i in self._instances))
-                    if self._framed_resref != frame_key:
-                        self._framed_resref = frame_key
-                        xs = [u.centre[0] for u in uploaded_list]
-                        ys = [u.centre[1] for u in uploaded_list]
-                        zs = [u.centre[2] for u in uploaded_list]
-                        cx = sum(xs) / len(xs)
-                        cy = sum(ys) / len(ys)
-                        cz = sum(zs) / len(zs)
-                        radius = max(
-                            0.45,
-                            max(
-                                (((u.centre[0] - cx) ** 2 + (u.centre[1] - cy) ** 2 + (u.centre[2] - cz) ** 2) ** 0.5
-                                 + float(u.radius or 0.5))
-                                for u in uploaded_list
-                            ),
-                        )
-                        self.camera.target_x = cx
-                        self.camera.target_y = cy
-                        self.camera.target_z = cz
-                        self.camera.distance = max(
-                            self.camera.min_distance, min(self.camera.max_distance, radius * 2.4),
-                        )
-                    self.renderer._setup_camera(self.camera, w, h)
-                    draws = []
-                    for up in uploaded_list:
-                        for item in up.meshes:
-                            _tex_trans, texture = self.renderer._mesh_transparency(item, textures=True)
-                            draws.append((item.mesh.alpha < 1.0, item, texture))
-                    draws.sort(key=lambda draw: draw[0])
-                    self.renderer._draw_uploaded_meshes(draws)
-            elif self._resref:
-                try:
-                    mdl = self.models.load_raw_model(self._resref) if hasattr(self.models, 'load_raw_model') else None
-                    if mdl is not None:
-                        choices.extend(list_model_animation_names(mdl))
-                except Exception:
-                    pass
+            choices = ['(Bind Pose)'] + self._collect_animation_names(self._resref)
             self.anim_choice.SetItems(choices)
             self.anim_choice.SetSelection(0)
         if self.canvas is not None:
@@ -173,14 +149,7 @@ class ModelPreview3D(wx.Panel):
         if self.play_btn is not None:
             self.play_btn.SetValue(False)
         if self.anim_choice is not None:
-            choices = ['(Bind Pose)']
-            if self._resref:
-                try:
-                    mdl = self.models.load_raw_model(self._resref) if hasattr(self.models, 'load_raw_model') else None
-                    if mdl is not None:
-                        choices.extend(list_model_animation_names(mdl))
-                except Exception:
-                    pass
+            choices = ['(Bind Pose)'] + self._collect_animation_names(self._resref)
             self.anim_choice.SetItems(choices)
             self.anim_choice.SetSelection(0)
         if self.canvas is not None:
