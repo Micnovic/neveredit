@@ -117,6 +117,7 @@ class Area3DViewer(wx.Panel):
         self._hidden_categories = set()
         self._tilefade_enabled = False
         self._shadows_enabled = False
+        self._tile_light_palette = None
         self._walkmesh_tris = None
         self._selection = None
         self._selected_objects = set()
@@ -1295,26 +1296,7 @@ class Area3DViewer(wx.Panel):
             return ((v & 0xFF) / 255.0, ((v >> 8) & 0xFF) / 255.0, ((v >> 16) & 0xFF) / 255.0)
 
         # Collect active tile lights (MainLight1/2, SrcLight1/2) nearest to camera target
-        tile_lights = []
-        tile_list = root.entries.get('Tile_List')
-        if tile_list and tile_list[0]:
-            w = max(1, int(self.area_model.width or 1))
-            for idx, st in enumerate(tile_list[0]):
-                ml1 = int(st.entries.get('Tile_MainLight1', (0,))[0] or 0)
-                ml2 = int(st.entries.get('Tile_MainLight2', (0,))[0] or 0)
-                sl1 = int(st.entries.get('Tile_SrcLight1', (0,))[0] or 0)
-                sl2 = int(st.entries.get('Tile_SrcLight2', (0,))[0] or 0)
-                if ml1 or ml2 or sl1 or sl2:
-                    gx, gy = idx % w, idx // w
-                    h = float(st.entries.get('Tile_Height', (0,))[0] or 0)
-                    lx = (gx + 0.5) * 10.0
-                    ly = (gy + 0.5) * 10.0
-                    lz = h * 5.0 + 3.5
-                    # Warm torch/lantern tint for active lights
-                    tile_lights.append((lx, ly, lz, 1.0, 0.82, 0.55))
-            tile_lights = select_nearest_tile_lights(
-                tile_lights, self.camera.target_x, self.camera.target_y, limit=7,
-            )
+        tile_lights = self._collect_tile_lights(limit=7)
 
         fog_clip_dist = float(_are_val('FogClipDist', 0.0) or 0.0)
         chance_rain = int(_are_val('ChanceRain', 0) or 0)
@@ -1359,6 +1341,50 @@ class Area3DViewer(wx.Panel):
                     z = wz
         return self.move_object(obj_index, x, y, z)
 
+    def _tile_light_rgb(self, light_id):
+        """Return normalized ``(r, g, b)`` for a ``lightcolor.2da`` ID."""
+        if self._tile_light_palette is None:
+            from .tile_lights_dialog import load_tile_light_colors
+            self._tile_light_palette = {
+                int(lid): (rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0)
+                for lid, _name, rgb in load_tile_light_colors(self.resources)
+            }
+        return self._tile_light_palette.get(int(light_id), (1.0, 0.82, 0.55))
+
+    def _collect_tile_lights(self, limit=None):
+        """Collect ``(x, y, z, r, g, b)`` for tiles with active MainLight/SrcLight."""
+        if self.are_gff is None:
+            return []
+        root = self.are_gff.getRoot()
+        tile_list = root.entries.get('Tile_List')
+        if not tile_list or not tile_list[0]:
+            return []
+        w = max(1, int(self.area_model.width or 1))
+        lights = []
+        for idx, st in enumerate(tile_list[0]):
+            ids = [
+                int(st.entries.get(field, (0,))[0] or 0)
+                for field in ('Tile_MainLight1', 'Tile_MainLight2', 'Tile_SrcLight1', 'Tile_SrcLight2')
+            ]
+            active_ids = [lid for lid in ids if lid > 0]
+            if not active_ids:
+                continue
+            rgbs = [self._tile_light_rgb(lid) for lid in active_ids]
+            lr = sum(c[0] for c in rgbs) / len(rgbs)
+            lg = sum(c[1] for c in rgbs) / len(rgbs)
+            lb = sum(c[2] for c in rgbs) / len(rgbs)
+            gx, gy = idx % w, idx // w
+            h = float(st.entries.get('Tile_Height', (0,))[0] or 0)
+            lx = (gx + 0.5) * 10.0
+            ly = (gy + 0.5) * 10.0
+            lz = h * 5.0 + 3.5
+            lights.append((lx, ly, lz, lr, lg, lb))
+        if limit is not None:
+            return select_nearest_tile_lights(
+                lights, self.camera.target_x, self.camera.target_y, limit=limit,
+            )
+        return lights
+
     def _on_edit_tile_lights(self, _event=None):
         if not self.can_edit_are or not self._selection or self._selection[0] != 'tile':
             return
@@ -1367,8 +1393,14 @@ class Area3DViewer(wx.Panel):
             self, self.are_gff, tile_idx, workspace=self.workspace, are_key=self.are_key,
             resources=self.resources,
         )
-        dlg.ShowModal()
+        ok = dlg.ShowModal() == wx.ID_OK
         dlg.Destroy()
+        if ok and not self._atmosphere_enabled:
+            self._lighting_mode = 'day'
+            self._atmosphere_enabled = True
+            self.atmo_button.SetLabel('Light: Day')
+            self.Layout()
+            self.canvas.Refresh()
 
     def _on_edit_polygon_vertices(self, _event=None):
         if not self.can_edit_git or not self._selection or self._selection[0] != 'object':
@@ -1490,9 +1522,17 @@ class Area3DViewer(wx.Panel):
                 'z': 0.06,
             }
 
+        tile_light_markers = []
+        if self._overlays_enabled and self._atmosphere_enabled:
+            tile_light_markers = [
+                (lx, ly, lz, lr, lg, lb, 4.5)
+                for (lx, ly, lz, lr, lg, lb) in self._collect_tile_lights()
+            ]
+
         return {
             'sound_radii': sound_radii if self._overlays_enabled else [],
             'waypoint_paths': waypoint_paths if self._overlays_enabled else [],
+            'tile_lights': tile_light_markers,
             'start_location': start_loc if self._overlays_enabled else None,
             'selected_objects': selected_pts,
             'grid': grid,

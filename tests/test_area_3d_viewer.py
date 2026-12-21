@@ -342,3 +342,42 @@ def test_visual_transform_gizmo_live_preview():
         assert cur_b.vt_rotate[2] == pytest.approx(90.0, abs=1e-4)
     finally:
         frame.Destroy()
+
+
+def test_tile_lights_use_real_lightcolor_rgb():
+    from neveredit.file.GFFFile import GFFFile, GFFStruct
+
+    are = GFFFile()
+    root = GFFStruct(0xFFFFFFFF)
+    are.rootStructure = root
+    t0 = GFFStruct(1)
+    t0.add('Tile_ID', 0, 'INT')
+    t0.add('Tile_Height', 0, 'INT')
+    t0.add('Tile_MainLight1', 25, 'BYTE')  # Red (255, 64, 64)
+    t0.add('Tile_MainLight2', 0, 'BYTE')
+    t0.add('Tile_SrcLight1', 0, 'BYTE')
+    t0.add('Tile_SrcLight2', 0, 'BYTE')
+    root.add('Tile_List', [t0], 'List')
+
+    app, frame, viewer = _viewer()
+    try:
+        viewer.are_gff = are
+        viewer._atmosphere_enabled = True
+        viewer._lighting_mode = 'day'
+
+        atmo_red = viewer._build_atmosphere()
+        assert len(atmo_red['tile_lights']) == 1
+        _x, _y, _z, r, g, b = atmo_red['tile_lights'][0]
+        assert r > 0.9 and g < 0.35 and b < 0.35
+
+        # Switch tile light to Blue (ID 13: 64, 128, 255)
+        t0['Tile_MainLight1'] = 13
+        atmo_blue = viewer._build_atmosphere()
+        _x, _y, _z, r2, g2, b2 = atmo_blue['tile_lights'][0]
+        assert b2 > 0.8 and r2 < 0.45
+
+        overlays = viewer._build_overlays()
+        assert len(overlays['tile_lights']) == 1
+        assert overlays['tile_lights'][0][5] > 0.8
+    finally:
+        frame.Destroy()
