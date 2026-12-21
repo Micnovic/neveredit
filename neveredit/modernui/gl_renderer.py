@@ -213,7 +213,7 @@ class GLRenderer:
             self._draw_walkmesh(walkmesh)
         aspect = max(1, width) / max(1, height)
         if shadows:
-            self._draw_projected_shadows(scene.model_instances, atmosphere=atmosphere)
+            self._draw_projected_shadows(getattr(scene, 'models', ()), atmosphere=atmosphere)
         self._draw_objects(
             scene, skip=model_backed_objects, camera=camera, aspect=aspect,
             hidden_categories=hidden_cats,
@@ -777,8 +777,6 @@ class GLRenderer:
                 hidden_categories=hidden_cats, tilefade=tilefade,
             )
         aspect = max(1, width) / max(1, height)
-        if shadows:
-            self._draw_projected_shadows(scene.model_instances, atmosphere=atmosphere)
         self._draw_objects(
             scene, picking=True, skip=model_backed_objects,
             camera=camera, aspect=aspect,
