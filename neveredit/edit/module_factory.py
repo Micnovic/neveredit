@@ -222,6 +222,19 @@ def create_template_resource(resref, ext):
         root.add('Tag', resref.upper(), 'CExoString')
         root.add('LocalizedName', (-1, [(0, resref)]), 'CExoLocString')
         root.add('Comment', '', 'CExoString')
+        if ext == 'UTC':
+            root.add('Appearance_Type', 6, 'WORD')
+            root.add('Race', 6, 'BYTE')
+            root.add('Gender', 0, 'BYTE')
+            root.add('Phenotype', 0, 'INT')
+            root.add('Appearance_Head', 1, 'BYTE')
+            for part_field in (
+                'BodyPart_Torso', 'BodyPart_Pelvis', 'BodyPart_Neck',
+                'BodyPart_RBicep', 'BodyPart_LBicep', 'BodyPart_RFArm', 'BodyPart_LFArm',
+                'BodyPart_RHand', 'BodyPart_LHand', 'BodyPart_RThigh', 'BodyPart_LThigh',
+                'BodyPart_RShin', 'BodyPart_LShin', 'BodyPart_RFoot', 'BodyPart_LFoot',
+            ):
+                root.add(part_field, 1, 'BYTE')
         return _serialize_gff(gff)
 
     raise ValueError('Unsupported template resource extension: {!r}'.format(ext))

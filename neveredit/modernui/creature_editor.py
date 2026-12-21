@@ -358,6 +358,23 @@ class CreatureEditorPanel(wx.Panel):
                 if hasattr(self, 'plt_picker') and self.plt_picker is not None:
                     for fname, val in self.plt_picker.get_values().items():
                         preview_struct.entries[fname] = (int(val), 'BYTE')
+                if hasattr(self, 'body_part_ctrls'):
+                    for fname, ctrl in self.body_part_ctrls.items():
+                        ftype = 'DWORD' if fname in ('Wings_New', 'Tail_New') else 'BYTE'
+                        preview_struct.entries[fname] = (int(ctrl.GetValue()), ftype)
+                # For part-based appearances (MODELTYPE=P, e.g. 0..6), index 0 means
+                # "no mesh"; if all core parts are 0, default to 1 so the model renders.
+                _base_parts = (
+                    'Appearance_Head', 'BodyPart_Torso', 'BodyPart_Pelvis', 'BodyPart_Neck',
+                    'BodyPart_RBicep', 'BodyPart_LBicep', 'BodyPart_RFArm', 'BodyPart_LFArm',
+                    'BodyPart_RHand', 'BodyPart_LHand', 'BodyPart_RThigh', 'BodyPart_LThigh',
+                    'BodyPart_RShin', 'BodyPart_LShin', 'BodyPart_RFoot', 'BodyPart_LFoot',
+                )
+                if not any(int(preview_struct.entries.get(f, (0,))[0] or 0) > 0 for f in _base_parts):
+                    for f in _base_parts:
+                        preview_struct.entries[f] = (1, 'BYTE')
+                        if hasattr(self, 'body_part_ctrls') and f in self.body_part_ctrls:
+                            self.body_part_ctrls[f].SetValue(1)
                 resolver = ObjectModelResolver(self.resources)
                 specs = resolver.resolve_models('creature', struct=preview_struct)
                 if specs:
