@@ -205,9 +205,18 @@ class MainFrame(wx.Frame):
         self.source_choice.Bind(wx.EVT_CHOICE, self.on_source_filter)
         filter_sizer.Add(self.source_choice, 0, wx.ALL, 4)
 
+        self.add_haks_link = wx.Button(res_tab, -1, 'Add HAKs')
+        self.add_haks_link.Bind(
+            wx.EVT_BUTTON,
+            lambda evt: self.on_module_properties(evt, initial_tab='Custom Content'),
+        )
+        self.add_haks_link.Show(self.source_filter == 'hak')
+        self._res_tab = res_tab
+
         res_tab_sizer = wx.BoxSizer(wx.VERTICAL)
         res_tab_sizer.Add(filter_sizer, 0, wx.EXPAND)
         res_tab_sizer.Add(self.resource_list, 1, wx.EXPAND)
+        res_tab_sizer.Add(self.add_haks_link, 0, wx.ALIGN_LEFT | wx.ALL, 6)
         res_tab.SetSizer(res_tab_sizer)
 
         # Tab 2: Aurora-style Module Tree
@@ -239,9 +248,9 @@ class MainFrame(wx.Frame):
         area_tab_sizer.Add(self.area_tree, 1, wx.EXPAND)
         area_tab.SetSizer(area_tab_sizer)
 
-        left_nb.AddPage(res_tab, 'All Resources')
         left_nb.AddPage(tree_tab, 'Module Tree')
         left_nb.AddPage(area_tab, 'Area')
+        left_nb.AddPage(res_tab, 'All Resources')
 
         left_sizer = wx.BoxSizer(wx.VERTICAL)
         left_sizer.Add(left_nb, 1, wx.EXPAND)
@@ -678,6 +687,9 @@ class MainFrame(wx.Frame):
         index = self.source_choice.GetSelection()
         labels = [value for _, value in SOURCE_FILTERS]
         self.source_filter = labels[index] if 0 <= index < len(labels) else ''
+        if hasattr(self, 'add_haks_link'):
+            self.add_haks_link.Show(self.source_filter == 'hak')
+            self._res_tab.Layout()
         self._schedule_filter()
 
     def on_filter_timer(self, event):
@@ -1649,7 +1661,7 @@ class MainFrame(wx.Frame):
         self._set_status(msg)
         wx.MessageBox(msg, 'Export ERF', wx.OK | wx.ICON_INFORMATION, self)
 
-    def on_module_properties(self, event):
+    def on_module_properties(self, event, initial_tab=None):
         if self.library.erf is None:
             return
         ifo_entry = self.library.find_entry('module', 'IFO')
@@ -1668,6 +1680,7 @@ class MainFrame(wx.Frame):
         dlg = ModulePropertiesDialog(
             self, self.library, ifo_entry, doc.model,
             on_open_script=self._open_resource_entry,
+            initial_tab=initial_tab,
         )
         if dlg.ShowModal() == wx.ID_OK:
             root = doc.model.getRoot()

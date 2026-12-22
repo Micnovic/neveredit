@@ -120,6 +120,7 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
         self.hakResourceKeys = {}
         self.resourcesByType = {}
         self.hakFileNames = []
+        self.hakPaths = {}
         self.mainDialogFile = None
         self.customTlkFile = None
         self.modMap = {}
@@ -252,9 +253,12 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
                 for over in os.listdir(os.path.join(self.getAppDir(),f)):
                     pass #should add override files here
             if fl == 'hak' and os.path.isdir(os.path.join(self.getAppDir(),f)):
-                for hak in os.listdir(os.path.join(self.getAppDir(),f)):
+                hak_dir = os.path.join(self.getAppDir(), f)
+                for hak in os.listdir(hak_dir):
                     if hak.lower().endswith('.hak'):
-                        self.hakFileNames.append(hak)
+                        if hak.lower() not in self.hakPaths:
+                            self.hakFileNames.append(hak)
+                            self.hakPaths[hak.lower()] = os.path.join(hak_dir, hak)
             if fl == 'modules' and os.path.isdir(os.path.join(self.getAppDir(),f)):
                 for mod in os.listdir(os.path.join(self.getAppDir(),f)):
                     if mod.lower().endswith('.mod'):
@@ -336,16 +340,35 @@ class ResourceManager(Progressor,VisualChangeNotifier,ResourceListChangeNotifier
         logger.debug('loading haks for "' + mod.getName() + '"')
         haks = [h.lower() for h in mod.getHAKNames()]
         haks.reverse() #reverse as later haks have lower priority
-        lowerHakNames = [f.lower() for f in self.hakFileNames]
+        extra_hak_dirs = [
+            os.path.join(os.path.expanduser('~/Documents/Neverwinter Nights'), 'hak'),
+        ]
+        app_dir = self.getAppDir()
+        if app_dir:
+            extra_hak_dirs.extend([
+                os.path.join(app_dir, 'hak'),
+                os.path.join(app_dir, 'data', 'hak'),
+            ])
+        for hak_dir in extra_hak_dirs:
+            if not os.path.isdir(hak_dir):
+                continue
+            try:
+                for fname in os.listdir(hak_dir):
+                    if fname.lower().endswith('.hak') and fname.lower() not in self.hakPaths:
+                        self.hakFileNames.append(fname)
+                        self.hakPaths[fname.lower()] = os.path.join(hak_dir, fname)
+            except OSError:
+                continue
+
         for hak in haks:
             if not hak:
                 continue
-            if hak not in lowerHakNames:
+            path = self.hakPaths.get(hak)
+            if not path:
                 logger.warning('Could not find hak ' + hak
                                + ' amongst installed haks')
             else:
-                hakName = self.hakFileNames[lowerHakNames.index(hak)]
-                self.addHAKFile(os.path.join(self.getAppDir(),'hak',hakName))
+                self.addHAKFile(path)
                 
     def addKeyFile(self,keyf):
         keyFile = neveredit.file.KeyFile.KeyFile(self.getAppDir())

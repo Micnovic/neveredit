@@ -181,7 +181,7 @@ def _build_var_table(rows):
 class ModulePropertiesDialog(wx.Dialog):
     """Aurora-style tabbed dialog for editing ``module.ifo``."""
 
-    def __init__(self, parent, library, ifo_entry, ifo_gff, on_open_script=None):
+    def __init__(self, parent, library, ifo_entry, ifo_gff, on_open_script=None, initial_tab=None):
         super().__init__(
             parent, -1, 'Module Properties',
             size=(660, 540),
@@ -200,6 +200,12 @@ class ModulePropertiesDialog(wx.Dialog):
         self._build_custom_content_tab()
         self._build_time_tab()
         self._build_variables_tab()
+
+        if initial_tab:
+            for idx in range(self.notebook.GetPageCount()):
+                if self.notebook.GetPageText(idx) == initial_tab:
+                    self.notebook.SetSelection(idx)
+                    break
 
         btns = self.CreateButtonSizer(wx.OK | wx.CANCEL)
         self.Bind(wx.EVT_BUTTON, self._on_ok, id=wx.ID_OK)
