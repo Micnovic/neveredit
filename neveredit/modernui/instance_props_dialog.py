@@ -516,22 +516,29 @@ class InstancePropertiesView(wx.Panel):
 
         # Scripts tab (all Aurora event hooks for this instance type)
         self._script_ctrls = {}
+        self._script_browse_btns = {}
         self._script_btns = {}
         hooks = INSTANCE_SCRIPT_HOOKS.get(list_name, ())
         if hooks:
             sc_panel = wx.ScrolledWindow(self.notebook)
             sc_panel.SetScrollRate(0, 12)
-            sc_grid = wx.FlexGridSizer(cols=3, vgap=6, hgap=6)
+            sc_grid = wx.FlexGridSizer(cols=4, vgap=6, hgap=6)
             sc_grid.AddGrowableCol(1, 1)
+            folder_bmp = wx.ArtProvider.GetBitmap(wx.ART_FOLDER, wx.ART_BUTTON, (16, 16))
             for field, label in hooks:
                 sc_grid.Add(wx.StaticText(sc_panel, -1, label + ':'), 0, wx.ALIGN_CENTER_VERTICAL)
                 tc = wx.TextCtrl(sc_panel, -1, str(self._val(field, '') or ''))
                 sc_grid.Add(tc, 1, wx.EXPAND)
+                browse_btn = wx.BitmapButton(sc_panel, -1, folder_bmp)
+                browse_btn.SetToolTip('Choose script...')
+                browse_btn.Bind(wx.EVT_BUTTON, lambda _e, c=tc: self._on_browse_script(c))
+                sc_grid.Add(browse_btn, 0, wx.ALIGN_CENTER_VERTICAL)
                 btn = wx.Button(sc_panel, -1, '\u2192', style=wx.BU_EXACTFIT)
                 btn.SetToolTip('Open script in new tab (or create if missing)')
                 btn.Bind(wx.EVT_BUTTON, lambda _e, c=tc: self._on_open_or_create_script(c))
                 sc_grid.Add(btn, 0, wx.ALIGN_CENTER_VERTICAL)
                 self._script_ctrls[field] = tc
+                self._script_browse_btns[field] = browse_btn
                 self._script_btns[field] = btn
             sc_sizer = wx.BoxSizer(wx.VERTICAL)
             sc_sizer.Add(sc_grid, 1, wx.EXPAND | wx.ALL, 10)
@@ -580,6 +587,28 @@ class InstancePropertiesView(wx.Panel):
                 return win
             win = win.GetParent()
         return None
+
+    def _on_browse_script(self, text_ctrl):
+        from .script_picker_dialog import ScriptPickerDialog
+        frame = self._find_main_frame()
+        library = frame.library if frame is not None else None
+        initial = str(text_ctrl.GetValue() or '').strip()
+        dlg = ScriptPickerDialog(self, library=library, initial_script=initial)
+        try:
+            if dlg.ShowModal() == wx.ID_OK:
+                selected = dlg.get_selected_script()
+                if selected:
+                    clean = selected[:16]
+                    text_ctrl.SetValue(clean)
+                    if self._auto_apply:
+                        self._dirty = True
+                        self._run_deferred_auto_apply()
+                    if frame is not None and library is not None:
+                        entry = library.find_entry(clean, 'NSS') or library.find_entry(clean, 'NCS')
+                        if entry is not None:
+                            frame._open_resource_entry(entry, new_tab=True)
+        finally:
+            dlg.Destroy()
 
     def _on_open_or_create_script(self, text_ctrl):
         raw = str(text_ctrl.GetValue() or '').strip()
