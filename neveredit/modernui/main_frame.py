@@ -377,6 +377,7 @@ class MainFrame(wx.Frame):
 
         module_menu = wx.Menu()
         self.module_props_menu_id = wx.NewIdRef()
+        self.add_haks_menu_id = wx.NewIdRef()
         self.new_area_menu_id = wx.NewIdRef()
         self.resize_area_menu_id = wx.NewIdRef()
         self.new_resource_menu_id = wx.NewIdRef()
@@ -393,6 +394,11 @@ class MainFrame(wx.Frame):
         self.find_refs_menu_id = wx.NewIdRef()
         self.find_orphans_menu_id = wx.NewIdRef()
         self.Bind(wx.EVT_MENU, self.on_module_properties, id=self.module_props_menu_id)
+        self.Bind(
+            wx.EVT_MENU,
+            lambda evt: self.on_module_properties(evt, initial_tab='Custom Content'),
+            id=self.add_haks_menu_id,
+        )
         self.Bind(wx.EVT_MENU, self.on_new_area, id=self.new_area_menu_id)
         self.Bind(wx.EVT_MENU, self.on_resize_area, id=self.resize_area_menu_id)
         self.Bind(wx.EVT_MENU, self.on_new_resource, id=self.new_resource_menu_id)
@@ -409,6 +415,7 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_MENU, self.on_build_module, id=self.build_mod_menu_id)
         self.Bind(wx.EVT_MENU, self.on_test_module, id=self.test_mod_menu_id)
         self.module_props_menu_item = module_menu.Append(self.module_props_menu_id, 'Module Properties...')
+        self.add_haks_menu_item = module_menu.Append(self.add_haks_menu_id, 'Add HAKs...')
         module_menu.AppendSeparator()
         self.new_area_menu_item = module_menu.Append(self.new_area_menu_id, 'New Area...')
         self.resize_area_menu_item = module_menu.Append(self.resize_area_menu_id, 'Resize Area...')
