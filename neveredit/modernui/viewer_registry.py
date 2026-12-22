@@ -46,7 +46,10 @@ def _make_gff(parent, parsed, resolver=None, entry=None, workspace=None):
     )
 
 
+# DEPRECATED (may be used for debug): Properties tab is hidden from the UI
+# because it duplicates the GFF tree view.
 def _make_property(parent, entry, parsed, resolver=None, workspace=None):
+    """DEPRECATED (may be used for debug): build a PropertyViewer page."""
     from .properties import build_property_rows
     from .viewers import PropertyViewer
     rows = build_property_rows(entry, parsed, resolver)
@@ -145,11 +148,10 @@ def _hex_factory(parent, entry, parsed):
 
 
 def _property_factory(parent, entry, parsed, resolver=None, workspace=None):
-    """Show semantic fields and keep the raw GFF tree available."""
+    """Return the raw GFF tree (Properties tab is deprecated; may be used for debug)."""
     if not isinstance(parsed, GFFFile):
         return None
     return [
-        _make_property(parent, entry, parsed, resolver, workspace=workspace),
         _make_gff(parent, parsed, resolver, entry=entry, workspace=workspace),
     ]
 
@@ -475,13 +477,13 @@ class ViewerRegistry:
         )
         self.register('hex', 'Hex', _hex_or_ncs_factory)
 
-        # GFF-backed semantic kinds get a property page plus the raw tree.
+        # GFF-backed semantic kinds get the raw GFF tree (Properties tab is deprecated).
         property_hints = (
             'module', 'gui',
         )
         for hint in property_hints:
             self.register(
-                hint, 'Properties',
+                hint, 'GFF',
                 lambda parent, entry, parsed: _property_factory(
                     parent, entry, parsed, self.strrefs, workspace=_ws(),
                 ),
@@ -509,7 +511,6 @@ class ViewerRegistry:
                 kwargs['resolver'] = self.strrefs
             return [
                 ViewerPage(title, panel_cls(parent, parsed, **kwargs), order=15),
-                _make_property(parent, entry, parsed, self.strrefs, workspace=_ws()),
                 _make_gff(parent, parsed, self.strrefs, entry=entry, workspace=_ws()),
             ]
 

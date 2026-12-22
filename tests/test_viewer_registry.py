@@ -239,3 +239,14 @@ def test_custom_hint_registration_is_case_insensitive():
     page = registry.create_page(None, SimpleNamespace(kind=kind), None)
     assert page.title == 'Custom'
     assert page.window is marker
+
+
+def test_property_factory_omits_deprecated_properties_tab(monkeypatch):
+    gff = _gff('IFO ', [('Mod_Tag', 'TEST', 'CExoString')])
+    monkeypatch.setattr(
+        registry_module, '_make_gff',
+        lambda parent, parsed, resolver=None, entry=None, workspace=None: ViewerPage('GFF', object(), order=40),
+    )
+
+    pages = registry_module._property_factory(None, _entry(ResourceKind.MODULE, 'IFO'), gff)
+    assert [p.title for p in pages] == ['GFF']

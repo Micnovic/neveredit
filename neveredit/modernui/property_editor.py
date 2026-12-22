@@ -1,4 +1,4 @@
-"""Editable semantic property grid panel backed by EditWorkspace."""
+"""DEPRECATED (may be used for debug): editable semantic property grid panel backed by EditWorkspace."""
 
 import wx
 import wx.propgrid

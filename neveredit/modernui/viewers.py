@@ -146,8 +146,10 @@ class ConversationViewer(ConversationEditorPanel):
         )
 
 
+# DEPRECATED (may be used for debug): Properties tab is no longer shown in the UI
+# because it duplicates the GFF tree view.
 class PropertyViewer(PropertyEditorPanel):
-    """Editable semantic property grid (read-only when no editable workspace is attached)."""
+    """DEPRECATED (may be used for debug): editable semantic property grid."""
 
     def __init__(self, parent, rows, gff=None, resolver=None, entry=None, workspace=None):
         super().__init__(

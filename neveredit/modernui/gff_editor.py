@@ -145,8 +145,20 @@ class GFFEditorPanel(wx.Panel):
 
         outer = wx.BoxSizer(wx.VERTICAL)
         self._action_buttons = {}
-        if self.editable:
-            outer.Add(self._build_action_bar(), 0, wx.EXPAND | wx.ALL, 4)
+        self.find_toggle_btn = None
+        self.collapse_all_btn = None
+        self.find_bar = None
+        self.find_ctrl = None
+        self.find_status = None
+        self._find_sizer_item = None
+
+        outer.Add(self._build_action_bar(), 0, wx.EXPAND | wx.ALL, 4)
+        self.find_bar = self._build_find_bar()
+        self.find_bar.Hide()
+        self._find_sizer_item = outer.Add(
+            self.find_bar, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 4,
+        )
+        self._find_sizer_item.Show(False)
         outer.Add(splitter, 1, wx.EXPAND)
         self.SetSizer(outer)
 
@@ -236,22 +248,152 @@ class GFFEditorPanel(wx.Panel):
     # ------------------------------------------------------------------
     def _build_action_bar(self):
         bar = wx.BoxSizer(wx.HORIZONTAL)
-        specs = [
-            ('add_field', 'Add Field...', self.on_add_field),
-            ('rename', 'Rename...', self.on_rename_field),
-            ('delete', 'Delete', self.on_delete_node),
-            ('add_item', 'Add Item', self.on_add_list_item),
-            ('duplicate', 'Duplicate', self.on_duplicate_list_item),
-            ('move_up', 'Up', self.on_move_item_up),
-            ('move_down', 'Down', self.on_move_item_down),
-        ]
-        for key, label, handler in specs:
-            btn = wx.Button(self, -1, label, style=wx.BU_EXACTFIT)
-            btn.Bind(wx.EVT_BUTTON, handler)
-            bar.Add(btn, 0, wx.RIGHT, 4)
-            self._action_buttons[key] = btn
+        if self.editable:
+            specs = [
+                ('add_field', 'Add Field...', self.on_add_field),
+                ('rename', 'Rename...', self.on_rename_field),
+                ('delete', 'Delete', self.on_delete_node),
+                ('add_item', 'Add Item', self.on_add_list_item),
+                ('duplicate', 'Duplicate', self.on_duplicate_list_item),
+                ('move_up', 'Up', self.on_move_item_up),
+                ('move_down', 'Down', self.on_move_item_down),
+            ]
+            for key, label, handler in specs:
+                btn = wx.Button(self, -1, label, style=wx.BU_EXACTFIT)
+                btn.Bind(wx.EVT_BUTTON, handler)
+                bar.Add(btn, 0, wx.RIGHT, 4)
+                self._action_buttons[key] = btn
+
+        self.find_toggle_btn = wx.ToggleButton(self, -1, 'Find', style=wx.BU_EXACTFIT)
+        self.find_toggle_btn.Bind(wx.EVT_TOGGLEBUTTON, self._on_toggle_find_bar)
+        bar.Add(self.find_toggle_btn, 0, wx.RIGHT, 4)
+
+        self.collapse_all_btn = wx.Button(self, -1, 'Collapse All', style=wx.BU_EXACTFIT)
+        self.collapse_all_btn.Bind(wx.EVT_BUTTON, self.on_collapse_all)
+        bar.Add(self.collapse_all_btn, 0, wx.RIGHT, 4)
+
         bar.AddStretchSpacer(1)
         return bar
+
+    # ------------------------------------------------------------------
+    # Find bar & Collapse All
+    # ------------------------------------------------------------------
+    def _build_find_bar(self):
+        panel = wx.Panel(self)
+        row = wx.WrapSizer(wx.HORIZONTAL)
+        self.find_ctrl = wx.TextCtrl(panel, -1, '', size=(200, -1), style=wx.TE_PROCESS_ENTER)
+        self.find_ctrl.SetHint('Find field or value...')
+        self.find_ctrl.Bind(wx.EVT_TEXT_ENTER, lambda _e: self.find_next())
+        find_next_btn = wx.Button(panel, -1, 'Find Next', style=wx.BU_EXACTFIT)
+        find_prev_btn = wx.Button(panel, -1, 'Find Prev', style=wx.BU_EXACTFIT)
+        find_next_btn.Bind(wx.EVT_BUTTON, lambda _e: self.find_next())
+        find_prev_btn.Bind(wx.EVT_BUTTON, lambda _e: self.find_prev())
+        self.find_status = wx.StaticText(panel, -1, '')
+
+        row.Add(self.find_ctrl, 0, wx.RIGHT | wx.BOTTOM, 4)
+        row.Add(find_next_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
+        row.Add(find_prev_btn, 0, wx.RIGHT | wx.BOTTOM, 4)
+        row.Add(self.find_status, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT | wx.BOTTOM, 4)
+        panel.SetSizer(row)
+        return panel
+
+    def _on_toggle_find_bar(self, _event=None):
+        if self.find_bar is None:
+            return
+        show = bool(self.find_toggle_btn.GetValue())
+        self.find_bar.Show(show)
+        self._find_sizer_item.Show(show)
+        self.Layout()
+        if show and self.find_ctrl is not None:
+            self.find_ctrl.SetFocus()
+
+    def open_find(self, query=''):
+        """Show the Find bar, populate *query*, and select the first match."""
+        if self.find_bar is not None:
+            if self.find_toggle_btn is not None:
+                self.find_toggle_btn.SetValue(True)
+            self.find_bar.Show(True)
+            if self._find_sizer_item is not None:
+                self._find_sizer_item.Show(True)
+            self.Layout()
+        if self.find_ctrl is not None:
+            self.find_ctrl.SetValue(str(query or ''))
+            self.find_ctrl.SetFocus()
+        if query:
+            return self.find_next(query)
+        return None
+
+    def _iter_tree_items(self):
+        """Yield all TreeListItem nodes in depth-first visual order."""
+        item = self.tree.GetFirstItem()
+        while item is not None and item.IsOk():
+            yield item
+            item = self.tree.GetNextItem(item)
+
+    def _item_matches(self, item, needle_lower):
+        for col in range(self.tree.GetColumnCount()):
+            if needle_lower in (self.tree.GetItemText(item, col) or '').lower():
+                return True
+        return False
+
+    def _select_found_item(self, item, match_index, total_matches):
+        path = self.tree.GetItemData(item)
+        if isinstance(path, GFFPath):
+            self._expand_ancestors(path)
+            self._selected_path = path
+            self._load_inspector_for_path(path)
+        self.tree.Select(item)
+        self.tree.EnsureVisible(item)
+        self._update_action_states()
+        if self.find_status is not None:
+            self.find_status.SetLabel('{} / {}'.format(match_index + 1, total_matches))
+        return path
+
+    def _find_step(self, needle=None, backwards=False):
+        query = (needle if needle is not None else (self.find_ctrl.GetValue() if self.find_ctrl else '')).strip()
+        if not query:
+            if self.find_status is not None:
+                self.find_status.SetLabel('')
+            return None
+        needle_lower = query.lower()
+        all_items = list(self._iter_tree_items())
+        matches = [it for it in all_items if self._item_matches(it, needle_lower)]
+        if not matches:
+            if self.find_status is not None:
+                self.find_status.SetLabel('No matches')
+            return None
+
+        sel = self.tree.GetSelection()
+        if sel is not None and sel.IsOk() and sel in all_items:
+            cur_pos = all_items.index(sel)
+            if backwards:
+                ordered = [i for i, it in enumerate(matches) if all_items.index(it) < cur_pos]
+                pick_idx = ordered[-1] if ordered else len(matches) - 1
+            else:
+                ordered = [i for i, it in enumerate(matches) if all_items.index(it) > cur_pos]
+                pick_idx = ordered[0] if ordered else 0
+        else:
+            pick_idx = len(matches) - 1 if backwards else 0
+
+        return self._select_found_item(matches[pick_idx], pick_idx, len(matches))
+
+    def find_next(self, needle=None):
+        """Find and select the next matching GFF node, expanding its ancestors."""
+        return self._find_step(needle=needle, backwards=False)
+
+    def find_prev(self, needle=None):
+        """Find and select the previous matching GFF node, expanding its ancestors."""
+        return self._find_step(needle=needle, backwards=True)
+
+    def collapse_all(self):
+        """Collapse all container nodes in the GFF tree."""
+        for path in sorted(self._path_map, key=lambda p: len(p.steps), reverse=True):
+            item = self._path_map.get(path)
+            if item is not None and item.IsOk() and self.tree.GetFirstChild(item).IsOk():
+                self.tree.Collapse(item)
+
+    def on_collapse_all(self, _event=None):
+        self.collapse_all()
 
     def _selected_node(self):
         if self._selected_path is None:
