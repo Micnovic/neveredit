@@ -4,6 +4,7 @@ import configparser
 import io
 import logging
 import os
+import struct
 import tempfile
 from dataclasses import dataclass
 from typing import Callable, List, Optional
@@ -74,6 +75,51 @@ def _workspace_reader(workspace, key):
     def read():
         return workspace.get_override_bytes(key) or b''
     return read
+
+
+def _decode_bioware_dds(data):
+    """Decode a BioWare NWN headerless DDS texture (20-byte header + DXT1/DXT5)."""
+    if len(data) < 20:
+        raise ValueError('BioWare DDS too short')
+    width, height, channels, _alpha, _mip_scale = struct.unpack('<5I', data[:20])
+    if width == 0 or height == 0 or width > 16384 or height > 16384:
+        raise ValueError('invalid BioWare DDS dimensions: {}x{}'.format(width, height))
+    if channels == 3:
+        fourcc = b'DXT1'
+        block_size = 8
+    elif channels == 4:
+        fourcc = b'DXT5'
+        block_size = 16
+    else:
+        raise ValueError('unsupported BioWare DDS channel count: {}'.format(channels))
+
+    linear_size = max(1, (width + 3) // 4) * max(1, (height + 3) // 4) * block_size
+    payload = data[20:20 + linear_size]
+    if len(payload) < linear_size:
+        raise ValueError('truncated BioWare DDS payload')
+
+    # Wrap in a standard 128-byte Microsoft DDS header for Pillow's DdsImagePlugin.
+    dds_flags = 0x1 | 0x2 | 0x4 | 0x1000 | 0x80000
+    header = struct.pack(
+        '<4s7I11I2I4s5I5I',
+        b'DDS ',
+        124, dds_flags, height, width, linear_size, 0, 0,
+        *([0] * 11),
+        32, 0x4, fourcc, 0, 0, 0, 0, 0,
+        0x1000, 0, 0, 0, 0,
+    )
+    image = Image.open(io.BytesIO(header + payload))
+    image.load()
+    return image.transpose(Image.FLIP_TOP_BOTTOM)
+
+
+def _open_image_bytes(data, ext=''):
+    """Decode standard image formats via Pillow, with BioWare NWN DDS fallback."""
+    if ext.upper() == 'DDS' and not data.startswith(b'DDS '):
+        return _decode_bioware_dds(data)
+    image = Image.open(io.BytesIO(data))
+    image.load()
+    return image
 
 
 class ResourceLibrary:
@@ -352,8 +398,7 @@ class ResourceLibrary:
             return self._parse_tlk(data)
         if ext in IMAGE_EXTENSIONS:
             try:
-                image = Image.open(io.BytesIO(data))
-                image.load()
+                image = _open_image_bytes(data, ext)
                 return image
             except Exception:
                 logger.warning('could not decode image resource %s', entry.name, exc_info=True)
@@ -415,10 +460,21 @@ class ResourceLibrary:
                         continue
                     resref = key[0].strip('\0')
                     ext = self._extension(type_id)
+                    size = 0
                     if key in self.manager.hakResourceKeys:
                         source = 'hak'
+                        erf_key = getattr(
+                            self.manager.hakResourceKeys[key], 'entriesByNameAndType', {}
+                        ).get(key)
+                        if erf_key is not None:
+                            size = getattr(erf_key, 'size', 0) or 0
                     elif key in self.manager.dirResourceKeys:
                         source = 'module'
+                        erf_key = getattr(
+                            self.manager.dirResourceKeys[key], 'entriesByNameAndType', {}
+                        ).get(key)
+                        if erf_key is not None:
+                            size = getattr(erf_key, 'size', 0) or 0
                     else:
                         source = 'game'
                     entries.append(ResourceEntry(
@@ -428,7 +484,7 @@ class ResourceLibrary:
                         ext=ext,
                         kind=kind_for_extension(ext),
                         type_id=type_id,
-                        size=0,
+                        size=size,
                         source=source,
                         reader=_manager_reader(self.manager, key),
                     ))
@@ -449,12 +505,7 @@ class ResourceLibrary:
 
         # Remove previously attached HAK keys from ResourceManager maps.
         old_hak_keys = list(getattr(self.manager, 'hakResourceKeys', {}).keys())
-        key_file_keys = set()
-        for kf in getattr(self.manager, 'keyFiles', ()) or ():
-            try:
-                key_file_keys.update(kf.getKeys())
-            except Exception:
-                pass
+        key_file_keys = set(getattr(self.manager, 'keyResourceKeys', {}).keys())
         dir_keys = set(getattr(self.manager, 'dirResourceKeys', {}).keys())
         for key in old_hak_keys:
             self.manager.hakResourceKeys.pop(key, None)
@@ -472,14 +523,24 @@ class ResourceLibrary:
                 search_dirs.append(d)
         if self.archive_path:
             mod_dir = os.path.dirname(os.path.abspath(self.archive_path))
-            for cand in (mod_dir, os.path.join(os.path.dirname(mod_dir), 'hak')):
+            for cand in (
+                mod_dir,
+                os.path.join(mod_dir, 'hak'),
+                os.path.join(os.path.dirname(mod_dir), 'hak'),
+            ):
                 if os.path.isdir(cand) and cand not in search_dirs:
                     search_dirs.append(cand)
         app_dir = self.game_dir or (self.manager.getAppDir() if hasattr(self.manager, 'getAppDir') else None)
         if app_dir:
-            hak_dir = os.path.join(app_dir, 'hak')
-            if os.path.isdir(hak_dir) and hak_dir not in search_dirs:
-                search_dirs.append(hak_dir)
+            for cand in (
+                os.path.join(app_dir, 'hak'),
+                os.path.join(app_dir, 'data', 'hak'),
+            ):
+                if os.path.isdir(cand) and cand not in search_dirs:
+                    search_dirs.append(cand)
+        user_hak_dir = os.path.join(os.path.expanduser('~/Documents/Neverwinter Nights'), 'hak')
+        if os.path.isdir(user_hak_dir) and user_hak_dir not in search_dirs:
+            search_dirs.append(user_hak_dir)
 
         def _find_hak_path(hak_name):
             target = hak_name if hak_name.lower().endswith('.hak') else hak_name + '.hak'
@@ -509,6 +570,13 @@ class ResourceLibrary:
 
         loaded.reverse()
         missing.reverse()
+        if hasattr(self.manager, 'buildResourceTable'):
+            self.manager.buildResourceTable()
+        else:
+            for key in getattr(self.manager, 'hakResourceKeys', {}).keys():
+                self.manager.resourcesByType.setdefault(key[1], set()).add(key)
+        if hasattr(self.manager, 'clearCache'):
+            self.manager.clearCache()
         if hasattr(self, '_tilesets'):
             self._tilesets.clear()
         self._rebuild_entries()

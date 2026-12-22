@@ -364,6 +364,60 @@ def test_maintenance_dialogs_and_live_hak_reload(wx_app, tmp_path):
     assert loaded == [] and missing == ['cep2_top']
 
 
+def test_reload_haks_populates_hak_entries(tmp_path):
+    from neveredit.file.ERFFile import ERFFile
+    from neveredit.game.ResourceManager import ResourceManager
+
+    game_dir = tmp_path / 'nwn'
+    hak_dir = game_dir / 'hak'
+    hak_dir.mkdir(parents=True)
+
+    hak = ERFFile()
+    hak.type = 'HAK '
+    hak.addRawResourceByName('hak_test_scr.nss', b'void main() {}')
+    hak_path = hak_dir / 'test_pack.hak'
+    hak.toFile(str(hak_path))
+
+    mod_path = tmp_path / 'sample.mod'
+    mod = ERFFile()
+    mod.type = 'MOD '
+    mod.addRawResourceByName('mod_scr.nss', b'void main() {}')
+    mod.toFile(str(mod_path))
+
+    lib = ResourceLibrary()
+    lib.open_archive(str(mod_path))
+    lib.manager = ResourceManager()
+    lib.game_dir = str(game_dir)
+
+    loaded, missing = lib.reload_haks(['test_pack'])
+    assert loaded == ['test_pack']
+    assert missing == []
+
+    hak_entries = lib.list_entries(source='hak')
+    assert [e.name for e in hak_entries] == ['hak_test_scr.NSS']
+    assert hak_entries[0].size == len(b'void main() {}')
+
+    # Removing HAK clears its entries from the HAK tab
+    loaded, missing = lib.reload_haks([])
+    assert loaded == [] and missing == []
+    assert lib.list_entries(source='hak') == []
+
+
+def test_decode_bioware_dds():
+    import struct
+    from neveredit.modernui.resource_model import _open_image_bytes
+
+    # 4x4 DXT1 (3 channels, 8-byte block)
+    dxt1_data = struct.pack('<5I', 4, 4, 3, 0, 0) + (b'\x00' * 8)
+    img1 = _open_image_bytes(dxt1_data, 'DDS')
+    assert img1.size == (4, 4)
+
+    # 4x4 DXT5 (4 channels, 16-byte block)
+    dxt5_data = struct.pack('<5I', 4, 4, 4, 0, 0) + (b'\x00' * 16)
+    img5 = _open_image_bytes(dxt5_data, 'DDS')
+    assert img5.size == (4, 4)
+
+
 def test_model_preview_zoom_and_audio_headers(wx_app):
     from neveredit.modernui.media_viewers import prepare_nwn_audio_bytes
     from neveredit.modernui.model_preview import ModelPreview3D
