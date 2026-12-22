@@ -51,6 +51,16 @@ from .commands import (
 )
 from .document import ResourceDocument
 from .erf_io import ImportResult, export_entries_to_erf, import_erf_into_workspace
+from .model_import import (
+    ModelImportOptions,
+    ModelImportResult,
+    ModelInspection,
+    SiblingAsset,
+    compile_mdl_bytes,
+    import_model_into_hak,
+    inspect_mdl_file,
+    register_placeable_2da,
+)
 from .module_factory import (
     CREATABLE_RESOURCE_TYPES,
     MODULE_EVENT_FIELDS,
@@ -116,6 +126,14 @@ __all__ = [
     'GFF_TYPE_NAMES',
     'INT_RANGES',
     'ImportResult',
+    'ModelImportOptions',
+    'ModelImportResult',
+    'ModelInspection',
+    'SiblingAsset',
+    'compile_mdl_bytes',
+    'import_model_into_hak',
+    'inspect_mdl_file',
+    'register_placeable_2da',
     'InsertListItemCommand',
     'InsertTwoDARowCommand',
     'LABEL_MAX_LEN',

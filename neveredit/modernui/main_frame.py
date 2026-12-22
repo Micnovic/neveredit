@@ -349,12 +349,15 @@ class MainFrame(wx.Frame):
         file_menu.AppendSeparator()
 
         self.import_erf_menu_id = wx.NewIdRef()
+        self.import_model_menu_id = wx.NewIdRef()
         self.export_erf_menu_id = wx.NewIdRef()
         self.add_files_menu_id = wx.NewIdRef()
         self.Bind(wx.EVT_MENU, self.on_add_files_to_archive, id=self.add_files_menu_id)
         self.add_files_menu_item = file_menu.Append(self.add_files_menu_id, 'Add Files to Archive...')
         self.Bind(wx.EVT_MENU, self.on_import_erf, id=self.import_erf_menu_id)
         self.import_erf_menu_item = file_menu.Append(self.import_erf_menu_id, 'Import ERF...')
+        self.Bind(wx.EVT_MENU, self.on_import_model, id=self.import_model_menu_id)
+        self.import_model_menu_item = file_menu.Append(self.import_model_menu_id, 'Import Model (.mdl)...')
         self.Bind(wx.EVT_MENU, self.on_export_erf, id=self.export_erf_menu_id)
         self.export_erf_menu_item = file_menu.Append(self.export_erf_menu_id, 'Export Selected to ERF...')
         self.export_dir_menu_id = wx.NewIdRef()
@@ -1126,6 +1129,9 @@ class MainFrame(wx.Frame):
         if hasattr(self, 'file_new_resource_submenu_item'):
             self.file_new_resource_submenu_item.Enable(has_archive)
         self.import_erf_menu_item.Enable(has_archive)
+        self.import_model_menu_item.Enable(
+            has_archive and self.library.active_archive_kind == 'HAK'
+        )
         self.export_erf_menu_item.Enable(has_archive)
         self.export_dir_menu_item.Enable(has_archive)
         self.module_props_menu_item.Enable(
@@ -1778,6 +1784,79 @@ class MainFrame(wx.Frame):
         )
         self._set_status(msg)
         wx.MessageBox(msg, 'Import ERF', wx.OK | wx.ICON_INFORMATION, self)
+
+    def on_import_model(self, event):
+        if self.library.erf is None or self.library.active_archive_kind != 'HAK':
+            wx.MessageBox(
+                'Open a .hak archive before importing a model.',
+                'Import Model', wx.OK | wx.ICON_INFORMATION, self,
+            )
+            return
+        file_dlg = wx.FileDialog(
+            self, 'Import Model (.mdl)',
+            wildcard='NWN Models (*.mdl)|*.mdl|All files|*.*',
+            style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
+        )
+        if file_dlg.ShowModal() != wx.ID_OK:
+            file_dlg.Destroy()
+            return
+        mdl_path = file_dlg.GetPath()
+        file_dlg.Destroy()
+
+        from neveredit.edit.model_import import import_model_into_hak, inspect_mdl_file
+        from .model_import_dialog import ModelImportDialog
+
+        try:
+            inspection = inspect_mdl_file(mdl_path, game_dir=self.library.game_dir)
+        except Exception as exc:
+            wx.MessageBox(
+                'Failed to read model file:\n{}'.format(exc),
+                'Import Model Error', wx.OK | wx.ICON_ERROR, self,
+            )
+            return
+
+        dlg = ModelImportDialog(self, inspection)
+        try:
+            if dlg.ShowModal() != wx.ID_OK:
+                return
+            options = dlg.get_options()
+        finally:
+            dlg.Destroy()
+
+        try:
+            res = import_model_into_hak(self.library, inspection, options)
+        except Exception as exc:
+            wx.MessageBox(
+                'Failed to import model:\n{}'.format(exc),
+                'Import Model Error', wx.OK | wx.ICON_ERROR, self,
+            )
+            return
+
+        # Ensure the All Resources list reflects all newly imported assets immediately.
+        self._request_filter(select_first=False)
+        self.resource_list.Refresh()
+
+        parts = ['Imported {} resource(s): {}'.format(
+            len(res.added_resources), ', '.join(res.added_resources),
+        )]
+        if res.compiled:
+            parts.append('Compiled ASCII MDL to binary via cleanmodels.')
+        if res.appearance_id is not None:
+            action = 'Updated' if res.placeable_updated else 'Added'
+            parts.append('{} placeables.2da row {}.'.format(action, res.appearance_id))
+        if res.utp_created:
+            parts.append('Created blueprint {}.utp.'.format(res.model_resref))
+        if res.warnings:
+            shown = res.warnings[:8]
+            extra = len(res.warnings) - len(shown)
+            warn_block = '\n'.join('- ' + w for w in shown)
+            if extra > 0:
+                warn_block += '\n... and {} more warning(s).'.format(extra)
+            parts.append('\nWarnings:\n' + warn_block)
+
+        msg = '\n'.join(parts)
+        self._set_status('Imported model {}.mdl'.format(res.model_resref))
+        wx.MessageBox(msg, 'Import Model', wx.OK | wx.ICON_INFORMATION, self)
 
     def on_export_erf(self, event):
         if self.library.erf is None:
