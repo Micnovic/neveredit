@@ -7,7 +7,7 @@ import wx
 from neveredit.edit import Command, normalize_loc_string
 from neveredit.file.GFFFile import GFFStruct
 from .instance_props_dialog import _VarTableTab, build_var_table
-from .media_viewers import play_resource_audio
+from .media_viewers import play_resource_audio, stop_resource_audio
 
 
 def rgb_to_int(r, g, b):
@@ -56,9 +56,11 @@ def load_2da_entries(resources, table_name, label_cols=('Name', 'Label', 'Descri
             return []
         tda = resources.parse_entry(entry)
         rows = getattr(tda, 'rows', None) or []
-        cols = [str(c).casefold() for c in (getattr(tda, 'columns', None) or [])]
+        raw_cols = getattr(tda, 'columnLabels', None) or getattr(tda, 'columns', None) or []
+        cols = [str(c).casefold() for c in raw_cols]
         if not rows or not cols:
             return []
+        strrefs = getattr(resources, 'strrefs', None)
         want_labels = [c.casefold() for c in label_cols]
         want_res = res_col.casefold() if res_col else None
         out = []
@@ -70,6 +72,10 @@ def load_2da_entries(resources, table_name, label_cols=('Name', 'Label', 'Descri
             for col in want_labels:
                 val = str(rmap.get(col) or '').strip()
                 if val and val != '****':
+                    if val.isdigit() and strrefs is not None:
+                        resolved = strrefs.lookup(int(val))
+                        if resolved:
+                            val = resolved
                     lbl = val
                     break
             if not lbl:
@@ -291,6 +297,7 @@ class AreaPropertiesDialog(wx.Dialog):
 
         btns = self.CreateButtonSizer(wx.OK | wx.CANCEL)
         self.Bind(wx.EVT_BUTTON, self._on_ok, id=wx.ID_OK)
+        self.Bind(wx.EVT_WINDOW_DESTROY, lambda _e: stop_resource_audio())
 
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(self.notebook, 1, wx.EXPAND | wx.ALL, 8)
@@ -486,6 +493,8 @@ class AreaPropertiesDialog(wx.Dialog):
         grid.AddGrowableCol(1, 1)
         self.audio_ctrls = {}
         self._audio_res_maps = {}
+        self._audio_play_btns = {}
+        self._playing_audio_field = None
 
         for field, label, table, res_col in (
             ('MusicDay', 'Day Music:', 'ambientmusic', 'Resource'),
@@ -505,6 +514,7 @@ class AreaPropertiesDialog(wx.Dialog):
             grid.Add(play_btn, 0)
             self.audio_ctrls[field] = cb
             self._audio_res_maps[field] = rmap
+            self._audio_play_btns[field] = play_btn
 
         for field, label in (
             ('AmbientSndDayVol', 'Ambient Day Volume (0-127):'),
@@ -522,16 +532,36 @@ class AreaPropertiesDialog(wx.Dialog):
         panel.SetSizer(sizer)
         self.notebook.AddPage(panel, 'Audio')
 
+    def _reset_audio_play_btn(self):
+        prev = getattr(self, '_playing_audio_field', None)
+        if prev is not None:
+            btn = self._audio_play_btns.get(prev)
+            if btn is not None:
+                btn.SetLabel('Play')
+            self._playing_audio_field = None
+
     def _on_play_audio(self, field):
         if self.resources is None:
             return
+        if self._playing_audio_field == field:
+            stop_resource_audio()
+            self._reset_audio_play_btn()
+            return
+        self._reset_audio_play_btn()
         ctrl = self.audio_ctrls.get(field)
         if ctrl is None:
             return
         rid = _parse_choice_id(ctrl.GetValue(), 0)
         res = self._audio_res_maps.get(field, {}).get(rid, '')
-        if res:
-            play_resource_audio(self.resources, res)
+        if not res:
+            stop_resource_audio()
+            return
+        ok, _msg = play_resource_audio(self.resources, res)
+        if ok:
+            self._playing_audio_field = field
+            btn = self._audio_play_btns.get(field)
+            if btn is not None:
+                btn.SetLabel('Stop')
 
     def _build_scripts_tab(self):
         panel = wx.Panel(self.notebook)

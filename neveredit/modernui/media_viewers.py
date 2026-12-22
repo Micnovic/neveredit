@@ -83,11 +83,77 @@ def prepare_nwn_audio_bytes(raw_bytes, ext='wav'):
     return data, out_ext
 
 
+_active_preview_proc = None
+_active_preview_temp_path = None
+
+
+def stop_resource_audio():
+    """Stop any currently playing non-blocking preview started by :func:`play_resource_audio`."""
+    global _active_preview_proc, _active_preview_temp_path
+    proc = _active_preview_proc
+    _active_preview_proc = None
+    if proc == '__winsound__':
+        try:
+            import winsound
+            winsound.PlaySound(None, 0)
+        except Exception:
+            pass
+    elif proc is not None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=1.0)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    tmp = _active_preview_temp_path
+    _active_preview_temp_path = None
+    if tmp and os.path.exists(tmp):
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _find_disk_audio_file(resources, clean_resref):
+    """Search NWN game/module directories on disk for ``<clean_resref>.(wav|bmu|mp3)``."""
+    search_dirs = []
+    game_dir = getattr(resources, 'game_dir', None)
+    if game_dir:
+        for rel in ('music', os.path.join('data', 'mus'),
+                    'ambient', os.path.join('data', 'amb'),
+                    'override', os.path.join('data', 'ovr')):
+            d = os.path.join(game_dir, rel)
+            if os.path.isdir(d):
+                search_dirs.append(d)
+    archive_path = getattr(resources, 'archive_path', None)
+    if archive_path:
+        parent = os.path.dirname(os.path.dirname(os.path.abspath(archive_path)))
+        for rel in ('music', 'ambient', 'override'):
+            d = os.path.join(parent, rel)
+            if os.path.isdir(d) and d not in search_dirs:
+                search_dirs.append(d)
+    wanted = {clean_resref + '.' + ext: ext for ext in ('wav', 'bmu', 'mp3')}
+    for directory in search_dirs:
+        try:
+            for fname in os.listdir(directory):
+                ext = wanted.get(fname.lower())
+                if ext is not None:
+                    full = os.path.join(directory, fname)
+                    if os.path.isfile(full):
+                        return full, ext
+        except OSError:
+            continue
+    return None, None
+
+
 def play_resource_audio(resources, resref):
     """Find and play a WAV/BMU/MP3 resource by *resref* without blocking.
 
     Returns ``(True, message)`` on launch or ``(False, reason)`` if unavailable.
     """
+    global _active_preview_proc, _active_preview_temp_path
     if resources is None or not resref:
         return False, 'No sound resource specified.'
     clean = str(resref).strip().lower()
@@ -100,16 +166,27 @@ def play_resource_audio(resources, resref):
         if entry is not None:
             ext_found = ext.lower()
             break
-    if entry is None:
-        return False, 'Sound "{}" not found.'.format(clean)
-    try:
-        raw = bytes(resources.read_bytes(entry) or b'')
-    except Exception as exc:
-        return False, 'Could not read sound: {}'.format(exc)
+    raw = b''
+    if entry is not None:
+        try:
+            raw = bytes(resources.read_bytes(entry) or b'')
+        except Exception as exc:
+            return False, 'Could not read sound: {}'.format(exc)
+    else:
+        disk_path, disk_ext = _find_disk_audio_file(resources, clean)
+        if disk_path is None:
+            return False, 'Sound "{}" not found.'.format(clean)
+        ext_found = disk_ext
+        try:
+            with open(disk_path, 'rb') as fh:
+                raw = fh.read()
+        except Exception as exc:
+            return False, 'Could not read sound: {}'.format(exc)
     if not raw:
         return False, 'Sound "{}" is empty.'.format(clean)
     raw, ext_found = prepare_nwn_audio_bytes(raw, ext=ext_found)
     suffix = '.' + (ext_found if ext_found in ('wav', 'mp3') else 'wav')
+    stop_resource_audio()
     try:
         fd, tmp_path = tempfile.mkstemp(prefix='neveredit_sfx_', suffix=suffix)
         with os.fdopen(fd, 'wb') as fh:
@@ -118,15 +195,24 @@ def play_resource_audio(resources, resref):
         return False, 'Temp file error: {}'.format(exc)
     cmd = audio_player_command(tmp_path, ext=ext_found)
     if not cmd:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
         return False, 'No audio player available on this platform.'
     try:
+        _active_preview_temp_path = tmp_path
         if cmd[0] == '__winsound__':
             import winsound
             winsound.PlaySound(tmp_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+            _active_preview_proc = '__winsound__'
         else:
-            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _active_preview_proc = subprocess.Popen(
+                cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
         return True, 'Playing {}'.format(clean)
     except Exception as exc:
+        stop_resource_audio()
         return False, 'Playback failed: {}'.format(exc)
 
 

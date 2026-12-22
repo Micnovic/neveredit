@@ -130,3 +130,74 @@ def test_module_props_discovery_expansions_and_command_undo(tmp_path):
     cmd.undo()
     assert root.entries['Expansion_Pack'][0] == 0
     assert 'Mod_StartMovie' not in root.entries
+
+
+def test_load_2da_entries_real_twodafile_and_strrefs():
+    from neveredit.file.TwoDAFile import TwoDAFile
+    from neveredit.modernui.area_props_dialog import load_2da_entries
+
+    tda = TwoDAFile()
+    tda.fromFile(
+        b'2DA V2.0\n\n'
+        b'    Description Resource DisplayName\n'
+        b'0   ****        ****     ****\n'
+        b'1   63218       mus_rural_day1 ****\n'
+        b'2   ****        mus_tavern     Tavern_Theme\n'
+    )
+    fake_strrefs = SimpleNamespace(lookup=lambda idx: 'Rural Day 1' if idx == 63218 else '')
+    fake_res = SimpleNamespace(
+        find_entry=lambda r, e: object() if (r, e) == ('ambientmusic', '2DA') else None,
+        parse_entry=lambda _ent: tda,
+        strrefs=fake_strrefs,
+    )
+    entries = load_2da_entries(
+        fake_res, 'ambientmusic',
+        label_cols=('DisplayName', 'Description', 'Resource'),
+        res_col='Resource',
+    )
+    assert entries == [
+        (1, 'Rural Day 1', 'mus_rural_day1'),
+        (2, 'Tavern_Theme', 'mus_tavern'),
+    ]
+
+
+def test_play_resource_audio_finds_disk_bmu_in_music_dir(tmp_path, monkeypatch):
+    from neveredit.modernui import media_viewers
+
+    music_dir = tmp_path / 'music'
+    music_dir.mkdir()
+    (music_dir / 'mus_rural_day1.bmu').write_bytes(b'BMU V1.0ID3fake_mp3_data')
+
+    launched = []
+
+    class _FakeProc:
+        def __init__(self, cmd):
+            self.cmd = cmd
+            self.terminated = False
+
+        def terminate(self):
+            self.terminated = True
+
+        def wait(self, timeout=None):
+            return 0
+
+    def _fake_popen(cmd, **_kw):
+        p = _FakeProc(cmd)
+        launched.append(p)
+        return p
+
+    monkeypatch.setattr(media_viewers, 'audio_player_command', lambda path, ext='wav': ['/usr/bin/afplay', path])
+    monkeypatch.setattr(media_viewers.subprocess, 'Popen', _fake_popen)
+
+    fake_res = SimpleNamespace(
+        find_entry=lambda _r, _e: None,
+        game_dir=str(tmp_path),
+    )
+    ok, msg = media_viewers.play_resource_audio(fake_res, 'mus_rural_day1')
+    assert ok is True
+    assert 'mus_rural_day1' in msg
+    assert len(launched) == 1
+    assert launched[0].cmd[1].endswith('.mp3')
+
+    media_viewers.stop_resource_audio()
+    assert launched[0].terminated is True
