@@ -332,3 +332,113 @@ def test_format_window_title_and_tab_switch_updates_active_entry():
         assert titles[-1] == 'NeverEdit — Currentmod.mod — on_enter.nss'
     finally:
         frame.Destroy()
+
+
+def test_focus_area_object_defers_until_new_area_loads():
+    from neveredit.modernui.area_contents_model import AreaObjectRef
+    from neveredit.modernui.main_frame import MainFrame
+
+    class _FakeViewer:
+        def __init__(self):
+            self.focused = []
+            self.props = []
+
+        def focus_object(self, list_name, list_index):
+            self.focused.append((list_name, list_index))
+
+        def open_object_properties(self, list_name, list_index):
+            self.props.append((list_name, list_index))
+
+    class _FakeNotebook:
+        def __init__(self):
+            self.selection = 0
+
+        def GetSelection(self):
+            return self.selection
+
+        def SetSelection(self, idx):
+            self.selection = idx
+
+    class _FakeDocTabs:
+        def __init__(self):
+            self.active = 'area001'
+            self.viewers = {'area001': (_FakeViewer(), _FakeNotebook(), 0)}
+
+        def active_area_resref(self):
+            return self.active
+
+        def find_3d_viewer_for_area(self, area_resref=None):
+            key = str(area_resref).lower() if area_resref else self.active
+            return self.viewers.get(key, (None, None, -1))
+
+    class _FakeLibrary:
+        def __init__(self, entries):
+            self._entries = entries
+
+        def find_entry(self, resref, ext):
+            return self._entries.get((resref.lower(), ext.upper()))
+
+    area2 = _make_entry('area002', 'ARE')
+    script = _make_entry('on_enter', 'NSS')
+
+    class _Harness:
+        _focus_area_object = MainFrame._focus_area_object
+        _apply_pending_focus = MainFrame._apply_pending_focus
+
+        def __init__(self):
+            self._pending_focus_ref = None
+            self.doc_tabs = _FakeDocTabs()
+            self.library = _FakeLibrary({('area002', 'ARE'): area2})
+            self.opened = []
+
+        def _open_resource_entry(self, entry, new_tab=False, force_reload=False):
+            self.opened.append((entry, new_tab, force_reload))
+
+    harness = _Harness()
+    ref = AreaObjectRef(
+        area_resref='area002',
+        list_name='Creature List',
+        list_index=3,
+        label='Goblin',
+        template_resref='nw_goblin',
+        tag='GOBLIN',
+        blueprint_ext='UTC',
+    )
+
+    # Clicking an object in an unopened area triggers async load and defers focus.
+    harness._focus_area_object(ref, open_props=False)
+    assert len(harness.opened) == 1
+    assert harness.opened[0][0] is area2
+    assert harness._pending_focus_ref == (ref, False)
+
+    # Unrelated parse result must not consume the pending focus.
+    harness._apply_pending_focus(script)
+    assert harness._pending_focus_ref == (ref, False)
+
+    # Once area002 finishes loading, its 3D viewer is focused on the deferred object.
+    viewer2 = _FakeViewer()
+    nb2 = _FakeNotebook()
+    nb2.selection = 0
+    harness.doc_tabs.active = 'area002'
+    harness.doc_tabs.viewers['area002'] = (viewer2, nb2, 1)
+    harness._apply_pending_focus(area2)
+
+    assert harness._pending_focus_ref is None
+    assert nb2.selection == 1
+    assert viewer2.focused == [('Creature List', 3)]
+    assert viewer2.props == []
+
+    # Same-area focus runs immediately and does not leave pending state.
+    ref_same = AreaObjectRef(
+        area_resref='area002',
+        list_name='Door List',
+        list_index=1,
+        label='Front Door',
+        template_resref='nw_door',
+        tag='DOOR_1',
+        blueprint_ext='UTD',
+    )
+    harness._focus_area_object(ref_same, open_props=True)
+    assert harness._pending_focus_ref is None
+    assert viewer2.props == [('Door List', 1)]
+

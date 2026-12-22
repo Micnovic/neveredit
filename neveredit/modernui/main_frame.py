@@ -136,6 +136,7 @@ class MainFrame(wx.Frame):
             self.prefs.values.get('LastSourceFilter') or 'module'
         ).casefold()
         self._visible_entries = []
+        self._pending_focus_ref = None
         self._log_handler = None
         self._closing = False
 
@@ -180,6 +181,7 @@ class MainFrame(wx.Frame):
 
         left = wx.Panel(splitter)
         left_nb = wx.Notebook(left, -1)
+        self.left_nb = left_nb
 
         # Tab 1: All Resources (existing virtual list + search + source filter)
         res_tab = wx.Panel(left_nb)
@@ -197,7 +199,7 @@ class MainFrame(wx.Frame):
         )
         self._filter_timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.on_filter_timer, self._filter_timer)
-        self.resource_list.Bind(wx.EVT_RIGHT_DOWN, self._on_right_down_suppress_select)
+        self.resource_list.Bind(wx.EVT_RIGHT_DOWN, self._on_resource_list_right_down)
         self.resource_list.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_entry_selected)
         self.resource_list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, self.on_entry_activated)
         self.resource_list.Bind(wx.EVT_LIST_ITEM_RIGHT_CLICK, self.on_entry_right_click)
@@ -230,10 +232,11 @@ class MainFrame(wx.Frame):
 
         # Tab 2: Aurora-style Module Tree
         tree_tab = wx.Panel(left_nb)
+        self._tree_tab = tree_tab
         self.module_tree = wx.TreeCtrl(
             tree_tab, -1, style=wx.TR_DEFAULT_STYLE | wx.TR_HIDE_ROOT,
         )
-        self.module_tree.Bind(wx.EVT_RIGHT_DOWN, self._on_right_down_suppress_select)
+        self.module_tree.Bind(wx.EVT_RIGHT_DOWN, self._on_module_tree_right_down)
         self.module_tree.Bind(wx.EVT_TREE_SEL_CHANGED, self._on_module_tree_select)
         self.module_tree.Bind(wx.EVT_TREE_ITEM_ACTIVATED, self._on_module_tree_activated)
         self.module_tree.Bind(wx.EVT_TREE_ITEM_EXPANDING, self._on_module_tree_expanding)
@@ -582,6 +585,11 @@ class MainFrame(wx.Frame):
         self._visible_entries = list(entries)
         self.resource_list.SetEntries(self._visible_entries)
         self._set_status('{} resources'.format(len(self._visible_entries)), 1)
+        pending_key = getattr(self, '_pending_select_entry_key', None)
+        if pending_key is not None:
+            self._pending_select_entry_key = None
+            if self._select_in_resource_list(pending_key):
+                return
         if select_first and self._visible_entries:
             self._select_entry_row(0)
 
@@ -660,6 +668,7 @@ class MainFrame(wx.Frame):
             return
 
         self.progress.SetValue(0)
+        self._pending_focus_ref = None
         if is_area_entry(entry) or is_creature_entry(entry):
             existing = self.doc_tabs.find_tab_by_key(entry.key)
             if existing != -1:
@@ -788,7 +797,7 @@ class MainFrame(wx.Frame):
         self._request_filter()
 
     def on_entry_selected(self, event):
-        if getattr(self, '_right_click_pending', False):
+        if getattr(self, '_right_click_pending', False) or getattr(self, '_suppress_list_select', False):
             return
         self._select_entry_row(event.GetIndex())
 
@@ -930,6 +939,7 @@ class MainFrame(wx.Frame):
         kind = result.get('kind')
 
         if kind == 'open':
+            self._pending_focus_ref = None
             self.library.workspace.clear()
             self.doc_tabs.reset()
             path = result['path']
@@ -966,6 +976,7 @@ class MainFrame(wx.Frame):
             self._update_edit_ui()
             self._set_status('Viewing ' + result['entry'].name, 0)
             self._sync_status_bar_for_active_tab()
+            self._apply_pending_focus(result['entry'])
 
         elif kind == 'save':
             saved_path = result['path']
@@ -1312,17 +1323,33 @@ class MainFrame(wx.Frame):
                 self._show_category_context_menu(data[1])
             elif data is not None and not isinstance(data, tuple):
                 self._show_entry_context_menu(data)
+        else:
+            self._show_category_context_menu(None)
+
+    def _on_module_tree_right_down(self, event):
+        if self.library.erf is not None:
+            item, flags = self.module_tree.HitTest(event.GetPosition())
+            if not item or not item.IsOk() or (flags & wx.TREE_HITTEST_NOWHERE):
+                self._show_category_context_menu(None)
+                return
+        self._on_right_down_suppress_select(event)
+
+    def _on_resource_list_right_down(self, event):
+        if self.library.erf is not None:
+            idx, _flags = self.resource_list.HitTest(event.GetPosition())
+            if idx == wx.NOT_FOUND:
+                self._show_category_context_menu(None)
+                return
+        self._on_right_down_suppress_select(event)
 
     def on_entry_right_click(self, event):
         if self.library.erf is None:
             return
         idx = event.GetIndex() if hasattr(event, 'GetIndex') else -1
-        entry = (
-            self._visible_entries[idx]
-            if 0 <= idx < len(self._visible_entries)
-            else self.viewers.current_entry
-        )
-        self._show_entry_context_menu(entry)
+        if 0 <= idx < len(self._visible_entries):
+            self._show_entry_context_menu(self._visible_entries[idx])
+        else:
+            self._show_category_context_menu(None)
 
     def _on_right_down_suppress_select(self, event):
         self._right_click_pending = True
@@ -1653,6 +1680,7 @@ class MainFrame(wx.Frame):
             dlg.Destroy()
 
         if entry is not None:
+            self._reveal_entry_in_left_pane(entry)
             self._open_resource_entry(entry)
             self._set_status('Created ' + entry.name)
 
@@ -2205,6 +2233,67 @@ class MainFrame(wx.Frame):
                 return
             cat, cat_cookie = self.module_tree.GetNextChild(root, cat_cookie)
 
+    def _reveal_in_module_tree(self, entry_key):
+        if not hasattr(self, 'module_tree') or entry_key is None:
+            return False
+        root = self.module_tree.GetRootItem()
+        if not root or not root.IsOk():
+            return False
+        cat, cat_cookie = self.module_tree.GetFirstChild(root)
+        while cat and cat.IsOk():
+            item, item_cookie = self.module_tree.GetFirstChild(cat)
+            while item and item.IsOk():
+                data = self.module_tree.GetItemData(item)
+                if data is not None and not isinstance(data, tuple) and getattr(data, 'key', None) == entry_key:
+                    self.module_tree.Expand(cat)
+                    self._suppress_tree_select = True
+                    try:
+                        self.module_tree.SelectItem(item)
+                    finally:
+                        self._suppress_tree_select = False
+                    self.module_tree.EnsureVisible(item)
+                    return True
+                item, item_cookie = self.module_tree.GetNextChild(cat, item_cookie)
+            cat, cat_cookie = self.module_tree.GetNextChild(root, cat_cookie)
+        return False
+
+    def _select_in_resource_list(self, entry_key):
+        if not hasattr(self, 'resource_list') or entry_key is None:
+            return False
+        target_idx = -1
+        for i, ent in enumerate(self._visible_entries):
+            if getattr(ent, 'key', None) == entry_key:
+                target_idx = i
+                break
+        if target_idx == -1:
+            return False
+        self._suppress_list_select = True
+        try:
+            row = self.resource_list.GetFirstSelected()
+            while row != -1:
+                if row != target_idx:
+                    self.resource_list.SetItemState(row, 0, wx.LIST_STATE_SELECTED)
+                row = self.resource_list.GetNextSelected(row)
+            self.resource_list.Select(target_idx, True)
+            self.resource_list.Focus(target_idx)
+            self.resource_list.EnsureVisible(target_idx)
+        finally:
+            self._suppress_list_select = False
+        return True
+
+    def _reveal_entry_in_left_pane(self, entry):
+        if entry is None:
+            return
+        left_nb = getattr(self, 'left_nb', None)
+        page = left_nb.GetCurrentPage() if left_nb is not None else None
+        if page is getattr(self, '_tree_tab', None):
+            self._reveal_in_module_tree(entry.key)
+        elif page is getattr(self, '_res_tab', None):
+            if self._select_in_resource_list(entry.key):
+                self._pending_select_entry_key = None
+            else:
+                self._pending_select_entry_key = entry.key
+
     def _on_module_tree_expanding(self, event):
         item = event.GetItem()
         if not item or not item.IsOk():
@@ -2231,6 +2320,7 @@ class MainFrame(wx.Frame):
             if isinstance(data, AreaObjectRef):
                 self._focus_area_object(data, open_props=False)
             elif data is not None and not isinstance(data, tuple):
+                self._pending_focus_ref = None
                 self._open_resource_entry(data)
         event.Skip()
 
@@ -2273,6 +2363,29 @@ class MainFrame(wx.Frame):
             are_entry = self.library.find_entry(ref.area_resref, 'ARE')
             if are_entry is not None:
                 self._open_resource_entry(are_entry, new_tab=False)
+        viewer, nb, page_idx = self.doc_tabs.find_3d_viewer_for_area(ref.area_resref)
+        if viewer is None:
+            # Area loading is asynchronous; focus once the parse result opens it.
+            self._pending_focus_ref = (ref, bool(open_props))
+            return
+        self._pending_focus_ref = None
+        if nb is not None and page_idx >= 0 and nb.GetSelection() != page_idx:
+            nb.SetSelection(page_idx)
+        if open_props:
+            viewer.open_object_properties(ref.list_name, ref.list_index)
+        else:
+            viewer.focus_object(ref.list_name, ref.list_index)
+
+    def _apply_pending_focus(self, entry):
+        pending = getattr(self, '_pending_focus_ref', None)
+        if not pending or entry is None:
+            return
+        ref, open_props = pending
+        if not is_area_entry(entry):
+            return
+        if str(getattr(entry, 'resref', '')).lower() != str(ref.area_resref).lower():
+            return
+        self._pending_focus_ref = None
         viewer, nb, page_idx = self.doc_tabs.find_3d_viewer_for_area(ref.area_resref)
         if viewer is None:
             return
