@@ -1660,7 +1660,7 @@ class MainFrame(wx.Frame):
         comp_path = self.prefs.values.get('ScriptCompilerPath') or None
         comp_mode = self.prefs.values.get('ScriptCompilerMode')
         if comp_mode not in ('builtin', 'external'):
-            comp_mode = 'external' if comp_path else 'builtin'
+            comp_mode = 'builtin'
         nwn_dir = self.library.game_dir or self.prefs.values.get('NWNAppDir')
         results = compile_all_scripts(
             self.library,
@@ -2159,7 +2159,7 @@ class MainFrame(wx.Frame):
         comp_path = self.prefs.values.get('ScriptCompilerPath') or None
         comp_mode = self.prefs.values.get('ScriptCompilerMode')
         if comp_mode not in ('builtin', 'external'):
-            comp_mode = 'external' if comp_path else 'builtin'
+            comp_mode = 'builtin'
         nwn_dir = self.library.game_dir or self.prefs.values.get('NWNAppDir')
         from .module_maintenance_dialogs import BuildModuleDialog
         dlg = BuildModuleDialog(

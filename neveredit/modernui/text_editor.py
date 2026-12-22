@@ -754,7 +754,7 @@ class TextEditorPanel(wx.Panel):
         comp_path = compiler_path or prefs.values.get('ScriptCompilerPath') or None
         comp_mode = compiler_mode or prefs.values.get('ScriptCompilerMode')
         if comp_mode not in ('builtin', 'external'):
-            comp_mode = 'external' if comp_path else 'builtin'
+            comp_mode = 'builtin'
         nwn_dir = (
             getattr(self.resources, 'game_dir', None)
             if self.resources is not None else None

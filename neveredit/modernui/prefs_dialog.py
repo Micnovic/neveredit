@@ -17,7 +17,7 @@ class PreferencesDialog(wx.Dialog):
         compiler_path = values.get('ScriptCompilerPath') or ''
         compiler_mode = values.get('ScriptCompilerMode')
         if compiler_mode not in ('builtin', 'external'):
-            compiler_mode = 'external' if compiler_path else 'builtin'
+            compiler_mode = 'builtin'
         backup_before_save = bool(values.get('BackupBeforeSave', True))
         max_backups = max(1, min(50, int(values.get('MaxBackups', 5) or 5)))
         autosave_enabled = bool(values.get('AutosaveEnabled', False))
