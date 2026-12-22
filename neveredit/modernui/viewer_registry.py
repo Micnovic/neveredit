@@ -395,7 +395,7 @@ class ViewerRegistry:
         """Return the hints that have an explicit factory."""
         return tuple(sorted(self._factories))
 
-    def create_pages(self, parent, entry, parsed, area_payload=None):
+    def create_pages(self, parent, entry, parsed, area_payload=None, creature_payload=None):
         """Create all viewer pages for *entry*, or use the fallback."""
         kind = getattr(entry, 'kind', None)
         hint = getattr(kind, 'viewer_hint', None)
@@ -411,6 +411,25 @@ class ViewerRegistry:
             ))
             if pages:
                 return pages
+        if hint_key == 'creature' and creature_payload is not None and isinstance(parsed, GFFFile):
+            from .creature_editor import CreatureEditorPanel
+            ws = getattr(self.resources, 'workspace', None)
+            return [
+                ViewerPage(
+                    'Creature',
+                    CreatureEditorPanel(
+                        parent, parsed,
+                        resolver=self.strrefs,
+                        entry=entry,
+                        workspace=ws,
+                        resources=self.resources,
+                        on_open_resource=self.on_open_resource,
+                        creature_payload=creature_payload,
+                    ),
+                    order=15,
+                ),
+                _make_gff(parent, parsed, self.strrefs, entry=entry, workspace=ws),
+            ]
         registered = self._factories.get(hint_key) if hint_key else None
         if registered is not None:
             title, factory = registered

@@ -340,6 +340,6 @@ class PortraitGalleryDialog(wx.Dialog):
         self.preview.set_image(img, fallback_text='Not found')
 
 
-def create_model_preview(parent, resources=None, resref=None, size=(220, 220)):
+def create_model_preview(parent, resources=None, resref=None, size=(220, 220), **kwargs):
     """Safe factory returning a :class:`ModelPreview3D` widget."""
-    return ModelPreview3D(parent, resources=resources, resref=resref, size=size)
+    return ModelPreview3D(parent, resources=resources, resref=resref, size=size, **kwargs)

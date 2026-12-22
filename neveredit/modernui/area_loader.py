@@ -141,7 +141,9 @@ def prepare_area_payload(
     tileset_catalog = build_tileset_catalog(tileset, resref=ts_resref, resolver=resolver)
     _check_cancel(cancel_event)
 
-    models = ModelLoader(resources)
+    models = getattr(resources, 'models', None)
+    if models is None:
+        models = ModelLoader(resources)
     textures = TileTextureCache(resources)
 
     # Collect unique model resrefs (tiles + placed objects + creature bases).

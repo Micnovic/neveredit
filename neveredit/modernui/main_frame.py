@@ -36,6 +36,7 @@ from .module_maintenance_dialogs import FindReferencesDialog, OrphanResourcesDia
 from .module_props_dialog import ModulePropertiesDialog
 from .prefs_dialog import PreferencesDialog
 from .area_loader import is_area_entry, prepare_area_payload
+from .creature_loader import is_creature_entry, prepare_creature_payload
 from .progress import BackgroundRunner, EVT_PROGRESS, EVT_RESULT
 from .resource_model import ResourceLibrary
 from .script_wizard import ScriptWizardDialog
@@ -153,6 +154,9 @@ class MainFrame(wx.Frame):
         # own runner so rapid area switching cancels stale loads without
         # cancelling module/game-data tasks.
         self.area_runner = BackgroundRunner(self, name='area')
+        # Creature loading (UTC/BIC + 2DA tables + portrait + 3D model/PLT
+        # preloading) runs on its own runner for the same reason.
+        self.creature_runner = BackgroundRunner(self, name='creature')
         self.Bind(EVT_PROGRESS, self.on_progress)
         self.Bind(EVT_RESULT, self.on_result)
 
@@ -595,6 +599,7 @@ class MainFrame(wx.Frame):
             'list': self.list_runner,
             'game': self.game_runner,
             'area': self.area_runner,
+            'creature': self.creature_runner,
         }.get(name, self.runner)
 
     def _build_entry_parse_work(self, entry, new_tab=False, force_reload=False, runner=None):
@@ -619,6 +624,23 @@ class MainFrame(wx.Frame):
                     'new_tab': new_tab,
                     'force_reload': force_reload,
                 }
+            if is_creature_entry(entry):
+                payload = prepare_creature_payload(
+                    cancel,
+                    entry,
+                    self.library,
+                    resolver=self.library.strrefs,
+                    progress_cb=report,
+                )
+                parsed = payload.parsed if payload is not None else self.library.parse_entry(entry)
+                return {
+                    'kind': 'parse',
+                    'entry': entry,
+                    'parsed': parsed,
+                    'creature_payload': payload,
+                    'new_tab': new_tab,
+                    'force_reload': force_reload,
+                }
             parsed = self.library.parse_entry(entry)
             return {
                 'kind': 'parse',
@@ -638,7 +660,7 @@ class MainFrame(wx.Frame):
             return
 
         self.progress.SetValue(0)
-        if is_area_entry(entry):
+        if is_area_entry(entry) or is_creature_entry(entry):
             existing = self.doc_tabs.find_tab_by_key(entry.key)
             if existing != -1:
                 self.doc_tabs.select_tab(existing)
@@ -646,9 +668,10 @@ class MainFrame(wx.Frame):
                 self._set_status('Viewing ' + entry.name, 0)
                 self._sync_status_bar_for_active_tab()
                 return
+            target_runner = self.area_runner if is_area_entry(entry) else self.creature_runner
             self._set_status('Loading {}...'.format(entry.name), 0)
-            self.area_runner.submit(
-                self._build_entry_parse_work(entry, runner=self.area_runner),
+            target_runner.submit(
+                self._build_entry_parse_work(entry, runner=target_runner),
             )
             return
 
@@ -681,8 +704,13 @@ class MainFrame(wx.Frame):
         if entry is None:
             return
 
-        target_runner = self.area_runner if is_area_entry(entry) else self.runner
         if is_area_entry(entry):
+            target_runner = self.area_runner
+        elif is_creature_entry(entry):
+            target_runner = self.creature_runner
+        else:
+            target_runner = self.runner
+        if target_runner is not self.runner:
             self.progress.SetValue(0)
             self._set_status('Loading {}...'.format(entry.name), 0)
         target_runner.submit(
@@ -882,7 +910,7 @@ class MainFrame(wx.Frame):
         if not payload.get('ok'):
             if runner_name == 'list':
                 self._set_status(payload.get('error', 'Unknown error'), 1)
-            elif runner_name in ('game', 'area'):
+            elif runner_name in ('game', 'area', 'creature'):
                 self.progress.SetValue(0)
                 self._set_status(payload.get('error', 'Unknown error'))
             else:
@@ -932,6 +960,7 @@ class MainFrame(wx.Frame):
                 new_tab=bool(result.get('new_tab', False)),
                 force_reload=bool(result.get('force_reload', False)),
                 area_payload=result.get('area_payload'),
+                creature_payload=result.get('creature_payload'),
             )
             self.progress.SetValue(0)
             self._update_edit_ui()
@@ -975,6 +1004,7 @@ class MainFrame(wx.Frame):
         self.list_runner.shutdown()
         self.game_runner.shutdown()
         self.area_runner.shutdown()
+        self.creature_runner.shutdown()
         self.library.close()
         if self._log_handler is not None:
             for name in LOG_LOGGERS:
@@ -1058,8 +1088,15 @@ class MainFrame(wx.Frame):
             self._refresh_area_tab()
         elif event.kind in ('document_changed', 'reverted'):
             active_area = self.doc_tabs.active_area_resref()
-            if active_area and event.key == (active_area, 'GIT'):
-                self._refresh_area_tab()
+            if active_area and event.key is not None and len(event.key) == 2:
+                ev_resref = str(event.key[0]).rstrip('\0').strip().lower()
+                ev_ext = (
+                    event.key[1].upper()
+                    if isinstance(event.key[1], str)
+                    else self.library._extension(event.key[1]).upper()
+                )
+                if ev_resref == active_area.lower() and ev_ext == 'GIT':
+                    self._refresh_area_tab()
         elif event.kind in ('dirty_changed', 'saved', 'cleared'):
             self.resource_list.Refresh()
             self.doc_tabs.refresh_tab_titles(self.library.workspace.is_dirty)
@@ -1335,10 +1372,25 @@ class MainFrame(wx.Frame):
             if is_area_pair and is_mod:
                 menu.Append(self.dup_area_menu_id, 'Duplicate Area...')
             elif not is_area_pair:
-                menu.Append(self.dup_resource_menu_id, 'Duplicate Resource...')
+                dup_item = menu.Append(wx.ID_ANY, 'Duplicate Resource...')
+                menu.Bind(
+                    wx.EVT_MENU,
+                    lambda _e, ent=entry: self.on_duplicate_resource(None, entry=ent),
+                    dup_item,
+                )
             if is_mod:
-                menu.Append(self.rename_resource_menu_id, 'Rename Resource...')
-                menu.Append(self.del_resource_menu_id, 'Delete Resource')
+                ren_item = menu.Append(wx.ID_ANY, 'Rename Resource...')
+                menu.Bind(
+                    wx.EVT_MENU,
+                    lambda _e, ent=entry: self.on_rename_resource(None, entry=ent),
+                    ren_item,
+                )
+                del_item = menu.Append(wx.ID_ANY, 'Delete Resource')
+                menu.Bind(
+                    wx.EVT_MENU,
+                    lambda _e, ent=entry: self.on_delete_resource(None, entry=ent),
+                    del_item,
+                )
             elif getattr(entry, 'source', None) == 'hak' and self.library.loaded_hak_paths:
                 hak_sub = wx.Menu()
                 for hname, hpath in sorted(self.library.loaded_hak_paths.items()):
@@ -1602,8 +1654,9 @@ class MainFrame(wx.Frame):
             self._open_resource_entry(entry)
             self._set_status('Created ' + entry.name)
 
-    def on_duplicate_resource(self, event):
-        entry = self.viewers.current_entry
+    def on_duplicate_resource(self, event, entry=None):
+        if entry is None:
+            entry = self.viewers.current_entry
         if self.library.erf is None or entry is None:
             return
         dlg = wx.TextEntryDialog(
@@ -1624,8 +1677,9 @@ class MainFrame(wx.Frame):
             return
         self._set_status('Duplicated to ' + created.name)
 
-    def on_rename_resource(self, event):
-        entry = self.viewers.current_entry
+    def on_rename_resource(self, event, entry=None):
+        if entry is None:
+            entry = self.viewers.current_entry
         if self.library.erf is None or entry is None or entry.source != 'module':
             return
         dlg = wx.TextEntryDialog(
@@ -1647,8 +1701,9 @@ class MainFrame(wx.Frame):
         self.doc_tabs.close_tab_by_key(entry.key)
         self._set_status('Renamed to ' + renamed.name)
 
-    def on_delete_resource(self, event):
-        entry = self.viewers.current_entry
+    def on_delete_resource(self, event, entry=None):
+        if entry is None:
+            entry = self.viewers.current_entry
         if self.library.erf is None or entry is None or entry.source != 'module':
             return
         answer = wx.MessageBox(
@@ -1810,7 +1865,7 @@ class MainFrame(wx.Frame):
     def _open_resource_entry(self, entry, new_tab=False, force_reload=False):
         if entry is None:
             return
-        if is_area_entry(entry):
+        if is_area_entry(entry) or is_creature_entry(entry):
             if not force_reload and not new_tab:
                 existing = self.doc_tabs.find_tab_by_key(entry.key)
                 if existing != -1:
@@ -1819,14 +1874,15 @@ class MainFrame(wx.Frame):
                     self._set_status('Viewing ' + entry.name)
                     self._sync_status_bar_for_active_tab()
                     return
+            target_runner = self.area_runner if is_area_entry(entry) else self.creature_runner
             self.progress.SetValue(0)
             self._set_status('Loading {}...'.format(entry.name))
-            self.area_runner.submit(
+            target_runner.submit(
                 self._build_entry_parse_work(
                     entry,
                     new_tab=new_tab,
                     force_reload=force_reload,
-                    runner=self.area_runner,
+                    runner=target_runner,
                 ),
             )
             return
@@ -2046,6 +2102,7 @@ class MainFrame(wx.Frame):
             self._restore_tree_expanded(self.module_tree, expanded, lazy_areas=True)
         finally:
             self.module_tree.Thaw()
+            self.module_tree.Refresh()
 
     def _load_area_git_gff(self, area_resref):
         git_entry = self.library.find_entry(area_resref, 'GIT')
@@ -2095,6 +2152,7 @@ class MainFrame(wx.Frame):
                 self._restore_tree_expanded(self.area_tree, expanded, lazy_areas=False)
         finally:
             self.area_tree.Thaw()
+            self.area_tree.Refresh()
 
     def _on_module_tree_expanding(self, event):
         item = event.GetItem()

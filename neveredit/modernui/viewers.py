@@ -1024,7 +1024,7 @@ class ViewerNotebook(wx.Notebook):
         self._current_parsed = None
         self._stale_titles.clear()
 
-    def show_entry(self, entry, parsed, area_payload=None):
+    def show_entry(self, entry, parsed, area_payload=None, creature_payload=None):
         self.clear()
         self.current_entry = entry
 
@@ -1040,11 +1040,17 @@ class ViewerNotebook(wx.Notebook):
 
         self._current_parsed = parsed
 
-        context_pages, hex_pages = arrange_viewer_pages(
-            self.registry.create_pages(
+        if creature_payload is not None:
+            pages = self.registry.create_pages(
+                self, entry, parsed,
+                area_payload=area_payload,
+                creature_payload=creature_payload,
+            )
+        else:
+            pages = self.registry.create_pages(
                 self, entry, parsed, area_payload=area_payload,
-            ),
-        )
+            )
+        context_pages, hex_pages = arrange_viewer_pages(pages)
         for page in context_pages:
             self.AddPage(page.window, page.title)
         self.AddPage(InfoPanel(self, entry), 'Info')

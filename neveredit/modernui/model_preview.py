@@ -37,7 +37,7 @@ class ModelPreview3D(wx.Panel):
     """Compact interactive OpenGL viewport for previewing a single MDL resource."""
 
     def __init__(self, parent, resources=None, resref=None, size=(240, 240),
-                 show_anim_controls=True):
+                 show_anim_controls=True, textures=None, models=None):
         super().__init__(parent, size=size)
         self.resources = resources
         self._resref = None
@@ -57,8 +57,8 @@ class ModelPreview3D(wx.Panel):
             distance=3.2, yaw=-35.0, pitch=20.0,
             min_distance=0.35, max_distance=45.0,
         )
-        self.textures = TileTextureCache(resources)
-        self.models = ModelLoader(resources)
+        self.textures = textures if textures is not None else TileTextureCache(resources)
+        self.models = models if models is not None else ModelLoader(resources)
         self.renderer = GLRenderer(self.textures, self.models)
 
         attribs = [

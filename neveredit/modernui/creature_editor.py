@@ -94,14 +94,21 @@ class CreatureEditorPanel(wx.Panel):
     """Tabbed Creature (UTC/BIC) editor with 2DA-backed dropdowns and full character tabs."""
 
     def __init__(self, parent, gff, resolver=None, entry=None, workspace=None,
-                 resources=None, on_open_resource=None):
+                 resources=None, on_open_resource=None, creature_payload=None):
         super().__init__(parent)
         self.gff = gff
         self.entry = entry
         self.workspace = workspace
         self.resources = resources
         self.resolver = resolver
-        self.twoda = TwoDAResolver(resources, resolver)
+        self._initial_payload = creature_payload
+        self._preloaded_models = creature_payload.models if creature_payload is not None else None
+        self._preloaded_textures = creature_payload.textures if creature_payload is not None else None
+        self.twoda = (
+            creature_payload.twoda
+            if (creature_payload is not None and creature_payload.twoda is not None)
+            else TwoDAResolver(resources, resolver)
+        )
         self.editable = bool(
             workspace is not None
             and entry is not None
@@ -341,7 +348,14 @@ class CreatureEditorPanel(wx.Panel):
 
         right_col = wx.BoxSizer(wx.VERTICAL)
         self.portrait_preview = BitmapPreviewBox(panel, size=(120, 180), placeholder='No portrait')
-        self.model_preview = create_model_preview(panel, resources=self.resources, size=(200, 200))
+        preview_kwargs = {}
+        if self._preloaded_models is not None:
+            preview_kwargs['models'] = self._preloaded_models
+        if self._preloaded_textures is not None:
+            preview_kwargs['textures'] = self._preloaded_textures
+        self.model_preview = create_model_preview(
+            panel, resources=self.resources, size=(200, 200), **preview_kwargs,
+        )
         right_col.Add(self.portrait_preview, 0, wx.ALIGN_CENTER | wx.BOTTOM, 8)
         right_col.Add(self.model_preview, 1, wx.EXPAND)
 
@@ -351,8 +365,34 @@ class CreatureEditorPanel(wx.Panel):
         panel.SetSizer(body)
         nb.AddPage(panel, 'Basic')
 
-        self._refresh_portrait_preview()
-        self._refresh_model_preview()
+        if self._initial_payload is not None:
+            self.portrait_preview.set_image(
+                self._initial_payload.portrait_image, fallback_text='No portrait',
+            )
+            self._apply_preloaded_model_preview(self.model_preview)
+        else:
+            self._refresh_portrait_preview()
+            self._refresh_model_preview()
+
+    def _apply_preloaded_model_preview(self, preview):
+        payload = self._initial_payload
+        if payload is None or preview is None:
+            return
+        if payload.defaulted_base_parts and hasattr(self, 'body_part_ctrls'):
+            for f in (
+                'Appearance_Head', 'BodyPart_Torso', 'BodyPart_Pelvis', 'BodyPart_Neck',
+                'BodyPart_RBicep', 'BodyPart_LBicep', 'BodyPart_RFArm', 'BodyPart_LFArm',
+                'BodyPart_RHand', 'BodyPart_LHand', 'BodyPart_RThigh', 'BodyPart_LThigh',
+                'BodyPart_RShin', 'BodyPart_LShin', 'BodyPart_RFoot', 'BodyPart_LFoot',
+            ):
+                if f in self.body_part_ctrls:
+                    self.body_part_ctrls[f].SetValue(1)
+        if payload.preview_instances and hasattr(preview, 'set_model_instances'):
+            preview.set_model_instances(payload.preview_instances)
+        elif payload.preview_mdl_resref:
+            preview.set_model(payload.preview_mdl_resref)
+        else:
+            preview.set_model(None)
 
     def _resolve_initial_portrait(self):
         p = str(self._val('Portrait', '') or '').strip()
@@ -904,15 +944,24 @@ class CreatureEditorPanel(wx.Panel):
             ctrl.Bind(wx.EVT_SPINCTRL, self._on_body_part_changed)
             grid.Add(ctrl, 0)
             self.body_part_ctrls[field_name] = ctrl
+        preview_kwargs = {}
+        if self._preloaded_models is not None:
+            preview_kwargs['models'] = self._preloaded_models
+        if self._preloaded_textures is not None:
+            preview_kwargs['textures'] = self._preloaded_textures
         self.body_parts_preview = create_model_preview(
-            panel, resources=self.resources, size=(240, 240),
+            panel, resources=self.resources, size=(240, 240), **preview_kwargs,
         )
         body = wx.BoxSizer(wx.HORIZONTAL)
         body.Add(grid, 1, wx.EXPAND | wx.ALL, 8)
         body.Add(self.body_parts_preview, 0, wx.EXPAND | wx.ALL, 8)
         panel.SetSizer(body)
         nb.AddPage(panel, 'Body Parts')
-        self._refresh_model_preview()
+        if self._initial_payload is not None:
+            self._apply_preloaded_model_preview(self.body_parts_preview)
+            self._initial_payload = None
+        else:
+            self._refresh_model_preview()
 
     def _on_body_part_changed(self, _event=None):
         if hasattr(self, 'model_preview') and self._root is not None:

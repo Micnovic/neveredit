@@ -1,5 +1,6 @@
 """wx-free cached 2DA lookup helper resolving row IDs to human-readable names."""
 
+import threading
 from typing import Dict, List, Optional, Tuple
 
 from neveredit.file.TwoDAFile import TwoDAFile
@@ -11,17 +12,28 @@ class TwoDAResolver:
     def __init__(self, resources=None, strrefs=None):
         self.resources = resources
         self.strrefs = strrefs or getattr(resources, 'strrefs', None)
+        self._lock = threading.RLock()
         self._cache: Dict[str, Optional[TwoDAFile]] = {}
         self._options_cache: Dict[Tuple[str, str, str], List[Tuple[int, str]]] = {}
+
+    def clear(self):
+        """Forget cached 2DA tables and option lists."""
+        with self._lock:
+            self._cache.clear()
+            self._options_cache.clear()
 
     def get_table(self, name) -> Optional[TwoDAFile]:
         key = str(name or '').strip().lower()
         if not key or self.resources is None:
             return None
-        if key not in self._cache:
-            parsed = self.resources.get_parsed_resource(key, '2DA')
-            self._cache[key] = parsed if isinstance(parsed, TwoDAFile) else None
-        return self._cache[key]
+        with self._lock:
+            if key in self._cache:
+                return self._cache[key]
+        parsed = self.resources.get_parsed_resource(key, '2DA')
+        table = parsed if isinstance(parsed, TwoDAFile) else None
+        with self._lock:
+            self._cache[key] = table
+        return table
 
     def _resolve_strref_or_text(self, raw_val):
         text = str(raw_val or '').strip()
@@ -36,8 +48,9 @@ class TwoDAResolver:
     def options(self, table_name, name_col='Name', label_col='Label') -> List[Tuple[int, str]]:
         """Return ``[(row_id, 'row_id: DisplayName'), ...]`` for *table_name*."""
         cache_key = (str(table_name).lower(), str(name_col), str(label_col))
-        if cache_key in self._options_cache:
-            return list(self._options_cache[cache_key])
+        with self._lock:
+            if cache_key in self._options_cache:
+                return list(self._options_cache[cache_key])
 
         table = self.get_table(table_name)
         if table is None:
@@ -59,7 +72,8 @@ class TwoDAResolver:
                     display = val
             if display:
                 out.append((row_idx, '{}: {}'.format(row_idx, display)))
-        self._options_cache[cache_key] = out
+        with self._lock:
+            self._options_cache[cache_key] = out
         return list(out)
 
     def label_for(self, table_name, row_id, name_col='Name', label_col='Label') -> str:

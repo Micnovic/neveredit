@@ -253,7 +253,8 @@ class DocumentTabsPanel(wx.Panel):
         finally:
             self._syncing_aui = False
 
-    def open_entry(self, entry, parsed, new_tab=False, force_reload=False, area_payload=None):
+    def open_entry(self, entry, parsed, new_tab=False, force_reload=False,
+                   area_payload=None, creature_payload=None):
         """Open *entry* in the active tab or in a new tab (deduplicating by key).
 
         Pass ``force_reload=True`` to rebuild an already-open tab's viewer
@@ -265,14 +266,18 @@ class DocumentTabsPanel(wx.Panel):
         if action == 'create':
             nb = self._create_notebook(show=True)
             nb.set_strrefs(self._strrefs)
-            if area_payload is not None:
+            if creature_payload is not None:
+                nb.show_entry(entry, parsed, area_payload=area_payload, creature_payload=creature_payload)
+            elif area_payload is not None:
                 nb.show_entry(entry, parsed, area_payload=area_payload)
             else:
                 nb.show_entry(entry, parsed)
         elif action == 'replace' or (action == 'switch' and force_reload):
             nb = self._tabs[idx]
             nb.set_strrefs(self._strrefs)
-            if area_payload is not None:
+            if creature_payload is not None:
+                nb.show_entry(entry, parsed, area_payload=area_payload, creature_payload=creature_payload)
+            elif area_payload is not None:
                 nb.show_entry(entry, parsed, area_payload=area_payload)
             else:
                 nb.show_entry(entry, parsed)

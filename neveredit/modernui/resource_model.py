@@ -24,6 +24,7 @@ from neveredit.util.nwn_paths import find_nwn_key
 
 from .archive import is_supported_archive
 from .model_loader import ModelLoader
+from .twoda_resolver import TwoDAResolver
 from .resource_kinds import ResourceKind, kind_for_extension
 from .strrefs import StrRefResolver
 
@@ -133,6 +134,7 @@ class ResourceLibrary:
         self.manager = None
         self.strrefs = StrRefResolver()
         self.models = ModelLoader(self)
+        self.twoda = TwoDAResolver(self, self.strrefs)
         self.workspace = EditWorkspace()
         self.workspace.subscribe(self._on_workspace_changed)
         self._io_lock = threading.RLock()
@@ -221,6 +223,7 @@ class ResourceLibrary:
         self.archive_path = None
         self.strrefs = StrRefResolver()
         self.models.clear()
+        self.twoda.clear()
         if clear_workspace:
             self.workspace.clear()
         self._entries = []
@@ -237,6 +240,7 @@ class ResourceLibrary:
             manager.addMODFile(self.archive_path)
         self.strrefs = StrRefResolver.from_manager(manager)
         self.models.clear()
+        self.twoda.clear()
         self.manager = manager
         self.game_dir = nwn_dir
         self._rebuild_entries()
