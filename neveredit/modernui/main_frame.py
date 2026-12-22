@@ -283,6 +283,7 @@ class MainFrame(wx.Frame):
         splitter.SetMinimumPaneSize(240)
 
         self.log_panel = LogPanel(self)
+        self.log_panel.Hide()
         root = wx.BoxSizer(wx.VERTICAL)
         root.Add(splitter, 1, wx.EXPAND)
         root.Add(self.log_panel, 0, wx.EXPAND | wx.TOP, 2)
@@ -471,7 +472,7 @@ class MainFrame(wx.Frame):
 
         view_menu = wx.Menu()
         self.log_menu_item = view_menu.AppendCheckItem(wx.NewIdRef(), 'Show Log')
-        self.log_menu_item.Check(True)
+        self.log_menu_item.Check(False)
         self.Bind(wx.EVT_MENU, self.on_toggle_log, id=self.log_menu_item.GetId())
         clear_log_id = wx.NewIdRef()
         self.Bind(wx.EVT_MENU, self.on_clear_log, id=clear_log_id)
