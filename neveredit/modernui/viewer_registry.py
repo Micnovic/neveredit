@@ -466,6 +466,26 @@ class ViewerRegistry:
                 ]
             return _hex_factory(parent, entry, parsed)
 
+        def _model_factory(parent, entry, parsed):
+            from .extra_viewers import MDLViewerPanel
+            raw_txt = parsed.text if isinstance(parsed, TextDocument) else parsed
+            pages = [
+                ViewerPage(
+                    'Model',
+                    MDLViewerPanel(
+                        parent, raw_txt,
+                        resources=self.resources,
+                        resref=getattr(entry, 'resref', None),
+                    ),
+                    order=20,
+                ),
+            ]
+            base = _text_factory(parent, entry, parsed, workspace=_ws(), resources=self.resources)
+            if base is not None:
+                pages.append(base)
+            return pages
+
+        self.register('model', 'Model', _model_factory)
         self.register('soundset', 'SoundSet', _soundset_factory)
         self.register('strings', 'Strings', _strings_factory)
         self.register('text', 'Text', _text_or_extra_factory)

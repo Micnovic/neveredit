@@ -1210,10 +1210,18 @@ class GLRenderer:
         glEnableClientState(GL_TEXTURE_COORD_ARRAY)
         blend_was_enabled = bool(glIsEnabled(GL_BLEND))
         depth_mask_was_enabled = bool(glGetBoolean(GL_DEPTH_WRITEMASK))
+        lighting_was_enabled = bool(glIsEnabled(GL_LIGHTING))
+        fallback_lighting_on = False
         try:
             for transparent, item, texture in draws:
                 mesh = item.mesh
                 if texture:
+                    if fallback_lighting_on:
+                        glDisable(GL_LIGHT0)
+                        glDisable(GL_COLOR_MATERIAL)
+                        glDisable(GL_NORMALIZE)
+                        glDisable(GL_LIGHTING)
+                        fallback_lighting_on = False
                     glEnable(GL_TEXTURE_2D)
                     glBindTexture(GL_TEXTURE_2D, texture)
                     glColor3f(1.0, 1.0, 1.0)
@@ -1221,6 +1229,16 @@ class GLRenderer:
                     glDisable(GL_TEXTURE_2D)
                     glBindTexture(GL_TEXTURE_2D, 0)
                     glColor3fv(mesh.colour)
+                    if not lighting_was_enabled and not fallback_lighting_on:
+                        glEnable(GL_LIGHTING)
+                        glEnable(GL_NORMALIZE)
+                        glEnable(GL_COLOR_MATERIAL)
+                        glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE)
+                        glEnable(GL_LIGHT0)
+                        glLightfv(GL_LIGHT0, GL_AMBIENT, (0.30, 0.30, 0.32, 1.0))
+                        glLightfv(GL_LIGHT0, GL_DIFFUSE, (0.85, 0.85, 0.82, 1.0))
+                        glLightfv(GL_LIGHT0, GL_POSITION, (0.45, 0.55, 0.80, 0.0))
+                        fallback_lighting_on = True
 
                 if transparent:
                     glEnable(GL_BLEND)
@@ -1239,6 +1257,11 @@ class GLRenderer:
                 glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, item.indices)
                 glDrawElements(GL_TRIANGLES, item.index_count, GL_UNSIGNED_INT, None)
         finally:
+            if fallback_lighting_on:
+                glDisable(GL_LIGHT0)
+                glDisable(GL_COLOR_MATERIAL)
+                glDisable(GL_NORMALIZE)
+                glDisable(GL_LIGHTING)
             glBindBuffer(GL_ARRAY_BUFFER, 0)
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0)
             glDisableClientState(GL_TEXTURE_COORD_ARRAY)

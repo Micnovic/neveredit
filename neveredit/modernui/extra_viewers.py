@@ -164,9 +164,11 @@ class MDLViewerPanel(wx.Panel):
     def __init__(self, parent, text_or_bytes, resources=None, resref=None):
         super().__init__(parent)
         if isinstance(text_or_bytes, (bytes, bytearray)):
-            raw_text = bytes(text_or_bytes).decode('latin1', errors='replace')
+            raw_bytes = bytes(text_or_bytes)
+            raw_text = raw_bytes.decode('latin1', errors='replace')
         else:
             raw_text = str(text_or_bytes or '')
+            raw_bytes = None
 
         nodes = []
         anims = []
@@ -185,6 +187,36 @@ class MDLViewerPanel(wx.Panel):
                 nodes.append((parts[1], parts[2]))
             elif head == 'newanim' and len(parts) >= 2:
                 anims.append(parts[1])
+
+        if not model_name and (raw_bytes is not None or (resources is not None and resref)):
+            try:
+                from .model_loader import ModelLoader
+                from neveredit.vendor.cleanmodels import decompile, is_binary_mdl
+                parsed_mdl = None
+                if raw_bytes and is_binary_mdl(raw_bytes):
+                    parsed_mdl = decompile(raw_bytes)
+                elif resources is not None and resref:
+                    parsed_mdl = ModelLoader(resources).get(resref)
+                if parsed_mdl is not None:
+                    model_name = str(getattr(parsed_mdl, 'name', '') or '')
+                    supermodel = str(
+                        getattr(parsed_mdl, 'super_model', None)
+                        or getattr(parsed_mdl, 'supermodel', None)
+                        or ''
+                    )
+                    nodes = [
+                        (
+                            str(getattr(n, 'node_type', None) or getattr(n, 'kind', 'node')),
+                            str(getattr(n, 'name', '')),
+                        )
+                        for n in (getattr(parsed_mdl, 'nodes', None) or ())
+                    ]
+                    anims = [
+                        str(getattr(a, 'name', ''))
+                        for a in (getattr(parsed_mdl, 'animations', None) or ())
+                    ]
+            except Exception:
+                pass
 
         summary = 'Model: {}   Supermodel: {}   Nodes: {}   Animations: {}'.format(
             model_name or '(binary/unknown)', supermodel or 'NULL', len(nodes), len(anims),
