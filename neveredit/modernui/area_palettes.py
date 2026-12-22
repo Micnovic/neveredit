@@ -388,6 +388,7 @@ class AreaPalettePanel(wx.Panel):
         )
         self.inspector = ObjectInspectorPanel(
             self.notebook, git_gff=git_gff, workspace=workspace, git_key=git_key,
+            resources=resources,
         )
         self.notebook.AddPage(self.tile_palette, 'Tiles')
         self.notebook.AddPage(self.object_palette, 'Objects')

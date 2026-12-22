@@ -64,7 +64,7 @@ DEFAULT_RESREF_FOR_EXT = {
     'UTE': 'new_encounter',
     'UTM': 'new_store',
     'JRL': 'new_journal',
-    'FAC': 'new_faction',
+    'FAC': 'repute',
     'TXT': 'new_text',
     'INI': 'new_ini',
 }
@@ -208,7 +208,14 @@ def create_template_resource(resref, ext):
         gff.version = 'V3.2'
         root = GFFStruct(0xFFFFFFFF)
         gff.rootStructure = root
-        root.add('FactionList', [], 'List')
+        default_factions = []
+        for name in ('Hostile', 'Commoner', 'Merchant', 'Defender'):
+            st = GFFStruct(0)
+            st.add('FactionName', name, 'CExoString')
+            st.add('FactionGlobal', 1, 'WORD')
+            st.add('FactionParentID', 0xFFFFFFFF, 'DWORD')
+            default_factions.append(st)
+        root.add('FactionList', default_factions, 'List')
         root.add('RepList', [], 'List')
         return _serialize_gff(gff)
 

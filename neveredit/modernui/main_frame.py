@@ -1538,13 +1538,22 @@ class MainFrame(wx.Frame):
         type_choice.SetSelection(init_idx)
         grid.Add(type_choice, 1, wx.EXPAND)
 
+        def _sync_resref_for_type(sel_ext):
+            if str(sel_ext).strip().upper() == 'FAC':
+                resref_ctrl.ChangeValue('repute')
+                resref_ctrl.Enable(False)
+            else:
+                resref_ctrl.Enable(True)
+                cur_val = resref_ctrl.GetValue().strip().lower()
+                if cur_val in default_names:
+                    resref_ctrl.ChangeValue(default_resref_for_type(sel_ext))
+
         def _on_type_changed(_evt):
-            cur_val = resref_ctrl.GetValue().strip().lower()
-            if cur_val in default_names:
-                sel_ext = CREATABLE_RESOURCE_TYPES[type_choice.GetSelection()][0]
-                resref_ctrl.ChangeValue(default_resref_for_type(sel_ext))
+            sel_ext = CREATABLE_RESOURCE_TYPES[type_choice.GetSelection()][0]
+            _sync_resref_for_type(sel_ext)
 
         type_choice.Bind(wx.EVT_CHOICE, _on_type_changed)
+        _sync_resref_for_type(init_ext)
 
         btns = dlg.CreateButtonSizer(wx.OK | wx.CANCEL)
         sizer = wx.BoxSizer(wx.VERTICAL)
@@ -1555,8 +1564,11 @@ class MainFrame(wx.Frame):
 
         try:
             while True:
-                resref_ctrl.SetFocus()
-                resref_ctrl.SelectAll()
+                if resref_ctrl.IsEnabled():
+                    resref_ctrl.SetFocus()
+                    resref_ctrl.SelectAll()
+                else:
+                    type_choice.SetFocus()
                 if dlg.ShowModal() != wx.ID_OK:
                     return
                 raw_resref = resref_ctrl.GetValue()

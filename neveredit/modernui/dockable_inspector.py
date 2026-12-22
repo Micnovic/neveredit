@@ -26,11 +26,12 @@ def _obj_resref(obj):
 class ObjectInspectorPanel(wx.Panel):
     """Side-pane inspector embedding the exact :class:`InstancePropertiesView`."""
 
-    def __init__(self, parent, git_gff=None, workspace=None, git_key=None):
+    def __init__(self, parent, git_gff=None, workspace=None, git_key=None, resources=None):
         super().__init__(parent)
         self.git_gff = git_gff
         self.workspace = workspace
         self.git_key = git_key
+        self.resources = resources
         self._obj = None
         self._obj_key = None
         self.props_view = None
@@ -115,6 +116,7 @@ class ObjectInspectorPanel(wx.Panel):
                 git_key=self.git_key,
                 multi_row_tabs=False,
                 auto_apply=True,
+                resources=self.resources,
             )
             if 0 <= prev_tab < self.props_view.notebook.GetPageCount():
                 self.props_view.notebook.SetSelection(prev_tab)

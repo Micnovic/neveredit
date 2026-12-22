@@ -104,7 +104,9 @@ def test_blueprint_pickers_and_utp_has_inventory():
     })
 
     assert collect_module_tags(res, extensions=('UTI',)) == ['dungeon_key']
-    assert collect_faction_choices(res) == ['0: Guild']
+    assert collect_faction_choices(res) == [
+        '0: Guild', '1: Commoner', '2: Merchant', '3: Defender',
+    ]
 
     utp_gff = _make_gff('UTP ', {
         'LocName': ((-1, [(0, 'Chest')]), 'CExoLocString'),

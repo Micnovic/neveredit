@@ -345,13 +345,14 @@ class InstancePropertiesView(wx.Panel):
     """Reusable editor panel for a placed GIT object instance (shared by Dialog & Inspector)."""
 
     def __init__(self, parent, git_gff, list_name, list_index, workspace=None, git_key=None,
-                 multi_row_tabs=False, auto_apply=False):
+                 multi_row_tabs=False, auto_apply=False, resources=None):
         super().__init__(parent)
         self.git_gff = git_gff
         self.list_name = list_name
         self.list_index = int(list_index)
         self.workspace = workspace
         self.git_key = git_key
+        self.resources = resources
         self._auto_apply = bool(auto_apply)
         self._dirty = False
         self._applying = False
@@ -510,6 +511,7 @@ class InstancePropertiesView(wx.Panel):
         # Aurora-parity per-type Flags / Locks / Behavior tab
         self._extra_cbs = {}
         self._extra_nums = {}
+        self._extra_factions = {}
         self._extra_texts = {}
         self._extra_locs = {}
         self._build_type_details_tab()
@@ -579,6 +581,56 @@ class InstancePropertiesView(wx.Panel):
         self.SetSizer(sizer)
         if self._auto_apply:
             self._bind_auto_apply(self)
+        self._workspace_listener = None
+        if self.workspace is not None and self._extra_factions:
+            self._workspace_listener = self._on_workspace_event
+            self.workspace.subscribe(self._workspace_listener)
+            self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy_cleanup)
+
+    def _on_destroy_cleanup(self, event):
+        if event.GetEventObject() is self and self._workspace_listener is not None:
+            if self.workspace is not None:
+                self.workspace.unsubscribe(self._workspace_listener)
+            self._workspace_listener = None
+        event.Skip()
+
+    def _get_resources(self):
+        if self.resources is not None:
+            return self.resources
+        frame = self._find_main_frame()
+        return frame.library if frame is not None else None
+
+    def _faction_choices(self):
+        from .blueprint_editor import collect_faction_choices
+        return collect_faction_choices(self._get_resources(), workspace=self.workspace)
+
+    def _on_workspace_event(self, event):
+        if not self or not self._extra_factions:
+            return
+        if event.kind not in ('document_changed', 'reverted', 'resource_added', 'resource_deleted'):
+            return
+        key = getattr(event, 'key', None)
+        if key is not None:
+            parts = tuple(str(p).lower() for p in key) if isinstance(key, tuple) else (str(key).lower(),)
+            if not any('fac' in p or 'repute' in p for p in parts):
+                return
+        self.refresh_faction_choices()
+
+    def refresh_faction_choices(self):
+        from .blueprint_editor import _parse_id_choice
+        choices = self._faction_choices()
+        for _field, (ch, _gff_type) in self._extra_factions.items():
+            cur_id = _parse_id_choice(ch.GetStringSelection(), 0)
+            item_choices = list(choices)
+            sel_idx = next(
+                (i for i, c in enumerate(item_choices) if _parse_id_choice(c, -1) == cur_id),
+                -1,
+            )
+            if sel_idx < 0:
+                item_choices.append('{}: Faction {}'.format(cur_id, cur_id))
+                sel_idx = len(item_choices) - 1
+            ch.SetItems(item_choices)
+            ch.SetSelection(sel_idx)
 
     def _find_main_frame(self):
         win = self
@@ -730,6 +782,23 @@ class InstancePropertiesView(wx.Panel):
             grid.Add(sp, 0)
             self._extra_nums[field] = (sp, gff_type)
 
+        def add_faction(field, label, gff_type, default=1):
+            from .blueprint_editor import _parse_id_choice
+            grid.Add(wx.StaticText(panel, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
+            val = max(0, int(self._val(field, default) or 0))
+            choices = list(self._faction_choices())
+            sel_idx = next(
+                (i for i, c in enumerate(choices) if _parse_id_choice(c, -1) == val),
+                -1,
+            )
+            if sel_idx < 0:
+                choices.append('{}: Faction {}'.format(val, val))
+                sel_idx = len(choices) - 1
+            ch = wx.Choice(panel, -1, choices=choices)
+            ch.SetSelection(sel_idx)
+            grid.Add(ch, 1, wx.EXPAND)
+            self._extra_factions[field] = (ch, gff_type)
+
         def add_txt(field, label, gff_type='CExoString', default=''):
             grid.Add(wx.StaticText(panel, -1, label), 0, wx.ALIGN_CENTER_VERTICAL)
             tc = wx.TextCtrl(panel, -1, str(self._val(field, default) or ''))
@@ -750,7 +819,7 @@ class InstancePropertiesView(wx.Panel):
             add_loc('FirstName', 'First Name:')
             add_loc('LastName', 'Last Name:')
             add_txt('Conversation', 'Conversation:', 'ResRef')
-            add_num('FactionID', 'Faction ID:', 'WORD', 0, 65535, 1)
+            add_faction('FactionID', 'Faction:', 'WORD', 1)
             add_num('Appearance_Type', 'Appearance ID:', 'WORD', 0, 65535, 0)
             add_num('PortraitId', 'Portrait ID:', 'WORD', 0, 65535, 0)
             add_num('HitPoints', 'Hit Points:', 'SHORT', 1, 32767, 10)
@@ -764,7 +833,7 @@ class InstancePropertiesView(wx.Panel):
             add_cb('Lootable', 'Lootable')
         elif ln in ('Placeable List', 'Door List'):
             add_txt('Conversation', 'Conversation:', 'ResRef')
-            add_num('Faction', 'Faction ID:', 'DWORD', 0, 65535, 1)
+            add_faction('Faction', 'Faction:', 'DWORD', 1)
             add_num('Appearance', 'Appearance ID:', 'DWORD', 0, 65535, 0)
             add_num('HP', 'Hit Points:', 'SHORT', 1, 32767, 15)
             add_num('CurrentHP', 'Current HP:', 'SHORT', 1, 32767, 15)
@@ -799,7 +868,7 @@ class InstancePropertiesView(wx.Panel):
             add_num('MaxCreatures', 'Max Creatures:', 'INT', 1, 100, 4)
             add_num('RecCreatures', 'Rec Creatures:', 'INT', 1, 100, 2)
             add_num('DifficultyIndex', 'Difficulty Index:', 'INT', 0, 10, 1)
-            add_num('Faction', 'Faction ID:', 'DWORD', 0, 65535, 0)
+            add_faction('Faction', 'Faction:', 'DWORD', 0)
         elif ln == 'WaypointList':
             add_cb('HasMapNote', 'Has Map Note')
             add_cb('MapNoteEnabled', 'Map Note Enabled')
@@ -988,6 +1057,10 @@ class InstancePropertiesView(wx.Panel):
             updates.append((field, 'BYTE', 1 if cb.GetValue() else 0))
         for field, (sp, gff_type) in self._extra_nums.items():
             updates.append((field, gff_type, int(sp.GetValue())))
+        if self._extra_factions:
+            from .blueprint_editor import _parse_id_choice
+            for field, (ch, gff_type) in self._extra_factions.items():
+                updates.append((field, gff_type, max(0, _parse_id_choice(ch.GetStringSelection(), 0))))
         for field, (tc, gff_type) in self._extra_texts.items():
             raw = tc.GetValue().strip()
             if gff_type == 'FLOAT':
@@ -1027,7 +1100,8 @@ class InstancePropertiesView(wx.Panel):
 class InstancePropertiesDialog(wx.Dialog):
     """Modal dialog hosting :class:`InstancePropertiesView` with OK/Cancel buttons."""
 
-    def __init__(self, parent, git_gff, list_name, list_index, workspace=None, git_key=None):
+    def __init__(self, parent, git_gff, list_name, list_index, workspace=None, git_key=None,
+                 resources=None):
         super().__init__(
             parent, -1, 'Instance Properties',
             size=(440, 420),
@@ -1037,6 +1111,7 @@ class InstancePropertiesDialog(wx.Dialog):
             self, git_gff, list_name, list_index,
             workspace=workspace, git_key=git_key,
             multi_row_tabs=False, auto_apply=False,
+            resources=resources,
         )
         btns = self.CreateButtonSizer(wx.OK | wx.CANCEL)
         self.Bind(wx.EVT_BUTTON, self._on_ok, id=wx.ID_OK)
@@ -1048,7 +1123,10 @@ class InstancePropertiesDialog(wx.Dialog):
         self.CentreOnParent()
 
     def __getattr__(self, name):
-        return getattr(self.view, name)
+        view = self.__dict__.get('view')
+        if view is not None:
+            return getattr(view, name)
+        raise AttributeError(name)
 
     def _on_ok(self, _event):
         try:

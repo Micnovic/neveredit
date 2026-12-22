@@ -91,25 +91,49 @@ def collect_module_tags(resources, extensions=None, include_git=True):
     return sorted(tags)
 
 
-def collect_faction_choices(resources):
-    """Return ``['0: Hostile', ...]`` from ``repute.fac`` or standard NWN defaults."""
-    factions = []
+def collect_faction_choices(resources, workspace=None):
+    """Return ``['0: Hostile', ...]`` combining standard NWN defaults with ``repute.fac``."""
+    by_id = dict(_DEFAULT_FACTIONS)
+    gff = None
+    entry = None
     if resources is not None:
         try:
             entry = resources.find_entry('repute', 'FAC')
-            if entry is not None:
-                gff = resources.parse_resource(entry)
-                if gff is not None and hasattr(gff, 'getRoot'):
-                    flist = gff.getRoot().entries.get('FactionList', ([],))[0] or []
-                    for idx, st in enumerate(flist):
-                        if isinstance(st, GFFStruct):
-                            name = str(st.entries.get('FactionName', ('',))[0] or '').strip()
-                            factions.append((idx, name or 'Faction {}'.format(idx)))
         except Exception:
-            factions = []
-    if not factions:
-        factions = list(_DEFAULT_FACTIONS)
-    return ['{}: {}'.format(fid, name) for fid, name in factions]
+            entry = None
+    if workspace is not None:
+        try:
+            doc = workspace.get_document(entry.key) if entry is not None else None
+            if doc is None:
+                for candidate in getattr(workspace, '_documents', {}).values():
+                    if (
+                        str(getattr(candidate, 'ext', '')).upper() == 'FAC'
+                        and str(getattr(candidate, 'name', '')).lower() in ('repute', 'repute.fac')
+                    ):
+                        doc = candidate
+                        break
+            if doc is not None and getattr(doc, 'model', None) is not None:
+                gff = doc.model
+        except Exception:
+            gff = None
+    if gff is None and resources is not None and entry is not None:
+        try:
+            gff = resources.parse_resource(entry)
+        except Exception:
+            gff = None
+    if gff is not None and hasattr(gff, 'getRoot') and gff.getRoot() is not None:
+        try:
+            flist = gff.getRoot().entries.get('FactionList', ([],))[0] or []
+            for idx, st in enumerate(flist):
+                if isinstance(st, GFFStruct):
+                    name = str(st.entries.get('FactionName', ('',))[0] or '').strip()
+                    if name:
+                        by_id[idx] = name
+                    elif idx not in by_id:
+                        by_id[idx] = 'Faction {}'.format(idx)
+        except Exception:
+            pass
+    return ['{}: {}'.format(fid, by_id[fid]) for fid in sorted(by_id)]
 
 
 def collect_trap_choices(twoda):
