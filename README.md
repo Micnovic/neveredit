@@ -1,6 +1,12 @@
-# neveredit
+# NeverEdit Plus
 
-This is an import of an old SourceForge project. Neveredit is an editor for BioWare's Neverwinter Nights game.
+NeverEdit Plus is a modernized fork of the old SourceForge `neveredit` project — an editor for BioWare's Neverwinter Nights game.
+
+In addition to classic toolset capabilities, **NeverEdit Plus adds new features that were not present in the original Aurora Toolset**. Currently implemented:
+
+- **3D model import (`File → Import Model (.mdl)...`)** — imports Neverblender/ASCII or binary `.mdl` models directly into an open `.hak` archive, compiles ASCII `.mdl` to binary natively via the vendored `cleanmodels` compiler (no `nwnmdlcomp` needed), picks up companion `.pwk` walkmeshes and textures/materials, and registers the model in `placeables.2da` (with optional `.utp` blueprint creation).
+
+More features beyond the original Aurora Toolset are planned.
 
 It also includes all the low-level libraries and a command-line tool to read and write the binary format files that the game uses.
 
@@ -8,7 +14,7 @@ The modern editor renders NWN areas in **3D** using the game's own tile models, 
 
 Note that this used an external open source Neverwinter Nights script compiler written in C — not included here.
 
-![NeverEdit](screenshots/1.png)
+![NeverEdit Plus](screenshots/1.png)
 
 ## Instructions
 
@@ -102,7 +108,7 @@ The obsolete `neveredit/ui` package is excluded from bundles. Python 2 compatibi
 
 ## Current status
 
-NeverEdit has been modernized for Python 3 with a new desktop UI (wxPython Phoenix) that runs on macOS, Windows, and Linux and works with both classic Neverwinter Nights and the Enhanced Edition.
+NeverEdit Plus has been modernized for Python 3 with a new desktop UI (wxPython Phoenix) that runs on macOS, Windows, and Linux and works with both classic Neverwinter Nights and the Enhanced Edition.
 
 What you can do today:
 
