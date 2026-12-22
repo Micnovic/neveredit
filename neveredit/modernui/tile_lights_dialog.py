@@ -126,10 +126,13 @@ class TileLightsDialog(wx.Dialog):
         btns = self.CreateButtonSizer(wx.OK | wx.CANCEL)
         self.Bind(wx.EVT_BUTTON, self._on_ok, id=wx.ID_OK)
         sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(grid, 1, wx.EXPAND | wx.ALL, 12)
+        sizer.Add(grid, 0, wx.EXPAND | wx.ALL, 12)
         sizer.Add(anim_row, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 12)
         sizer.Add(btns, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
-        self.SetSizer(sizer)
+        self.SetSizerAndFit(sizer)
+        best = self.GetSize()
+        self.SetSize((max(360, best.width), best.height))
+        self.SetMinSize(self.GetSize())
         self.CentreOnParent()
 
     def _selected_color_id(self, field):
