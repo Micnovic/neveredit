@@ -273,3 +273,62 @@ def test_document_tabs_panel_shows_nonzero_tab_bar_height_on_second_tab():
         assert panel._aui.GetPageCount() == 2
     finally:
         frame.Destroy()
+
+
+def test_format_window_title_and_tab_switch_updates_active_entry():
+    import wx
+    from neveredit.modernui.document_tabs import DocumentTabsPanel
+    from neveredit.modernui.main_frame import format_window_title
+
+    assert format_window_title('') == 'NeverEdit — No module'
+    assert format_window_title('/tmp/Currentmod.mod') == 'NeverEdit — Currentmod.mod'
+
+    area_entry = ResourceEntry(
+        key=('currentfile', 'ARE'),
+        name='CurrentFile.ARE',
+        resref='CurrentFile',
+        ext='ARE',
+        kind=kind_for_extension('ARE'),
+        type_id=0,
+        size=10,
+        source='module',
+        reader=lambda: b'',
+    )
+    script_entry = _make_entry('on_enter', 'NSS')
+
+    assert (
+        format_window_title('/tmp/Currentmod.mod', active_entry=area_entry)
+        == 'NeverEdit — Currentmod.mod — CurrentFile.ARE'
+    )
+    assert (
+        format_window_title('/tmp/my.hak', active_entry=script_entry, archive_kind='HAK', has_dirty=True, active_dirty=True)
+        == 'NeverEdit — my.hak [HAK] * — on_enter.nss *'
+    )
+    assert (
+        format_window_title('/tmp/Currentmod.mod', active_entry=area_entry, has_dirty=True, active_dirty=False)
+        == 'NeverEdit — Currentmod.mod * — CurrentFile.ARE'
+    )
+
+    app = wx.GetApp() or wx.App(False)
+    frame = wx.Frame(None, size=(600, 400))
+    titles = []
+    panel = DocumentTabsPanel(
+        frame,
+        on_active_changed=lambda: titles.append(
+            format_window_title('/tmp/Currentmod.mod', active_entry=panel.active_entry)
+        ),
+    )
+    try:
+        panel.open_entry(area_entry, b'', new_tab=False)
+        assert titles[-1] == 'NeverEdit — Currentmod.mod — CurrentFile.ARE'
+
+        panel.open_entry(script_entry, 'void main() {}', new_tab=True)
+        assert titles[-1] == 'NeverEdit — Currentmod.mod — on_enter.nss'
+
+        panel.select_tab(0)
+        assert titles[-1] == 'NeverEdit — Currentmod.mod — CurrentFile.ARE'
+
+        panel.close_tab(0)
+        assert titles[-1] == 'NeverEdit — Currentmod.mod — on_enter.nss'
+    finally:
+        frame.Destroy()

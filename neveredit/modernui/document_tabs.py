@@ -162,6 +162,10 @@ class DocumentTabsPanel(wx.Panel):
     def active_index(self):
         return self.model.active_index
 
+    @property
+    def active_entry(self):
+        return self.model.active_entry
+
     def is_tab_bar_visible(self):
         return self.model.is_tab_bar_visible()
 

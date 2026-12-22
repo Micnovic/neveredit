@@ -104,6 +104,26 @@ class ResourceListCtrl(wx.ListCtrl):
         return ''
 
 
+def format_window_title(
+    archive_path,
+    active_entry=None,
+    archive_kind=None,
+    has_dirty=False,
+    active_dirty=False,
+):
+    """Build the main window title showing module and active resource."""
+    name = os.path.basename(archive_path) if archive_path else 'No module'
+    badge = ' [{}]'.format(archive_kind) if archive_kind == 'HAK' else ''
+    mod_suffix = ' *' if has_dirty else ''
+    entry_name = getattr(active_entry, 'name', None) if active_entry is not None else None
+    if entry_name:
+        file_suffix = ' *' if active_dirty else ''
+        file_part = ' — ' + entry_name + file_suffix
+    else:
+        file_part = ''
+    return 'NeverEdit — ' + name + badge + mod_suffix + file_part
+
+
 class MainFrame(wx.Frame):
     def __init__(self, parent=None, title='NeverEdit — Resource Browser'):
         super().__init__(parent, -1, title, size=(1120, 760))
@@ -260,6 +280,8 @@ class MainFrame(wx.Frame):
             return
         if hasattr(self, 'save_menu_item'):
             self._update_edit_ui()
+        else:
+            self._update_title()
         if hasattr(self, 'area_tree'):
             self._refresh_area_tab()
 
@@ -933,11 +955,21 @@ class MainFrame(wx.Frame):
 
     def _update_title(self, path=None):
         path = path or (self.library.archive_path or '')
-        name = os.path.basename(path) if path else 'No module'
-        kind = self.library.active_archive_kind
-        badge = ' [{}]'.format(kind) if kind == 'HAK' else ''
-        suffix = ' *' if self.library.workspace.has_dirty() else ''
-        self.SetTitle('NeverEdit — ' + name + badge + suffix)
+        doc_tabs = getattr(self, 'doc_tabs', None)
+        active_entry = getattr(doc_tabs, 'active_entry', None) if doc_tabs is not None else None
+        ws = self.library.workspace
+        active_dirty = (
+            active_entry is not None
+            and getattr(active_entry, 'source', None) == 'module'
+            and ws.is_dirty(active_entry.key)
+        )
+        self.SetTitle(format_window_title(
+            path,
+            active_entry=active_entry,
+            archive_kind=self.library.active_archive_kind,
+            has_dirty=ws.has_dirty(),
+            active_dirty=active_dirty,
+        ))
         self._rebuild_switch_archive_menu()
 
     # ------------------------------------------------------------------
