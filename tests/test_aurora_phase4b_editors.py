@@ -142,11 +142,27 @@ def test_journal_editor_locstring_and_reordering(wx_app):
         assert str(cats[1].entries['Tag'][0]) == 'q_a'
 
         panel.add_entry(0, entry_id=10, text='First')
-        panel.add_entry(0, entry_id=20, text='Second')
+        panel.add_entry(0, entry_id=20, text='Second', end=True)
         assert panel.move_entry(0, 1, -1)
         entries = panel._categories()[0].entries['EntryList'][0]
         assert int(entries[0].entries['ID'][0]) == 20
         assert int(entries[1].entries['ID'][0]) == 10
+
+        root_item = panel.tree.GetRootItem()
+        cat_item, _cookie = panel.tree.GetFirstChild(root_item)
+        assert cat_item.IsOk()
+        panel.tree.SelectItem(cat_item)
+        wx.YieldIfNeeded()
+        assert panel.name_ctrl.GetValue() == 'Quest B'
+        assert panel.tag_ctrl.GetValue() == 'q_b'
+
+        entry_item, _cookie2 = panel.tree.GetFirstChild(cat_item)
+        assert entry_item.IsOk()
+        panel.tree.SelectItem(entry_item)
+        wx.YieldIfNeeded()
+        assert panel.num_ctrl.GetValue() == 20
+        assert panel.end_cb.GetValue() is True
+        assert panel.text_ctrl.GetValue() == 'Second'
     finally:
         frame.Destroy()
 

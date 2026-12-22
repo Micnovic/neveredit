@@ -220,6 +220,10 @@ class LocStringCtrl(wx.Panel):
         mapping[0] = self.text_ctrl.GetValue()
         return normalize_loc_string((strref, sorted(mapping.items())))
 
+    def set_loc_value(self, loc_value):
+        self._loc = normalize_loc_string(loc_value)
+        self.text_ctrl.SetValue(self._primary_text())
+
     def _on_open_dialog(self, _event):
         if not self.editable:
             return
