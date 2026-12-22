@@ -516,17 +516,23 @@ class InstancePropertiesView(wx.Panel):
 
         # Scripts tab (all Aurora event hooks for this instance type)
         self._script_ctrls = {}
+        self._script_btns = {}
         hooks = INSTANCE_SCRIPT_HOOKS.get(list_name, ())
         if hooks:
             sc_panel = wx.ScrolledWindow(self.notebook)
             sc_panel.SetScrollRate(0, 12)
-            sc_grid = wx.FlexGridSizer(cols=2, vgap=6, hgap=10)
+            sc_grid = wx.FlexGridSizer(cols=3, vgap=6, hgap=6)
             sc_grid.AddGrowableCol(1, 1)
             for field, label in hooks:
                 sc_grid.Add(wx.StaticText(sc_panel, -1, label + ':'), 0, wx.ALIGN_CENTER_VERTICAL)
                 tc = wx.TextCtrl(sc_panel, -1, str(self._val(field, '') or ''))
                 sc_grid.Add(tc, 1, wx.EXPAND)
+                btn = wx.Button(sc_panel, -1, '\u2192', style=wx.BU_EXACTFIT)
+                btn.SetToolTip('Open script in new tab (or create if missing)')
+                btn.Bind(wx.EVT_BUTTON, lambda _e, c=tc: self._on_open_or_create_script(c))
+                sc_grid.Add(btn, 0, wx.ALIGN_CENTER_VERTICAL)
                 self._script_ctrls[field] = tc
+                self._script_btns[field] = btn
             sc_sizer = wx.BoxSizer(wx.VERTICAL)
             sc_sizer.Add(sc_grid, 1, wx.EXPAND | wx.ALL, 10)
             sc_panel.SetSizer(sc_sizer)
@@ -566,6 +572,47 @@ class InstancePropertiesView(wx.Panel):
         self.SetSizer(sizer)
         if self._auto_apply:
             self._bind_auto_apply(self)
+
+    def _find_main_frame(self):
+        win = self
+        while win is not None:
+            if hasattr(win, 'library') and hasattr(win, '_open_resource_entry'):
+                return win
+            win = win.GetParent()
+        return None
+
+    def _on_open_or_create_script(self, text_ctrl):
+        raw = str(text_ctrl.GetValue() or '').strip()
+        if not raw:
+            return
+        clean = raw.lower()
+        if clean.endswith('.nss'):
+            clean = clean[:-4]
+        clean = clean[:16]
+        if not clean:
+            return
+        frame = self._find_main_frame()
+        if frame is None or frame.library is None:
+            return
+        entry = frame.library.find_entry(clean, 'NSS')
+        if entry is None:
+            res = wx.MessageBox(
+                'Script not found. Create?',
+                'Script Not Found',
+                wx.OK | wx.CANCEL | wx.ICON_QUESTION,
+                self,
+            )
+            if res != wx.OK:
+                return
+            try:
+                entry = frame.library.add_module_resource(
+                    clean, 'NSS', b'void main()\n{\n    \n}\n', source=self,
+                )
+            except Exception as exc:
+                wx.MessageBox(str(exc), 'Create Script Error', wx.OK | wx.ICON_ERROR, self)
+                return
+        if entry is not None:
+            frame._open_resource_entry(entry, new_tab=True)
 
     def _bind_auto_apply(self, root):
         for child in root.GetChildren():

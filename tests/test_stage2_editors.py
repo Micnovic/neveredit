@@ -169,3 +169,65 @@ def test_conversation_editor_paste_link_reorder_and_quest(wx_app, tmp_path):
     finally:
         frame.Destroy()
     lib.close()
+
+
+def test_instance_properties_script_arrow_open_and_create(wx_app, tmp_path, monkeypatch):
+    from neveredit.modernui import instance_props_dialog as ipd
+
+    mod_path = tmp_path / 'scripts_test.mod'
+    create_new_module_file(mod_path, name='ScriptsTest')
+    lib = ResourceLibrary()
+    lib.open_archive(mod_path)
+    add_area_to_module(lib, resref='area_sc', name='Area SC', tileset='ttr01')
+    git_e = lib.find_entry('area_sc', 'GIT')
+    git_doc = lib.workspace.open_document(git_e, lib.read_bytes(git_e))
+    lib.add_module_resource('existing_sc', 'NSS', b'void main() {}\n')
+
+    door = GFFStruct(8)
+    door.add('Tag', 'SC_DOOR', 'CExoString')
+    door.add('XPosition', 1.0, 'FLOAT')
+    door.add('YPosition', 2.0, 'FLOAT')
+    door.add('ZPosition', 0.0, 'FLOAT')
+    door.add('Bearing', 0.0, 'FLOAT')
+    door.add('OnOpen', 'existing_sc', 'ResRef')
+    git_doc.model.getRoot()['Door List'].append(door)
+
+    opened = []
+    frame = wx.Frame(None)
+    frame.library = lib
+    frame._open_resource_entry = lambda entry, new_tab=False, force_reload=False: opened.append((entry.resref, entry.ext, new_tab))
+
+    try:
+        idlg = InstancePropertiesDialog(
+            frame, git_doc.model, 'Door List', 0,
+            workspace=lib.workspace, git_key=git_e.key,
+        )
+        assert 'OnOpen' in idlg._script_btns
+
+        # 1. Existing script opens in a new tab without prompting
+        prompts = []
+        monkeypatch.setattr(ipd.wx, 'MessageBox', lambda msg, *a, **kw: (prompts.append(msg), wx.OK)[1])
+        idlg.view._on_open_or_create_script(idlg._script_ctrls['OnOpen'])
+        assert prompts == []
+        assert opened == [('existing_sc', 'NSS', True)]
+
+        # 2. Missing script + Cancel -> does not create or open
+        idlg._script_ctrls['OnOpen'].SetValue('missing_cancel')
+        monkeypatch.setattr(ipd.wx, 'MessageBox', lambda msg, *a, **kw: (prompts.append(msg), wx.CANCEL)[1])
+        idlg.view._on_open_or_create_script(idlg._script_ctrls['OnOpen'])
+        assert prompts == ['Script not found. Create?']
+        assert lib.find_entry('missing_cancel', 'NSS') is None
+        assert len(opened) == 1
+
+        # 3. Missing script + OK -> creates script and opens in a new tab
+        idlg._script_ctrls['OnOpen'].SetValue('new_door_sc')
+        monkeypatch.setattr(ipd.wx, 'MessageBox', lambda msg, *a, **kw: (prompts.append(msg), wx.OK)[1])
+        idlg.view._on_open_or_create_script(idlg._script_ctrls['OnOpen'])
+        assert prompts == ['Script not found. Create?', 'Script not found. Create?']
+        assert lib.find_entry('new_door_sc', 'NSS') is not None
+        assert opened[-1] == ('new_door_sc', 'NSS', True)
+
+        idlg.Destroy()
+    finally:
+        frame.Destroy()
+    lib.close()
