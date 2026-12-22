@@ -4,6 +4,7 @@ import copy
 import wx
 
 from neveredit.file.GFFFile import GFFStruct
+from .blueprint_editor import collect_faction_choices
 from .creature_cr import compute_creature_derived_stats
 from .entity_widgets import (
     InventoryPanel,
@@ -203,7 +204,17 @@ class CreatureEditorPanel(wx.Panel):
         soundset_row = wx.BoxSizer(wx.HORIZONTAL)
         soundset_row.Add(self.soundset_ctrl, 1, wx.EXPAND | wx.RIGHT, 4)
         soundset_row.Add(self.soundset_play_btn, 0)
-        self.faction_ctrl = wx.SpinCtrl(panel, -1, min=0, max=65535, initial=max(0, int(self._val('FactionID', 2) or 0)))
+        fac_options = []
+        for choice in collect_faction_choices(self.resources, workspace=self.workspace):
+            if ':' in choice:
+                raw_id = choice.split(':', 1)[0].strip()
+                try:
+                    fac_options.append((int(raw_id), choice))
+                except ValueError:
+                    continue
+        self.faction_ctrl = _make_id_combo(
+            panel, max(0, int(self._val('FactionID', 2) or 0)), fac_options, self.editable,
+        )
         self.good_evil_ctrl = wx.SpinCtrl(panel, -1, min=0, max=100, initial=max(0, min(100, int(self._val('GoodEvil', 50) or 50))))
         self.law_chaos_ctrl = wx.SpinCtrl(panel, -1, min=0, max=100, initial=max(0, min(100, int(self._val('LawfulChaotic', 50) or 50))))
 
@@ -1184,7 +1195,7 @@ class CreatureEditorPanel(wx.Panel):
             ('Race', 'BYTE', max(0, min(255, _parse_id_combo(self.race_ctrl, 6)))),
             ('Appearance_Type', 'WORD', max(0, min(65535, _parse_id_combo(self.app_ctrl, 6)))),
             ('SoundSetFile', 'WORD', max(0, min(65535, _parse_id_combo(self.soundset_ctrl, 0)))),
-            ('FactionID', 'WORD', int(self.faction_ctrl.GetValue())),
+            ('FactionID', 'WORD', max(0, min(65535, _parse_id_combo(self.faction_ctrl, 2)))),
             ('GoodEvil', 'BYTE', int(self.good_evil_ctrl.GetValue())),
             ('LawfulChaotic', 'BYTE', int(self.law_chaos_ctrl.GetValue())),
             ('Plot', 'BYTE', 1 if self.plot_cb.GetValue() else 0),

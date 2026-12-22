@@ -39,10 +39,12 @@ class TwoDAResolver:
         text = str(raw_val or '').strip()
         if not text or text == '****':
             return ''
-        if text.isdigit() and self.strrefs is not None:
-            resolved = self.strrefs.lookup(int(text))
-            if resolved:
-                return resolved
+        if text.isdigit():
+            if self.strrefs is not None:
+                resolved = self.strrefs.lookup(int(text))
+                if resolved:
+                    return resolved
+            return ''
         return text
 
     def options(self, table_name, name_col='Name', label_col='Label') -> List[Tuple[int, str]]:

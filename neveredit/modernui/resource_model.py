@@ -223,6 +223,7 @@ class ResourceLibrary:
         self.archive_path = None
         self.strrefs = StrRefResolver()
         self.models.clear()
+        self.twoda.strrefs = self.strrefs
         self.twoda.clear()
         if clear_workspace:
             self.workspace.clear()
@@ -240,6 +241,7 @@ class ResourceLibrary:
             manager.addMODFile(self.archive_path)
         self.strrefs = StrRefResolver.from_manager(manager)
         self.models.clear()
+        self.twoda.strrefs = self.strrefs
         self.twoda.clear()
         self.manager = manager
         self.game_dir = nwn_dir

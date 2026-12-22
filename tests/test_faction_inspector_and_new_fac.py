@@ -115,3 +115,44 @@ def test_inspector_properties_faction_dropdown_and_live_refresh(wx_app, tmp_path
         assert creature.entries['FactionID'][0] == expected_id
     finally:
         frame.Destroy()
+
+
+def test_creature_blueprint_basic_faction_dropdown(wx_app, tmp_path):
+    from neveredit.modernui.creature_editor import CreatureEditorPanel
+
+    mod_path = tmp_path / 'creature_fac.mod'
+    create_new_module_file(mod_path, name='CreatureFac')
+    lib = ResourceLibrary()
+    lib.open_archive(mod_path)
+
+    fac_bytes = create_template_resource('repute', 'FAC')
+    fac_entry = lib.add_module_resource('repute', 'FAC', fac_bytes)
+    fac_doc = lib.workspace.open_document(fac_entry, lib.read_bytes(fac_entry))
+
+    utc_bytes = create_template_resource('guard_bp', 'UTC')
+    utc_entry = lib.add_module_resource('guard_bp', 'UTC', utc_bytes)
+    utc_doc = lib.workspace.open_document(utc_entry, lib.read_bytes(utc_entry))
+    utc_doc.model.getRoot().entries['FactionID'] = (3, 'WORD')
+
+    frame = wx.Frame(None)
+    try:
+        fac_editor = FactionEditorPanel(frame, fac_doc.model, entry=fac_entry, workspace=lib.workspace)
+        fac_editor.add_faction('Town Watch')
+
+        editor = CreatureEditorPanel(
+            frame, utc_doc.model, entry=utc_entry, workspace=lib.workspace, resources=lib,
+        )
+        assert isinstance(editor.faction_ctrl, wx.ComboBox)
+        items = list(editor.faction_ctrl.GetItems())
+        assert '0: Hostile' in items
+        assert '3: Defender' in items
+        assert any('Town Watch' in item for item in items)
+        assert editor.faction_ctrl.GetValue() == '3: Defender'
+
+        watch_item = next(item for item in items if 'Town Watch' in item)
+        editor.faction_ctrl.SetValue(watch_item)
+        editor.apply_changes()
+        expected_id = int(watch_item.split(':', 1)[0].strip())
+        assert utc_doc.model.getRoot().entries['FactionID'][0] == expected_id
+    finally:
+        frame.Destroy()
