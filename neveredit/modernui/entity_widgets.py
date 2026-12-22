@@ -385,27 +385,35 @@ class ScriptHooksPanel(wx.Panel):
         self._on_open_resource = on_open_resource
         self.editable = bool(editable)
         self.ctrls = {}
+        self.browse_btns = {}
+        self.open_btns = {}
 
-        scripts = sorted({
-            e.resref for e in (resources.list_entries(extension='NSS', source='module') if resources else [])
-        })
         root = gff.getRoot()
         scroll = wx.ScrolledWindow(self)
         scroll.SetScrollRate(0, 12)
-        grid = wx.FlexGridSizer(cols=3, vgap=6, hgap=8)
+        grid = wx.FlexGridSizer(cols=4, vgap=6, hgap=6)
         grid.AddGrowableCol(1, 1)
+        folder_bmp = wx.ArtProvider.GetBitmap(wx.ART_FOLDER, wx.ART_BUTTON, (16, 16))
 
         for field_name, label in self.hooks:
             grid.Add(wx.StaticText(scroll, -1, label + ':'), 0, wx.ALIGN_CENTER_VERTICAL)
             val = str(root.entries.get(field_name, ('',))[0] or '')
-            ctrl = wx.ComboBox(scroll, -1, value=val, choices=scripts)
+            ctrl = wx.TextCtrl(scroll, -1, val)
             ctrl.Enable(self.editable)
             grid.Add(ctrl, 1, wx.EXPAND)
-            btn = wx.Button(scroll, -1, 'Edit/New', style=wx.BU_EXACTFIT)
+            browse_btn = wx.BitmapButton(scroll, -1, folder_bmp)
+            browse_btn.SetToolTip('Choose script...')
+            browse_btn.Enable(self.editable and resources is not None)
+            browse_btn.Bind(wx.EVT_BUTTON, lambda _e, c=ctrl: self._on_browse_script(c))
+            grid.Add(browse_btn, 0, wx.ALIGN_CENTER_VERTICAL)
+            btn = wx.Button(scroll, -1, '\u2192', style=wx.BU_EXACTFIT)
+            btn.SetToolTip('Open script in new tab (or create if missing)')
             btn.Enable(resources is not None)
             btn.Bind(wx.EVT_BUTTON, lambda _e, c=ctrl: self._open_or_create(c.GetValue()))
-            grid.Add(btn, 0)
+            grid.Add(btn, 0, wx.ALIGN_CENTER_VERTICAL)
             self.ctrls[field_name] = ctrl
+            self.browse_btns[field_name] = browse_btn
+            self.open_btns[field_name] = btn
 
         s_sizer = wx.BoxSizer(wx.VERTICAL)
         s_sizer.Add(grid, 1, wx.EXPAND | wx.ALL, 8)
@@ -419,17 +427,51 @@ class ScriptHooksPanel(wx.Panel):
             outer.Add(apply_btn, 0, wx.ALIGN_RIGHT | wx.ALL, 6)
         self.SetSizer(outer)
 
+    def _emit_open_resource(self, entry):
+        if entry is None or not callable(self._on_open_resource):
+            return
+        try:
+            self._on_open_resource(entry, new_tab=True)
+        except TypeError:
+            self._on_open_resource(entry)
+
+    def _on_browse_script(self, text_ctrl):
+        from .script_picker_dialog import ScriptPickerDialog
+        initial = str(text_ctrl.GetValue() or '').strip()
+        dlg = ScriptPickerDialog(self, library=self.resources, initial_script=initial)
+        try:
+            if dlg.ShowModal() == wx.ID_OK:
+                selected = dlg.get_selected_script()
+                if selected:
+                    clean = selected[:16]
+                    text_ctrl.SetValue(clean)
+                    if self.resources is not None:
+                        entry = self.resources.find_entry(clean, 'NSS') or self.resources.find_entry(clean, 'NCS')
+                        self._emit_open_resource(entry)
+        finally:
+            dlg.Destroy()
+
     def _open_or_create(self, resref):
         clean = str(resref or '').strip().lower()
+        if clean.endswith('.nss'):
+            clean = clean[:-4]
+        clean = clean[:16]
         if not clean or self.resources is None:
             return
         entry = self.resources.find_entry(clean, 'NSS')
         if entry is None:
+            res = wx.MessageBox(
+                'Script not found. Create?',
+                'Script Not Found',
+                wx.OK | wx.CANCEL | wx.ICON_QUESTION,
+                self,
+            )
+            if res != wx.OK:
+                return
             entry = self.resources.add_module_resource(
                 clean, 'NSS', b'void main()\n{\n    \n}\n',
             )
-        if entry is not None and callable(self._on_open_resource):
-            self._on_open_resource(entry)
+        self._emit_open_resource(entry)
 
     def apply_changes(self):
         updates = [
