@@ -1625,8 +1625,8 @@ class GLRenderer:
 
     def _draw_objects(self, scene, picking=False, skip=None,
                       camera=None, aspect=1.0, hidden_categories=None):
-        size = TILE_SIZE * 0.18
-        height = TILE_SIZE * 0.35
+        size = 1.0
+        height = 2.0
         radius = math.hypot(size * 1.6, height * 0.5)
         skip = skip or set()
         hidden_cats = set(hidden_categories or ())
@@ -1659,10 +1659,10 @@ class GLRenderer:
                 glLoadName(encode_pick_name(
                     'object', index, len(scene.tiles),
                 ))
-            self._draw_marker(obj, size, height)
+            self._draw_marker(obj, size, height, picking=picking)
 
     @staticmethod
-    def _draw_marker(obj, size, height):
+    def _draw_marker(obj, size, height, picking=False):
         x0 = obj.x - size
         x1 = obj.x + size
         y0 = obj.y - size
@@ -1670,20 +1670,64 @@ class GLRenderer:
         z0 = obj.z
         z1 = obj.z + height
         colour = obj.colour
-
-        glColor3fv(colour)
-        glBegin(GL_QUADS)
-        for quad in (
+        quads = (
             ((x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0)),
             ((x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)),
             ((x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1)),
             ((x1, y1, z0), (x0, y1, z0), (x0, y1, z1), (x1, y1, z1)),
             ((x0, y1, z0), (x0, y0, z0), (x0, y0, z1), (x0, y1, z1)),
             ((x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)),
-        ):
-            for x, y, z in quad:
-                glVertex3f(x, y, z)
-        glEnd()
+        )
+
+        if picking:
+            glColor3fv(colour)
+            glBegin(GL_QUADS)
+            for quad in quads:
+                for x, y, z in quad:
+                    glVertex3f(x, y, z)
+            glEnd()
+            return
+
+        blend_was_enabled = bool(glIsEnabled(GL_BLEND))
+        depth_was_enabled = bool(glGetBoolean(GL_DEPTH_WRITEMASK))
+        try:
+            glEnable(GL_BLEND)
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+            glDepthMask(GL_FALSE)
+            glColor4f(*colour, 0.25)
+            glBegin(GL_QUADS)
+            for quad in quads:
+                for x, y, z in quad:
+                    glVertex3f(x, y, z)
+            glEnd()
+
+            glLineWidth(1.0)
+            glColor4f(*colour, 0.9)
+            glBegin(GL_LINES)
+            for a, b in (
+                # bottom edges
+                ((x0, y0, z0), (x1, y0, z0)),
+                ((x1, y0, z0), (x1, y1, z0)),
+                ((x1, y1, z0), (x0, y1, z0)),
+                ((x0, y1, z0), (x0, y0, z0)),
+                # top edges
+                ((x0, y0, z1), (x1, y0, z1)),
+                ((x1, y0, z1), (x1, y1, z1)),
+                ((x1, y1, z1), (x0, y1, z1)),
+                ((x0, y1, z1), (x0, y0, z1)),
+                # vertical edges
+                ((x0, y0, z0), (x0, y0, z1)),
+                ((x1, y0, z0), (x1, y0, z1)),
+                ((x1, y1, z0), (x1, y1, z1)),
+                ((x0, y1, z0), (x0, y1, z1)),
+            ):
+                glVertex3f(*a)
+                glVertex3f(*b)
+            glEnd()
+        finally:
+            glDepthMask(GL_TRUE if depth_was_enabled else GL_FALSE)
+            if not blend_was_enabled:
+                glDisable(GL_BLEND)
 
         bearing = math.radians(obj.bearing)
         length = size * 1.6
