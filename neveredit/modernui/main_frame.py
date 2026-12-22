@@ -1087,16 +1087,18 @@ class MainFrame(wx.Frame):
             self._rebuild_module_tree()
             self._refresh_area_tab()
         elif event.kind in ('document_changed', 'reverted'):
-            active_area = self.doc_tabs.active_area_resref()
-            if active_area and event.key is not None and len(event.key) == 2:
+            if event.key is not None and len(event.key) == 2:
                 ev_resref = str(event.key[0]).rstrip('\0').strip().lower()
                 ev_ext = (
                     event.key[1].upper()
                     if isinstance(event.key[1], str)
                     else self.library._extension(event.key[1]).upper()
                 )
-                if ev_resref == active_area.lower() and ev_ext == 'GIT':
-                    self._refresh_area_tab()
+                if ev_ext == 'GIT':
+                    active_area = self.doc_tabs.active_area_resref()
+                    if active_area and ev_resref == active_area.lower():
+                        self._refresh_area_tab()
+                    self._refresh_module_tree_area(ev_resref)
         elif event.kind in ('dirty_changed', 'saved', 'cleared'):
             self.resource_list.Refresh()
             self.doc_tabs.refresh_tab_titles(self.library.workspace.is_dirty)
@@ -2153,6 +2155,55 @@ class MainFrame(wx.Frame):
         finally:
             self.area_tree.Thaw()
             self.area_tree.Refresh()
+
+    def _refresh_module_tree_area(self, area_resref):
+        if not hasattr(self, 'module_tree') or not area_resref:
+            return
+        target = str(area_resref).strip().lower()
+        root = self.module_tree.GetRootItem()
+        if not root or not root.IsOk():
+            return
+        cat, cat_cookie = self.module_tree.GetFirstChild(root)
+        while cat and cat.IsOk():
+            cat_data = self.module_tree.GetItemData(cat)
+            if isinstance(cat_data, tuple) and len(cat_data) == 2 and cat_data == ('__module_category__', 'ARE'):
+                area_item, area_cookie = self.module_tree.GetFirstChild(cat)
+                while area_item and area_item.IsOk():
+                    adata = self.module_tree.GetItemData(area_item)
+                    if adata is not None and getattr(adata, 'resref', '').lower() == target:
+                        first_child, _c = self.module_tree.GetFirstChild(area_item)
+                        if first_child and first_child.IsOk():
+                            fdata = self.module_tree.GetItemData(first_child)
+                            if isinstance(fdata, tuple) and len(fdata) == 2 and fdata[0] == '__lazy_area__':
+                                # Not yet expanded/loaded; will populate when expanded.
+                                return
+                        expanded_cats = set()
+                        sub, sub_cookie = self.module_tree.GetFirstChild(area_item)
+                        while sub and sub.IsOk():
+                            if self.module_tree.IsExpanded(sub):
+                                expanded_cats.add(self._tree_node_key(self.module_tree, sub))
+                            sub, sub_cookie = self.module_tree.GetNextChild(area_item, sub_cookie)
+                        was_expanded = self.module_tree.IsExpanded(area_item)
+                        self.module_tree.Freeze()
+                        try:
+                            self.module_tree.DeleteChildren(area_item)
+                            self._populate_area_tree_items(
+                                self.module_tree, area_item, target, expand_categories=False,
+                            )
+                            sub, sub_cookie = self.module_tree.GetFirstChild(area_item)
+                            while sub and sub.IsOk():
+                                if self._tree_node_key(self.module_tree, sub) in expanded_cats:
+                                    self.module_tree.Expand(sub)
+                                sub, sub_cookie = self.module_tree.GetNextChild(area_item, sub_cookie)
+                            if was_expanded:
+                                self.module_tree.Expand(area_item)
+                        finally:
+                            self.module_tree.Thaw()
+                            self.module_tree.Refresh()
+                        return
+                    area_item, area_cookie = self.module_tree.GetNextChild(cat, area_cookie)
+                return
+            cat, cat_cookie = self.module_tree.GetNextChild(root, cat_cookie)
 
     def _on_module_tree_expanding(self, event):
         item = event.GetItem()
