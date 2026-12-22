@@ -224,7 +224,8 @@ def _make_area(parent, model, resources=None, are_gff=None, git_gff=None,
     )
 
 
-def _area_factory(parent, entry, parsed, resolver=None, resources=None, workspace=None):
+def _area_factory(parent, entry, parsed, resolver=None, resources=None, workspace=None,
+                  area_payload=None):
     """Open 3D/2D maps first, then the file's properties and GFF."""
     from .area_map_model import build_area_map_model, tileset_resref
     from .object_models import ObjectModelResolver
@@ -266,24 +267,45 @@ def _area_factory(parent, entry, parsed, resolver=None, resources=None, workspac
                 return doc.model, sib_entry.key
         return resources.get_parsed_resource(resref, sib_ext), None
 
-    if are is None:
-        are, are_key = _open_sibling('ARE')
-    if git is None:
-        git, git_key = _open_sibling('GIT')
+    if area_payload is not None and area_payload.area_model is not None:
+        if are is None:
+            are, are_key = _open_sibling('ARE')
+            if are is None:
+                are, are_key = area_payload.are_gff, area_payload.are_key
+        if git is None:
+            git, git_key = _open_sibling('GIT')
+            if git is None:
+                git, git_key = area_payload.git_gff, area_payload.git_key
+        if are is None:
+            return _call_property_factory(parent, entry, parsed, resolver, workspace=workspace)
+        model = area_payload.area_model
+        extra_3d = {
+            'scene': area_payload.scene,
+            'tileset_catalog': area_payload.tileset_catalog,
+            'textures': area_payload.textures,
+            'models': area_payload.models,
+        }
+    else:
+        if are is None:
+            are, are_key = _open_sibling('ARE')
+        if git is None:
+            git, git_key = _open_sibling('GIT')
 
-    if are is None:
-        return _call_property_factory(parent, entry, parsed, resolver, workspace=workspace)
+        if are is None:
+            return _call_property_factory(parent, entry, parsed, resolver, workspace=workspace)
 
-    tileset = None
-    if resources is not None:
-        tileset = resources.get_tileset(tileset_resref(are))
-    name = getattr(entry, 'name', '') or resref
-    model = build_area_map_model(
-        are, git, tileset, name=name, resref=resref, resolver=resolver,
-        object_models=ObjectModelResolver(resources),
-    )
+        tileset = None
+        if resources is not None:
+            tileset = resources.get_tileset(tileset_resref(are))
+        name = getattr(entry, 'name', '') or resref
+        model = build_area_map_model(
+            are, git, tileset, name=name, resref=resref, resolver=resolver,
+            object_models=ObjectModelResolver(resources),
+        )
+        extra_3d = {}
+
     if workspace is None:
-        area_3d_page = _make_area_3d(parent, model, resources)
+        area_3d_page = _make_area_3d(parent, model, resources, **extra_3d)
         area_page = _make_area(parent, model, resources)
     else:
         area_3d_page = _make_area_3d(
@@ -291,6 +313,7 @@ def _area_factory(parent, entry, parsed, resolver=None, resources=None, workspac
             are_gff=are, git_gff=git,
             are_key=are_key, git_key=git_key,
             workspace=workspace, resolver=resolver,
+            **extra_3d,
         )
         area_page = _make_area(
             parent, model, resources,
@@ -372,11 +395,23 @@ class ViewerRegistry:
         """Return the hints that have an explicit factory."""
         return tuple(sorted(self._factories))
 
-    def create_pages(self, parent, entry, parsed):
+    def create_pages(self, parent, entry, parsed, area_payload=None):
         """Create all viewer pages for *entry*, or use the fallback."""
         kind = getattr(entry, 'kind', None)
         hint = getattr(kind, 'viewer_hint', None)
-        registered = self._factories.get(str(hint).lower()) if hint else None
+        hint_key = str(hint).lower() if hint else ''
+        if hint_key == 'area' and area_payload is not None:
+            ws = getattr(self.resources, 'workspace', None)
+            pages = _as_pages(_area_factory(
+                parent, entry, parsed,
+                resolver=self.strrefs,
+                resources=self.resources,
+                workspace=ws,
+                area_payload=area_payload,
+            ))
+            if pages:
+                return pages
+        registered = self._factories.get(hint_key) if hint_key else None
         if registered is not None:
             title, factory = registered
             pages = _as_pages(factory(parent, entry, parsed))

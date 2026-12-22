@@ -7,6 +7,7 @@ colour instead of drawing a large black square.
 """
 
 import logging
+import threading
 
 from PIL import Image
 
@@ -31,6 +32,7 @@ class TileTextureCache:
 
     def __init__(self, resources=None):
         self.resources = resources
+        self._lock = threading.RLock()
         self._images = {}
         self._rotated = {}
         self._plt_images = {}
@@ -44,8 +46,9 @@ class TileTextureCache:
         pass ``allow_blank=True`` to keep those pixels instead.
         """
         key = (resref, allow_blank)
-        if key in self._images:
-            return self._images[key]
+        with self._lock:
+            if key in self._images:
+                return self._images[key]
         image = None
         if self.resources is not None and resref:
             try:
@@ -57,7 +60,8 @@ class TileTextureCache:
                     logger.debug('empty tile texture %s, using base colour', resref)
             except Exception:
                 logger.warning('could not load tile image %s', resref, exc_info=True)
-        self._images[key] = image
+        with self._lock:
+            self._images[key] = image
         return image
 
     def get_plt(self, resref, colors=None):
@@ -72,8 +76,9 @@ class TileTextureCache:
             str(resref or '').rstrip('\0').strip().casefold(),
             tuple(int(value) for value in (colors or ())),
         )
-        if key in self._plt_images:
-            return self._plt_images[key]
+        with self._lock:
+            if key in self._plt_images:
+                return self._plt_images[key]
 
         image = None
         if self.resources is not None and key[0]:
@@ -89,7 +94,8 @@ class TileTextureCache:
                     )
             except Exception:
                 logger.warning('could not load PLT texture %s', key[0], exc_info=True)
-        self._plt_images[key] = image
+        with self._lock:
+            self._plt_images[key] = image
         return image
 
     def rotated(self, resref, orientation=0):
@@ -104,13 +110,15 @@ class TileTextureCache:
         """
         quarters = int(orientation or 0) % 4
         key = (resref, quarters)
-        if key in self._rotated:
-            return self._rotated[key]
+        with self._lock:
+            if key in self._rotated:
+                return self._rotated[key]
         image = self.get(resref)
         if image is not None:
             for _ in range(quarters):
                 image = image.transpose(_ROTATE_90_CCW)
             image = image.transpose(_FLIP_VERTICAL)
             image = image.transpose(_FLIP_HORIZONTAL)
-        self._rotated[key] = image
+        with self._lock:
+            self._rotated[key] = image
         return image

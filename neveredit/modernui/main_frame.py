@@ -35,6 +35,7 @@ from .log_panel import LogPanel, WxLogHandler
 from .module_maintenance_dialogs import FindReferencesDialog, OrphanResourcesDialog
 from .module_props_dialog import ModulePropertiesDialog
 from .prefs_dialog import PreferencesDialog
+from .area_loader import is_area_entry, prepare_area_payload
 from .progress import BackgroundRunner, EVT_PROGRESS, EVT_RESULT
 from .resource_model import ResourceLibrary
 from .script_wizard import ScriptWizardDialog
@@ -148,6 +149,10 @@ class MainFrame(wx.Frame):
         # Game data must not be cancelled by a parse submitted for the first
         # row: that left the library loaded but the viewer showing no textures.
         self.game_runner = BackgroundRunner(self, name='game')
+        # Area loading (ARE/GIT + tileset + MDL/texture preloading) runs on its
+        # own runner so rapid area switching cancels stale loads without
+        # cancelling module/game-data tasks.
+        self.area_runner = BackgroundRunner(self, name='area')
         self.Bind(EVT_PROGRESS, self.on_progress)
         self.Bind(EVT_RESULT, self.on_result)
 
@@ -584,6 +589,47 @@ class MainFrame(wx.Frame):
             self._filter_timer.Stop()
         self._filter_timer.Start(delay, oneShot=True)
 
+    def _runner_by_name(self, name):
+        return {
+            'main': self.runner,
+            'list': self.list_runner,
+            'game': self.game_runner,
+            'area': self.area_runner,
+        }.get(name, self.runner)
+
+    def _build_entry_parse_work(self, entry, new_tab=False, force_reload=False, runner=None):
+        report = runner.report if runner is not None else None
+
+        def work(cancel):
+            if is_area_entry(entry):
+                payload = prepare_area_payload(
+                    cancel,
+                    entry,
+                    self.library,
+                    workspace=self.library.workspace,
+                    resolver=self.library.strrefs,
+                    progress_cb=report,
+                )
+                parsed = payload.parsed if payload is not None else self.library.parse_entry(entry)
+                return {
+                    'kind': 'parse',
+                    'entry': entry,
+                    'parsed': parsed,
+                    'area_payload': payload,
+                    'new_tab': new_tab,
+                    'force_reload': force_reload,
+                }
+            parsed = self.library.parse_entry(entry)
+            return {
+                'kind': 'parse',
+                'entry': entry,
+                'parsed': parsed,
+                'new_tab': new_tab,
+                'force_reload': force_reload,
+            }
+
+        return work
+
     def _select_entry_row(self, row):
         if row < 0 or row >= len(self._visible_entries):
             return
@@ -592,12 +638,23 @@ class MainFrame(wx.Frame):
             return
 
         self.progress.SetValue(0)
+        if is_area_entry(entry):
+            existing = self.doc_tabs.find_tab_by_key(entry.key)
+            if existing != -1:
+                self.doc_tabs.select_tab(existing)
+                self._update_edit_ui()
+                self._set_status('Viewing ' + entry.name, 0)
+                self._sync_status_bar_for_active_tab()
+                return
+            self._set_status('Loading {}...'.format(entry.name), 0)
+            self.area_runner.submit(
+                self._build_entry_parse_work(entry, runner=self.area_runner),
+            )
+            return
 
-        def work(cancel):
-            parsed = self.library.parse_entry(entry)
-            return {'kind': 'parse', 'entry': entry, 'parsed': parsed}
-
-        self.runner.submit(work)
+        self.runner.submit(
+            self._build_entry_parse_work(entry, runner=self.runner),
+        )
 
     def _on_game_ready(self, result):
         """Refresh dependent views once the install is really attached."""
@@ -624,16 +681,13 @@ class MainFrame(wx.Frame):
         if entry is None:
             return
 
-        def work(cancel):
-            parsed = self.library.parse_entry(entry)
-            return {
-                'kind': 'parse',
-                'entry': entry,
-                'parsed': parsed,
-                'force_reload': True,
-            }
-
-        self.runner.submit(work)
+        target_runner = self.area_runner if is_area_entry(entry) else self.runner
+        if is_area_entry(entry):
+            self.progress.SetValue(0)
+            self._set_status('Loading {}...'.format(entry.name), 0)
+        target_runner.submit(
+            self._build_entry_parse_work(entry, force_reload=True, runner=target_runner),
+        )
 
     def _extract(self, entries):
         if not entries:
@@ -805,8 +859,10 @@ class MainFrame(wx.Frame):
 
     def on_progress(self, event):
         data = event.data or {}
+        runner_name = data.get('runner') or 'main'
+        runner = self._runner_by_name(runner_name)
         generation = data.get('generation')
-        if generation is not None and generation != self.runner.generation:
+        if generation is not None and generation != runner.generation:
             return
         current = data.get('current', 0)
         total = data.get('total', 0)
@@ -819,18 +875,15 @@ class MainFrame(wx.Frame):
     def on_result(self, event):
         payload = event.data or {}
         runner_name = payload.get('runner') or 'main'
-        runner = {
-            'main': self.runner,
-            'list': self.list_runner,
-            'game': self.game_runner,
-        }.get(runner_name, self.runner)
+        runner = self._runner_by_name(runner_name)
         generation = payload.get('generation')
         if generation is not None and generation != runner.generation:
             return
         if not payload.get('ok'):
             if runner_name == 'list':
                 self._set_status(payload.get('error', 'Unknown error'), 1)
-            elif runner_name == 'game':
+            elif runner_name in ('game', 'area'):
+                self.progress.SetValue(0)
                 self._set_status(payload.get('error', 'Unknown error'))
             else:
                 self._set_status(payload.get('error', 'Unknown error'))
@@ -878,7 +931,9 @@ class MainFrame(wx.Frame):
                 result['entry'], result['parsed'],
                 new_tab=bool(result.get('new_tab', False)),
                 force_reload=bool(result.get('force_reload', False)),
+                area_payload=result.get('area_payload'),
             )
+            self.progress.SetValue(0)
             self._update_edit_ui()
             self._set_status('Viewing ' + result['entry'].name, 0)
             self._sync_status_bar_for_active_tab()
@@ -919,6 +974,7 @@ class MainFrame(wx.Frame):
         self.runner.shutdown()
         self.list_runner.shutdown()
         self.game_runner.shutdown()
+        self.area_runner.shutdown()
         self.library.close()
         if self._log_handler is not None:
             for name in LOG_LOGGERS:
@@ -1741,6 +1797,26 @@ class MainFrame(wx.Frame):
 
     def _open_resource_entry(self, entry, new_tab=False, force_reload=False):
         if entry is None:
+            return
+        if is_area_entry(entry):
+            if not force_reload and not new_tab:
+                existing = self.doc_tabs.find_tab_by_key(entry.key)
+                if existing != -1:
+                    self.doc_tabs.select_tab(existing)
+                    self._update_edit_ui()
+                    self._set_status('Viewing ' + entry.name)
+                    self._sync_status_bar_for_active_tab()
+                    return
+            self.progress.SetValue(0)
+            self._set_status('Loading {}...'.format(entry.name))
+            self.area_runner.submit(
+                self._build_entry_parse_work(
+                    entry,
+                    new_tab=new_tab,
+                    force_reload=force_reload,
+                    runner=self.area_runner,
+                ),
+            )
             return
         parsed = self.library.parse_entry(entry)
         self.doc_tabs.set_strrefs(self.library.strrefs)

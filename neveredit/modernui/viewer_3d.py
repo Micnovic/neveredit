@@ -219,7 +219,8 @@ class Area3DViewer(wx.Panel):
     _SHARED_OBJECT_CLIPBOARD = []
 
     def __init__(self, parent, model, resources=None, are_gff=None, git_gff=None,
-                 are_key=None, git_key=None, workspace=None, resolver=None):
+                 are_key=None, git_key=None, workspace=None, resolver=None,
+                 scene=None, tileset_catalog=None, textures=None, models=None):
         super().__init__(parent)
         self.area_model = model
         self.resources = resources
@@ -229,10 +230,10 @@ class Area3DViewer(wx.Panel):
         self.git_key = git_key
         self.workspace = workspace
         self.resolver = resolver
-        self.scene = build_area_scene_model(model)
+        self.scene = scene if scene is not None else build_area_scene_model(model)
         self.camera = SceneCamera.for_model(self.scene)
-        self.textures = TileTextureCache(resources)
-        self.models = ModelLoader(resources)
+        self.textures = textures if textures is not None else TileTextureCache(resources)
+        self.models = models if models is not None else ModelLoader(resources)
         self.renderer = GLRenderer(self.textures, self.models)
         self._textures_enabled = True
         self._models_enabled = True
@@ -275,7 +276,10 @@ class Area3DViewer(wx.Panel):
         self._active_object_brush = None
         self._polygon_points = []
         self._polygon_hover_point = None
-        self._tileset_catalog = self._load_tileset_catalog()
+        self._tileset_catalog = (
+            tileset_catalog if tileset_catalog is not None
+            else self._load_tileset_catalog()
+        )
         self.palette_panel = None
         self.palette_button = None
         # Toggleable sidebar flag; kept False so the Palettes/Inspector sidebar stays open.
@@ -447,6 +451,7 @@ class Area3DViewer(wx.Panel):
         self.canvas.Bind(wx.EVT_RIGHT_UP, self.on_pan_end)
         self.canvas.Bind(wx.EVT_MOTION, self.on_motion)
         self.canvas.Bind(wx.EVT_LEAVE_WINDOW, self.on_leave_window)
+        self.canvas.Bind(wx.EVT_MOUSE_CAPTURE_LOST, self._on_capture_lost)
         self.canvas.Bind(wx.EVT_MOUSEWHEEL, self.on_wheel)
         self.canvas.Bind(wx.EVT_KEY_DOWN, self.on_key_down)
         self.canvas.Bind(wx.EVT_KEY_UP, self.on_key_up)
@@ -1491,9 +1496,26 @@ class Area3DViewer(wx.Panel):
         self.canvas.Refresh()
         event.Skip()
 
+    def _on_capture_lost(self, event):
+        self._drag = None
+        self._marquee_rect = None
+        self._active_gizmo_axis = None
+        self._active_poly_vertex = None
+        if getattr(self, '_orbit_cursor_timer', None) is not None and self._orbit_cursor_timer.IsRunning():
+            self._orbit_cursor_timer.Stop()
+        self._orbit_cursor_ready = False
+
     def on_destroy(self, event):
-        if event.GetEventObject() is self and self.workspace is not None:
-            self.workspace.unsubscribe(self._on_workspace_event)
+        if event.GetEventObject() is self:
+            canvas = getattr(self, 'canvas', None)
+            if canvas is not None:
+                try:
+                    while canvas.HasCapture():
+                        canvas.ReleaseMouse()
+                except Exception:
+                    pass
+            if self.workspace is not None:
+                self.workspace.unsubscribe(self._on_workspace_event)
         if self._gl_ready:
             try:
                 self.context.SetCurrent(self.canvas)

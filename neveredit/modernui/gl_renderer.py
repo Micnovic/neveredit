@@ -976,7 +976,11 @@ class GLRenderer:
 
         uploaded = None
         try:
-            prepared = prepare_model(self.models.get(key))
+            get_prepared = getattr(self.models, 'get_prepared', None)
+            if get_prepared is not None:
+                prepared = get_prepared(key)
+            else:
+                prepared = prepare_model(self.models.get(key))
             if not prepared.is_empty:
                 uploaded = self._upload_model(prepared)
         except Exception:

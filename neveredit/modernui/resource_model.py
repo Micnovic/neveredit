@@ -5,6 +5,7 @@ import io
 import logging
 import os
 import struct
+import threading
 import tempfile
 from dataclasses import dataclass
 from typing import Callable, List, Optional
@@ -134,6 +135,7 @@ class ResourceLibrary:
         self.models = ModelLoader(self)
         self.workspace = EditWorkspace()
         self.workspace.subscribe(self._on_workspace_changed)
+        self._io_lock = threading.RLock()
         self._entries = []
         self.loaded_hak_paths = {}
 
@@ -259,11 +261,12 @@ class ResourceLibrary:
         return result
 
     def read_bytes(self, entry):
-        if getattr(entry, 'source', None) == 'module':
-            override = self.workspace.get_override_bytes(entry.key)
-            if override is not None:
-                return override
-        return entry.reader() or b''
+        with self._io_lock:
+            if getattr(entry, 'source', None) == 'module':
+                override = self.workspace.get_override_bytes(entry.key)
+                if override is not None:
+                    return override
+            return entry.reader() or b''
 
     def save_archive(self, target_path=None, overrides=None, removals=None, progress_cb=None):
         """Atomically save the open archive with *overrides* (``{key: bytes}``) and *removals*."""
@@ -338,7 +341,8 @@ class ResourceLibrary:
         """Find a resource by resref and extension in the open libraries."""
         wanted = self._normalise_resref(resref)
         wanted_ext = str(ext).upper()
-        for entry in self._entries:
+        entries = self._entries
+        for entry in entries:
             if source is not None and entry.source != source:
                 continue
             if (self._normalise_resref(entry.resref) == wanted

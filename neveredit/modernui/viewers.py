@@ -294,15 +294,16 @@ class AreaMapViewer(wx.Panel):
         self.canvas.Bind(wx.EVT_MIDDLE_DOWN, self.on_pan_start)
         self.canvas.Bind(wx.EVT_MOTION, self.on_pan_move)
         self.canvas.Bind(wx.EVT_MIDDLE_UP, self.on_pan_end)
+        self.canvas.Bind(wx.EVT_MOUSE_CAPTURE_LOST, self._on_capture_lost)
         self.zoom_out.Bind(wx.EVT_BUTTON, self.on_zoom_out)
         self.zoom_in.Bind(wx.EVT_BUTTON, self.on_zoom_in)
         self.zoom_fit.Bind(wx.EVT_BUTTON, self.on_zoom_fit)
         self._update_zoom_ui()
         self._update_edit_buttons()
 
+        self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
         if self.workspace is not None:
             self.workspace.subscribe(self._on_workspace_event)
-            self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy)
 
     @property
     def can_edit_git(self):
@@ -518,6 +519,9 @@ class AreaMapViewer(wx.Panel):
     def on_pan_end(self, event):
         if self._pan_start and self.canvas.HasCapture():
             self.canvas.ReleaseMouse()
+        self._pan_start = None
+
+    def _on_capture_lost(self, event):
         self._pan_start = None
 
     def _draw_tiles(self, dc, cell, offset_x, offset_y):
@@ -792,8 +796,16 @@ class AreaMapViewer(wx.Panel):
         return []
 
     def _on_destroy(self, event):
-        if event.GetEventObject() is self and self.workspace is not None:
-            self.workspace.unsubscribe(self._on_workspace_event)
+        if event.GetEventObject() is self:
+            canvas = getattr(self, 'canvas', None)
+            if canvas is not None:
+                try:
+                    while canvas.HasCapture():
+                        canvas.ReleaseMouse()
+                except Exception:
+                    pass
+            if self.workspace is not None:
+                self.workspace.unsubscribe(self._on_workspace_event)
         event.Skip()
 
     def _on_workspace_event(self, event):
@@ -862,6 +874,43 @@ class AreaMapViewer(wx.Panel):
             self.detail.Hide()
             self._detail_item.Show(False)
             self.Layout()
+
+
+def release_mouse_capture_for(root_window):
+    """Release wx mouse capture if held by *root_window* or any descendant.
+
+    wxWidgets asserts (and can segfault) if a window is destroyed while it is
+    still in the mouse capture stack. Calling this before ``DeletePage`` avoids
+    crashes when an async load finishes while the user is dragging/orbiting.
+    """
+    if root_window is None:
+        return False
+    try:
+        captured = wx.Window.GetCapture()
+    except Exception:
+        return False
+    if captured is None:
+        return False
+    win = captured
+    belongs = False
+    while win is not None:
+        if win is root_window:
+            belongs = True
+            break
+        try:
+            win = win.GetParent()
+        except Exception:
+            break
+    if not belongs:
+        return False
+    released = False
+    try:
+        while captured.HasCapture():
+            captured.ReleaseMouse()
+            released = True
+    except Exception:
+        pass
+    return released
 
 
 class ViewerNotebook(wx.Notebook):
@@ -967,13 +1016,15 @@ class ViewerNotebook(wx.Notebook):
         self.registry.strrefs = self.strrefs
 
     def clear(self):
+        release_mouse_capture_for(self)
         while self.GetPageCount():
+            release_mouse_capture_for(self.GetPage(0))
             self.DeletePage(0)
         self.current_entry = None
         self._current_parsed = None
         self._stale_titles.clear()
 
-    def show_entry(self, entry, parsed):
+    def show_entry(self, entry, parsed, area_payload=None):
         self.clear()
         self.current_entry = entry
 
@@ -990,7 +1041,9 @@ class ViewerNotebook(wx.Notebook):
         self._current_parsed = parsed
 
         context_pages, hex_pages = arrange_viewer_pages(
-            self.registry.create_pages(self, entry, parsed),
+            self.registry.create_pages(
+                self, entry, parsed, area_payload=area_payload,
+            ),
         )
         for page in context_pages:
             self.AddPage(page.window, page.title)

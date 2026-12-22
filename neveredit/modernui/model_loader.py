@@ -7,6 +7,7 @@ custom model cannot take down the whole editor.
 """
 
 import logging
+import threading
 
 from neveredit.vendor.cleanmodels import decompile, is_binary_mdl, parse
 
@@ -23,19 +24,24 @@ class ModelLoader:
 
     def __init__(self, resources=None):
         self.resources = resources
+        self._lock = threading.RLock()
         self._cache = {}
+        self._prepared_cache = {}
 
     def clear(self):
         """Forget cached models (call when the resource library changes)."""
-        self._cache.clear()
+        with self._lock:
+            self._cache.clear()
+            self._prepared_cache.clear()
 
     def get(self, resref):
         """Return a parsed model for *resref*, or ``None`` if unavailable."""
         key = normalise_resref(resref)
         if not key:
             return None
-        if key in self._cache:
-            return self._cache[key]
+        with self._lock:
+            if key in self._cache:
+                return self._cache[key]
 
         model = None
         try:
@@ -54,5 +60,22 @@ class ModelLoader:
             logger.warning('could not load model %s', key, exc_info=True)
             model = None
 
-        self._cache[key] = model
+        with self._lock:
+            self._cache[key] = model
         return model
+
+    def get_prepared(self, resref):
+        """Return a cached :class:`PreparedModel` for *resref*."""
+        from .model_scene import prepare_model
+
+        key = normalise_resref(resref)
+        if not key:
+            return prepare_model(None)
+        with self._lock:
+            if key in self._prepared_cache:
+                return self._prepared_cache[key]
+
+        prepared = prepare_model(self.get(key))
+        with self._lock:
+            self._prepared_cache[key] = prepared
+        return prepared

@@ -3,7 +3,7 @@
 import wx
 import wx.aui
 
-from .viewers import ViewerNotebook
+from .viewers import ViewerNotebook, release_mouse_capture_for
 
 
 class DocumentTabsModel:
@@ -253,7 +253,7 @@ class DocumentTabsPanel(wx.Panel):
         finally:
             self._syncing_aui = False
 
-    def open_entry(self, entry, parsed, new_tab=False, force_reload=False):
+    def open_entry(self, entry, parsed, new_tab=False, force_reload=False, area_payload=None):
         """Open *entry* in the active tab or in a new tab (deduplicating by key).
 
         Pass ``force_reload=True`` to rebuild an already-open tab's viewer
@@ -265,11 +265,17 @@ class DocumentTabsPanel(wx.Panel):
         if action == 'create':
             nb = self._create_notebook(show=True)
             nb.set_strrefs(self._strrefs)
-            nb.show_entry(entry, parsed)
+            if area_payload is not None:
+                nb.show_entry(entry, parsed, area_payload=area_payload)
+            else:
+                nb.show_entry(entry, parsed)
         elif action == 'replace' or (action == 'switch' and force_reload):
             nb = self._tabs[idx]
             nb.set_strrefs(self._strrefs)
-            nb.show_entry(entry, parsed)
+            if area_payload is not None:
+                nb.show_entry(entry, parsed, area_payload=area_payload)
+            else:
+                nb.show_entry(entry, parsed)
         self._sync_visibility()
         self._rebuild_tab_bar()
         if self._on_active_changed is not None:
@@ -292,6 +298,7 @@ class DocumentTabsPanel(wx.Panel):
             self._tabs.pop(index)
             self._syncing_aui = True
             try:
+                release_mouse_capture_for(self._aui.GetPage(index))
                 self._aui.DeletePage(index)
             finally:
                 self._syncing_aui = False
@@ -313,6 +320,7 @@ class DocumentTabsPanel(wx.Panel):
             self._tabs.pop()
             self._syncing_aui = True
             try:
+                release_mouse_capture_for(self._aui.GetPage(last_idx))
                 self._aui.DeletePage(last_idx)
             finally:
                 self._syncing_aui = False
